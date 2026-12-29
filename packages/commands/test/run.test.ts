@@ -190,6 +190,47 @@ describe("run commands", () => {
     expect(existsSync(path.join(runDir, "merge.lock"))).toBe(false);
   }, 60_000);
 
+  test("run.land proves a merge landing whose target tree differs from the delivery tip", async () => {
+    const repo = path.join(tempRoot, "merge-content-repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, ["init", "-q", "-b", "main"]);
+    git(repo, ["config", "user.email", "test@example.com"]);
+    git(repo, ["config", "user.name", "Test"]);
+    writeFileSync(path.join(repo, "base.txt"), "base\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "base"]);
+    const base = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["checkout", "-q", "-b", "feat/rw"]);
+    mkdirSync(path.join(repo, "src"), { recursive: true });
+    writeFileSync(path.join(repo, "src", "rw.txt"), "content\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "delivery"]);
+    const branchHead = git(repo, ["rev-parse", "HEAD"]);
+    git(repo, ["checkout", "-q", "main"]);
+    writeFileSync(path.join(repo, "main.txt"), "main work\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "main work"]);
+    git(repo, ["checkout", "-q", "-b", "rewrite", base]);
+    mkdirSync(path.join(repo, "src"), { recursive: true });
+    writeFileSync(path.join(repo, "src", "rw.txt"), "content\n");
+    writeFileSync(path.join(repo, "src", "extra.txt"), "extra\n");
+    git(repo, ["add", "."]);
+    git(repo, ["commit", "-q", "-m", "rewritten with extra"]);
+    git(repo, ["checkout", "-q", "main"]);
+    git(repo, ["merge", "-q", "--no-ff", "rewrite", "-m", "merge rewritten"]);
+    const landingCommit = git(repo, ["rev-parse", "HEAD"]);
+
+    const harness = path.join(tempRoot, "merge-content-harness");
+    const ctx = invocation(tempRoot);
+    okData(await executeCommand("run.init", { id: "r3", base, target: "main", harness }, ctx));
+    okData(await executeCommand("run.track", { run: "r3", track: "t1", worktree: repo, branch: "feat/rw", paths: "src/rw.txt", head: branchHead, harness }, ctx));
+    const landed = okData<{ track: { status: string; landed: { route: string; mergeCommit: string } } }>(
+      await executeCommand("run.land", { run: "r3", track: "t1", mergeCommit: landingCommit, harness }, ctx),
+    );
+    expect(landed.track.status).toBe("landed");
+    expect(landed.track.landed.route).toBe("content");
+  }, 60_000);
+
   test("run.land proves a rewritten head and a rewritten landing commit", async () => {
     const repo = path.join(tempRoot, "rewritten-repo");
     mkdirSync(repo, { recursive: true });

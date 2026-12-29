@@ -129,7 +129,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
             : code === "collaboration.cutover-required" || code === "collaboration.cutover-conflict"
             ? "Complete the reviewed collaboration cutover on the 5.x release line described in docs/migration-6.0.md, then upgrade with mstar store upgrade --operator <name>. A source or target another activation owns is preserved, never overwritten."
             : code === "collaboration.cutover-not-quiescent"
-              ? "Settle the pending mirror batches or composite reservations the refusal names with their own verbs, stop the remaining writers, then retry the same reviewed manifest."
+              ? "This lane holds unsettled pre-5.0 cutover journal rows that this build has no command to settle. Complete the reviewed migration on the 5.x release line described in docs/migration-6.0.md, then upgrade with mstar store upgrade --operator <name>. Nothing was written."
               : code === "collaboration.cutover-unconfirmed"
                 ? "Do not retry blindly and do not treat the source as unchanged: inspect the persisted fence record, the retained pre-fence image and the source's schema and tables, then recover from that verified evidence."
                 : code === "collaboration.backup-incomplete"

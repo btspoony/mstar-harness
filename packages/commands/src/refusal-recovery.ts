@@ -277,9 +277,9 @@ const RECOVERY_ARGV: Readonly<Record<RecoveryIntent, (context: Context) => Rende
     action: { kind: "terminal", reason: "cutover-manifest-foreign" },
     prose: "This store or staged lane already holds a cutover publication from another release, so nothing here overwrites it. Complete the reviewed collaboration cutover with the release that wrote the combined source, as described in docs/migration-6.0.md, then upgrade on this build. Nothing was written.",
   }),
-  "sync.apply-run": () => ({
-    argv: [["mstar", "issue-sync", "apply", "--results", "<results-file>", "--harness", "<harness>"]],
-    prose: "Apply the settled sync run so the cutover is quiescent, then retry the refused command.",
+  "collab.cutover-not-quiescent": () => ({
+    action: { kind: "terminal", reason: "cutover-journal-unsettled" },
+    prose: "This lane still holds unsettled pre-5.0 cutover journal rows that this build has no command to settle. Complete the reviewed migration on the 5.x release line described in docs/migration-6.0.md, then upgrade with mstar store upgrade --operator <name>. Nothing was written.",
   }),
   // The combined store carries no project identity, which only the release that
   // wrote it can stage; the reviewed cutover runs on that 5.x release line.

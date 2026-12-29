@@ -286,34 +286,6 @@ function bindRecoveryDriver(
 
 // see docs/specs/architecture/agent-navigation.md — workspace fixture section
 
-function mirrorSetup(scratch: string, label: string): Workspace & { storeId: string } {
-  return initializedWorkspace(scratch, label, "mirror");
-}
-
-function captureIssue(space: Workspace, title: string, operationId: string): Envelope {
-  return cli(space.repo, [
-    "issue", "add", "--actor", "pm", "--operation-id", operationId,
-    "--payload", JSON.stringify({
-      title, kind: "bug", severity: "high", impact: "impact", acceptance: "acceptance",
-      sourceIdentity: `review/${operationId}`, rootCauseKey: `root-${operationId}`, acceptanceKey: `accept-${operationId}`,
-      occurrenceKey: `occ-${operationId}`, sourceKind: "review", location: "src/a.ts", observedBehavior: "bad",
-      evidence: ["fixture"], discoveredAt: "2026-11-21T00:00:00.000Z",
-    }),
-    "--harness", space.harness,
-  ], space.env);
-}
-
-function registerAndBind(space: Workspace, _remoteProject = "Remote"): void {
-  const bound = cli(space.repo, [
-    "store", "collaboration", "bind", "--provider", "linear",
-    "--workspace-id", REMOTE_IDS.workspaceId,
-    "--team-id", REMOTE_IDS.teamId,
-    "--project-id", REMOTE_IDS.providerProjectId,
-    "--operation", "op-bind", "--harness", space.harness,
-  ], space.env);
-  if (bound.status !== "ok") throw new Error(`fixture: collaboration bind refused: ${bound.code} ${bound.message ?? ""}`);
-}
-
 // see docs/specs/architecture/agent-navigation.md — PRs fixture section
 
 type StubState = { resolvedPr: number; head: string; base: string; unresolved: boolean; posted: number };
