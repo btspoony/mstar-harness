@@ -224,6 +224,17 @@ function renderRepoSkillsBlock(entries: readonly { slug: string; name: string; s
   return lines.join("\n");
 }
 
+function countOccurrences(haystack: string, needle: string): number {
+  let count = 0;
+  let offset = 0;
+  for (;;) {
+    const idx = haystack.indexOf(needle, offset);
+    if (idx === -1) return count;
+    count += 1;
+    offset = idx + needle.length;
+  }
+}
+
 function computeNextAgentsContent(
   existing: string,
   nextBlock: string,
@@ -231,18 +242,20 @@ function computeNextAgentsContent(
   if (existing === "") {
     return { ok: true, next: `# AGENTS.md\n\n${nextBlock}\n`, mode: "create-file" };
   }
-  const startIdx = existing.indexOf(REPO_SKILLS_INDEX_START);
-  const endIdx = existing.indexOf(REPO_SKILLS_INDEX_END);
-  if (startIdx !== -1 && endIdx !== -1) {
+  const startCount = countOccurrences(existing, REPO_SKILLS_INDEX_START);
+  const endCount = countOccurrences(existing, REPO_SKILLS_INDEX_END);
+  if (startCount > 1 || endCount > 1 || startCount !== endCount) {
+    return { ok: false, reason: "markers-invalid" };
+  }
+  if (startCount === 1) {
+    const startIdx = existing.indexOf(REPO_SKILLS_INDEX_START);
+    const endIdx = existing.indexOf(REPO_SKILLS_INDEX_END);
     if (endIdx < startIdx) return { ok: false, reason: "markers-invalid" };
     return {
       ok: true,
       next: existing.slice(0, startIdx) + nextBlock + existing.slice(endIdx + REPO_SKILLS_INDEX_END.length),
       mode: "replace-markers",
     };
-  }
-  if (startIdx !== -1 || endIdx !== -1) {
-    return { ok: false, reason: "markers-invalid" };
   }
   const sep = existing.endsWith("\n\n") ? "" : existing.endsWith("\n") ? "\n" : "\n\n";
   return { ok: true, next: `${existing}${sep}${nextBlock}\n`, mode: "append-block" };
@@ -280,8 +293,10 @@ export function syncAgentsRepoSkillsIndex(
   options: { apply?: boolean } = {},
 ): SyncAgentsIndexResult {
   const agentsPath = join(repoRoot, "AGENTS.md");
+  let agentsExists = false;
   try {
-    if (existsSync(agentsPath) && lstatSync(agentsPath).isSymbolicLink()) {
+    const st = lstatSync(agentsPath);
+    if (st.isSymbolicLink()) {
       return {
         applied: false,
         changed: false,
@@ -293,17 +308,20 @@ export function syncAgentsRepoSkillsIndex(
         diff: "",
       };
     }
-  } catch {
-    return {
-      applied: false,
-      changed: false,
-      targetPath: agentsPath,
-      mode: "none",
-      reason: "symlink-refused",
-      skills: [],
-      preview: "",
-      diff: "",
-    };
+    agentsExists = true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      return {
+        applied: false,
+        changed: false,
+        targetPath: agentsPath,
+        mode: "none",
+        reason: "symlink-refused",
+        skills: [],
+        preview: "",
+        diff: "",
+      };
+    }
   }
 
   const collected = collectLocalRepoSkillEntries(repoRoot);
@@ -320,7 +338,7 @@ export function syncAgentsRepoSkillsIndex(
     };
   }
 
-  const existing = existsSync(agentsPath) ? readFileSync(agentsPath, "utf8") : "";
+  const existing = agentsExists ? readFileSync(agentsPath, "utf8") : "";
   const nextBlock = renderRepoSkillsBlock(collected.entries);
   const computed = computeNextAgentsContent(existing, nextBlock);
   if (!computed.ok) {
@@ -375,11 +393,16 @@ export function refreshAgentsRepoSkillsIndex(repoRoot: string): RefreshAgentsInd
   }
 
   const content = readFileSync(agentsPath, "utf8");
-  const startIdx = content.indexOf(REPO_SKILLS_INDEX_START);
-  const endIdx = content.indexOf(REPO_SKILLS_INDEX_END);
-  if (startIdx === -1 || endIdx === -1) {
+  const startCount = countOccurrences(content, REPO_SKILLS_INDEX_START);
+  const endCount = countOccurrences(content, REPO_SKILLS_INDEX_END);
+  if (startCount === 0 && endCount === 0) {
     return { updated: false, reason: "markers-missing", skills: [] };
   }
+  if (startCount !== 1 || endCount !== 1) {
+    return { updated: false, reason: "markers-invalid", skills: [] };
+  }
+  const startIdx = content.indexOf(REPO_SKILLS_INDEX_START);
+  const endIdx = content.indexOf(REPO_SKILLS_INDEX_END);
   if (endIdx < startIdx) {
     return { updated: false, reason: "markers-invalid", skills: [] };
   }

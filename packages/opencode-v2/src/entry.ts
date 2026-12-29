@@ -220,7 +220,7 @@ export function registerAssets(
           id: skill.name as Skill.ID,
           name: skill.name as Skill.Name,
           path: skill.location as Skill.Info["path"],
-          content: fs.readFileSync(skill.location, "utf8"),
+          content: skill.content,
         });
       }
     });

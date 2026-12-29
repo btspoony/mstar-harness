@@ -1758,7 +1758,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             : annotate(ok(id, { results, exempt: skillProfile.mode === null }), annotations, context.cwd);
         }
         if (forced === "repo-skills") {
-          const targetRoot = isDir ? abs : path.dirname(abs);
+          const targetRoot = probeCheckoutRoot(probePath) ?? (isDir ? abs : path.dirname(abs));
           const repoSkills = lintRepoSkills(targetRoot, { checkBudget: checkSkillDraftBudget });
           const results = repoSkills.rows.map((row) => ({ file: row.file, violations: row.violations as Violation[], markers: row.markers }));
           if (repoSkills.warnings.length > 0) {
@@ -2249,7 +2249,11 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (unresolved > 0) context.effects.writeStderr?.(`unresolved comment pointers: ${unresolved}`);
         }
         if (needsKnowledgeRoot) {
-          const staleCount = results.reduce((total, result) => total + result.markers.filter((marker) => marker.startsWith("compound.knowledge.stale:")).length, 0);
+          const staleCount = results.reduce(
+            (total, result) =>
+              total + result.markers.filter((marker) => marker.startsWith("compound.knowledge.stale:") || marker.startsWith("compound.knowledge.sync-commit-invalid:")).length,
+            0,
+          );
           if (staleCount > 0) context.effects.writeStderr?.(`knowledge staleness warnings: ${staleCount}`);
         }
         return annotate(results.some((result) => result.violations.length) ? refusal(id, results.flatMap((r) => r.violations)[0]?.code ?? "lint.violations", "lint violations found", { results }, rerun) : ok(id, { results }), annotations, annotationRoot);

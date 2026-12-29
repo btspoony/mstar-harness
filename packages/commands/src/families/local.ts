@@ -850,7 +850,11 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
           skills: result.skills,
           preview: result.preview,
           diff: result.diff,
-          ...(result.applied ? {} : { note: "Dry-run only; rerun with --apply to write root AGENTS.md (never touches CLAUDE.md or .agents/AGENTS.md)." }),
+          ...(input.apply !== true
+            ? { note: "Dry-run only; rerun with --apply to write root AGENTS.md (never touches CLAUDE.md or .agents/AGENTS.md)." }
+            : !result.changed
+              ? { note: "Already in sync; root AGENTS.md unchanged." }
+              : {}),
         });
       },
     }),

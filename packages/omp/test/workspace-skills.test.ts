@@ -33,5 +33,8 @@ describe("omp native project .agents/skills discovery", () => {
     const found = skills.find((skill) => skill.name === "repo-local-check");
     expect(found).toBeDefined();
     expect(found!.filePath).toContain(path.join(".agents", "skills", "repo-local-check", "SKILL.md"));
+    expect(found!.source).toBe("agents:project");
+    expect(found!._source?.provider).toBe("agents");
+    expect(found!._source?.level).toBe("project");
   });
 });

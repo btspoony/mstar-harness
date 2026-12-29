@@ -629,6 +629,17 @@ export function checkKnowledgeStaleness(
     : [];
   if (rawSync === "" || rawPaths.length === 0) return [];
   const drift = resolveSyncCommitDrift(repoRoot, rawSync, rawPaths, headSha);
+  if (drift.status === "invalid" || drift.status === "diff-error") {
+    return [
+      {
+        ok: false,
+        severity: "low",
+        code: "compound.knowledge.sync-commit-invalid",
+        message: `${docRelPath}: ${drift.detail}`,
+        fix: "Update sync_commit to a valid git commit SHA reachable from this checkout.",
+      },
+    ];
+  }
   if (drift.status !== "stale") return [];
   return [
     {

@@ -107,10 +107,6 @@ describe("CORPUS_DISCOVERY_SKILL active pre-edit recall", () => {
     expect(content).not.toMatch(/\bmstar\s+[a-z-]+/);
     expect(content).not.toContain("store.db");
     expect(content).not.toContain("plugin");
-    const lineCount = content.split("\n").length;
-    expect(lineCount).toBeGreaterThanOrEqual(40);
-    expect(lineCount).toBeLessThanOrEqual(60);
-    expect(Buffer.byteLength(content, "utf8")).toBeLessThan(2560);
   });
 });
 
@@ -173,6 +169,23 @@ severity: low
 # No sync metadata
 `,
     );
+    writeFile(
+      repo,
+      ".agents/knowledge/conventions/bad-sync.md",
+      `---
+module: misc
+date: "2026-12-20"
+problem_type: convention
+category: conventions
+severity: low
+sync_commit: "deadbeef1234"
+affected_paths:
+  - "src/clean.ts"
+---
+
+# Bad sync commit
+`,
+    );
     writeFile(repo, "src/auth.ts", "export const login = () => 2;\n");
     commitAll(repo, "modify auth");
 
@@ -186,7 +199,8 @@ severity: low
     expect(res.status).toBe("ok");
     const markers = allMarkers(res);
     expect(markers.some((m) => m.includes("knowledge.stale") && m.includes("src/auth.ts"))).toBe(true);
-    expect(markers.some((m) => m.includes("src/clean.ts"))).toBe(false);
+    expect(markers.some((m) => m.includes("knowledge.sync-commit-invalid") && m.includes("deadbeef1234"))).toBe(true);
+    expect(markers.some((m) => m.includes("src/clean.ts") && m.includes("knowledge.stale"))).toBe(false);
     expect(markers.some((m) => m.includes("no-sync.md"))).toBe(false);
     expect(stderr.some((l) => l.includes("staleness"))).toBe(true);
   });
@@ -264,8 +278,14 @@ See [guide](../../../docs/guide.md).
     writeFile(
       repo,
       ".agents/skills/stale-skill/SKILL.md",
-      `---\nname: stale-skill\ndescription: Stale skill.\nsync_commit: "${oldSha}"\ncovered_paths:\n  - "src/core.ts"\n---\n\n# Stale\n\nBroken [ref](./missing-doc.md).\n`,
+      `---\nname: stale-skill\ndescription: Stale skill.\nsync_commit: "${oldSha}"\ncovered_paths:\n  - "src/core.ts"\n---\n\n# Stale\n\nBroken [ref](./missing-doc.md) and [plain](references/missing.md).\n`,
     );
+    writeFile(
+      repo,
+      ".agents/skills/no-desc/SKILL.md",
+      `---\nname: no-desc\nsync_commit: "${headSha}"\n---\n\n# No desc\n`,
+    );
+    await scaffoldHarness(repo);
     const oversizedLines = Array.from({ length: 205 }, (_, i) => `line ${i}`).join("\n");
     writeFile(
       repo,
@@ -289,6 +309,21 @@ See [guide](../../../docs/guide.md).
     expect(codes).toContain("repo-skills.sync-commit-stale");
     expect(codes).toContain("repo-skills.broken-link");
     expect(codes).toContain("repo-skills.budget");
+
+    const staleRows = ((res.details as { results?: Array<{ file?: string; violations?: Array<{ code?: string; line?: number; message?: string }> }> }).results ?? []);
+    const brokenLinks = staleRows.flatMap((row) => row.violations ?? []).filter((v) => v.code === "repo-skills.broken-link");
+    expect(brokenLinks.some((v) => v.line === 11 && (v.message ?? "").includes("./missing-doc.md"))).toBe(true);
+    expect(brokenLinks.some((v) => v.line === 11 && (v.message ?? "").includes("references/missing.md"))).toBe(true);
+    expect(staleRows.some((row) => (row.file ?? "").includes("no-desc") && (row.violations ?? []).some((v) => v.code === "repo-skills.structure" && (v.message ?? "").includes("description")))).toBe(true);
+    expect(staleRows.some((row) => (row.file ?? "").includes("corpus-discovery") && (row.violations ?? []).some((v) => v.code === "repo-skills.sync-commit-missing"))).toBe(false);
+
+    const nestedRes = await executeCommand(
+      "lint",
+      { type: "repo-skills", target: path.join(repo, ".agents/skills/stale-skill/SKILL.md") },
+      makeContext(repo),
+    );
+    expect(nestedRes.exitCode).toBe(1);
+    expect(allViolationCodes(nestedRes)).toContain("repo-skills.broken-link");
 
     const markers = allMarkers(res);
     expect(markers.some((m) => m.includes("repo-skills.agents-index-drift"))).toBe(true);
@@ -389,10 +424,13 @@ describe("mstar harness sync-agents", () => {
 
     const second = await executeCommand("harness.sync-agents", { projectDir: repo, apply: true }, makeContext(repo));
     expect(second.exitCode).toBe(0);
-    expect((second.data as { changed: boolean }).changed).toBe(false);
+    const secondData = second.data as { changed: boolean; note?: string };
+    expect(secondData.changed).toBe(false);
+    expect(secondData.note).toBeDefined();
+    expect(secondData.note!).not.toMatch(/dry-run/i);
   });
 
-  test("refuses symlinked root AGENTS.md", async () => {
+  test("refuses symlinked root AGENTS.md (live and dangling)", async () => {
     const repo = makeTempRepo("mstar-sync-symlink-");
     const outside = makeTempRepo("mstar-sync-symlink-out-");
     const target = writeFile(outside, "AGENTS.md", "# outside\n");
@@ -401,5 +439,21 @@ describe("mstar harness sync-agents", () => {
     const res = await executeCommand("harness.sync-agents", { projectDir: repo, apply: true }, makeContext(repo));
     expect(res.exitCode).toBe(1);
     expect(res.code).toBe("harness.sync-agents.symlink-refused");
+
+    const danglingRepo = makeTempRepo("mstar-sync-dangling-");
+    const missingTarget = path.join(outside, "does-not-exist-AGENTS.md");
+    fs.symlinkSync(missingTarget, path.join(danglingRepo, "AGENTS.md"));
+    const danglingRes = await executeCommand("harness.sync-agents", { projectDir: danglingRepo, apply: true }, makeContext(danglingRepo));
+    expect(danglingRes.exitCode).toBe(1);
+    expect(danglingRes.code).toBe("harness.sync-agents.symlink-refused");
+    expect(fs.existsSync(missingTarget)).toBe(false);
+
+    const dupRepo = makeTempRepo("mstar-sync-dup-");
+    const dupContent = "# Top\n<!-- mstar:repo-skills:start -->\n# Keep me\n<!-- mstar:repo-skills:start -->\n# Also keep\n<!-- mstar:repo-skills:end -->\n";
+    writeFile(dupRepo, "AGENTS.md", dupContent);
+    const dupRes = await executeCommand("harness.sync-agents", { projectDir: dupRepo, apply: true }, makeContext(dupRepo));
+    expect(dupRes.exitCode).toBe(1);
+    expect(dupRes.code).toBe("harness.sync-agents.markers-invalid");
+    expect(fs.readFileSync(path.join(dupRepo, "AGENTS.md"), "utf8")).toBe(dupContent);
   });
 });

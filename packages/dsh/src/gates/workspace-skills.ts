@@ -1,9 +1,8 @@
 /**
- * Workspace-scoped `.agents/skills/<slug>/SKILL.md` provider for dsh.
- *
- * Keeps the `mstar` provider strictly isolated (`includeDefaultRoots: false`)
- * while letting dsh discover repo-local skills under `<cwd>/.agents/skills/`
- * without colliding with plugin-owned skill names or following symlinks.
+ * see docs/specs/architecture/document-corpus.md — workspace-scoped
+ * `.agents/skills/<slug>/SKILL.md` provider for dsh. Keeps the `mstar` provider
+ * isolated (`includeDefaultRoots: false`) while discovering repo-local skills
+ * under `<cwd>/.agents/skills/` without plugin collisions or symlink escapes.
  */
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -14,6 +13,7 @@ import type {
   SkillLookupOptions,
   SkillProvider,
 } from '@deepseek-ai/dsh-skill'
+import { extractFrontmatterAndBody, parseDocumentFrontmatter } from '@mstar-harness/engine/kernel'
 
 const WORKSPACE_PROVIDER_NAME = 'mstar-workspace'
 const WORKSPACE_PROJECT_AGENTS_RANK = 200
@@ -24,20 +24,23 @@ type ParsedWorkspaceFrontmatter = {
   body: string
 }
 
-function parseSkillFrontmatter(content: string): ParsedWorkspaceFrontmatter {
-  const normalized = content.replace(/^\uFEFF/, '')
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(normalized)
-  if (match === null) return { body: normalized.trim() }
-  const fm = match[1]!
-  const body = normalized.slice(match[0].length).trim()
-  const nameMatch = /^name:\s*["']?([^"'\r\n]+)["']?\s*$/m.exec(fm)
-  const descMatch = /^description:\s*(?:"([^"]*)"|'([^']*)'|([^\r\n]+))/m.exec(fm)
-  const name = nameMatch?.[1]?.trim()
-  const description = (descMatch?.[1] ?? descMatch?.[2] ?? descMatch?.[3] ?? '').trim()
-  return {
-    ...(name !== undefined && name !== '' ? { name } : {}),
-    ...(description !== '' ? { description } : {}),
-    body,
+function parseSkillFrontmatter(content: string, source = 'SKILL.md'): ParsedWorkspaceFrontmatter {
+  const { frontmatter, body, fenced } = extractFrontmatterAndBody(content)
+  if (!fenced || frontmatter.trim() === '') return { body: body.trim() }
+  try {
+    const parsed = parseDocumentFrontmatter(frontmatter, source)
+    const name = typeof parsed.name === 'string' && parsed.name.trim() !== '' ? parsed.name.trim() : undefined
+    const description =
+      typeof parsed.description === 'string' && parsed.description.trim() !== ''
+        ? parsed.description.trim()
+        : undefined
+    return {
+      ...(name !== undefined ? { name } : {}),
+      ...(description !== undefined ? { description } : {}),
+      body: body.trim(),
+    }
+  } catch {
+    return { body: body.trim() }
   }
 }
 

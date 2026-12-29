@@ -287,20 +287,32 @@ describe("OpenCode V2 native entry registration", () => {
     );
     fs.symlinkSync(escapedDir, path.join(projectDir, ".agents", "skills", "escaped"));
 
-    const fixture = makeContext({}, { projectDir });
-    await runSetup(fixture.context);
+    const unreadableDir = path.join(projectDir, ".agents", "skills", "unreadable-skill");
+    fs.mkdirSync(unreadableDir, { recursive: true });
+    const unreadableFile = path.join(unreadableDir, "SKILL.md");
+    fs.writeFileSync(unreadableFile, "---\nname: unreadable-skill\ndescription: Unreadable.\n---\n\n# Hidden\n", "utf8");
+    const canChmod = typeof process.getuid === "function" && process.getuid() !== 0;
+    if (canChmod) fs.chmodSync(unreadableFile, 0o000);
 
-    const localSkill = fixture.skills.get("repo-local-guide") as { path?: string; content?: string } | undefined;
-    expect(localSkill).toBeDefined();
-    expect(localSkill!.path).toBe(path.join(repoSkillDir, "SKILL.md"));
-    expect(localSkill!.content).toContain("# Repo Local Guide");
+    try {
+      const fixture = makeContext({}, { projectDir });
+      await runSetup(fixture.context);
 
-    expect(fixture.skills.has("escaped")).toBe(false);
-    expect(fixture.skills.has("mstar-harness-core")).toBe(false);
+      const localSkill = fixture.skills.get("repo-local-guide") as { path?: string; content?: string } | undefined;
+      expect(localSkill).toBeDefined();
+      expect(localSkill!.path).toBe(path.join(repoSkillDir, "SKILL.md"));
+      expect(localSkill!.content).toContain("# Repo Local Guide");
 
-    const bundledCore = fixture.skills.get("mstar-coding-behavior") as { path?: string; content?: string } | undefined;
-    expect(bundledCore).toBeDefined();
-    expect(bundledCore!.path).toContain("harness-skills");
-    expect(bundledCore!.content).not.toContain("# Colliding Core Copy");
+      expect(fixture.skills.has("escaped")).toBe(false);
+      expect(fixture.skills.has("mstar-harness-core")).toBe(false);
+      if (canChmod) expect(fixture.skills.has("unreadable-skill")).toBe(false);
+
+      const bundledCore = fixture.skills.get("mstar-coding-behavior") as { path?: string; content?: string } | undefined;
+      expect(bundledCore).toBeDefined();
+      expect(bundledCore!.path).toContain("harness-skills");
+      expect(bundledCore!.content).not.toContain("# Colliding Core Copy");
+    } finally {
+      if (canChmod) fs.chmodSync(unreadableFile, 0o644);
+    }
   });
 });

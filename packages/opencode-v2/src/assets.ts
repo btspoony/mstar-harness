@@ -230,15 +230,17 @@ export function loadBundledSkills(level: SkillLevel = "core"): SkillEntry[] {
   return [...core, ...loadSkillsFromDir(bundledFullSkillsDir)].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+export type WorkspaceSkillEntry = SkillEntry & { content: string };
+
 /**
  * Scan workspace-local `.agents/skills/<slug>/SKILL.md` regular directories
- * (rejecting symlinks and skipping names already owned by bundled skills so
- * repo-local skills never collide with or pollute the plugin namespace).
+ * (rejecting symlinks and skipping unreadable files or names already owned by
+ * bundled skills so repo-local skills never collide with or break plugin setup).
  */
 export function loadWorkspaceSkills(
   workspaceDir: string | undefined,
   excludeNames: ReadonlySet<string> = new Set(),
-): SkillEntry[] {
+): WorkspaceSkillEntry[] {
   if (workspaceDir === undefined || workspaceDir.trim() === "") return [];
   const resolvedRoot = path.resolve(workspaceDir);
   const agentsDir = path.join(resolvedRoot, ".agents");
@@ -255,7 +257,7 @@ export function loadWorkspaceSkills(
   } catch {
     return [];
   }
-  const result: SkillEntry[] = [];
+  const result: WorkspaceSkillEntry[] = [];
   for (const slug of dirNames) {
     const skillDir = path.join(skillsDir, slug);
     const skillFile = path.join(skillDir, "SKILL.md");
@@ -268,9 +270,15 @@ export function loadWorkspaceSkills(
     } catch {
       continue;
     }
+    let content: string;
+    try {
+      content = fs.readFileSync(skillFile, "utf8");
+    } catch {
+      continue;
+    }
     let name = slug;
     try {
-      const { frontmatter } = extractFrontmatterAndBody(fs.readFileSync(skillFile, "utf8"));
+      const { frontmatter } = extractFrontmatterAndBody(content);
       const parsed = parseSimpleFrontmatter(frontmatter, skillFile);
       if (typeof parsed.name === "string" && parsed.name.trim() !== "") {
         name = parsed.name.trim();
@@ -279,7 +287,7 @@ export function loadWorkspaceSkills(
       name = slug;
     }
     if (excludeNames.has(name)) continue;
-    result.push({ name, location: skillFile });
+    result.push({ name, location: skillFile, content });
   }
   return result;
 }

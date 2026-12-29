@@ -44,7 +44,7 @@ describe('dsh workspace .agents/skills isolation', () => {
     await mkdir(join(workspace, '.agents', 'skills', 'repo-local-tool'), { recursive: true })
     await writeFile(
       join(workspace, '.agents', 'skills', 'repo-local-tool', 'SKILL.md'),
-      '---\nname: repo-local-tool\ndescription: Repo-local helper skill.\n---\n\n# Repo Local Tool\n\nBody text.\n',
+      '---\nname: repo-local-tool\ndescription: |\n  Repo-local helper skill\n  with multiline description.\n---\n\n# Repo Local Tool\n\nBody text.\n',
     )
     await mkdir(join(workspace, '.agents', 'skills', 'mstar-conventions'), { recursive: true })
     await writeFile(
@@ -68,6 +68,8 @@ describe('dsh workspace .agents/skills isolation', () => {
       const repoSkill = listed.find((s) => s.name === 'repo-local-tool')
       expect(repoSkill).toBeDefined()
       expect(repoSkill!.provider).toBe('mstar-workspace')
+      expect(repoSkill!.description).toContain('multiline description')
+      expect(repoSkill!.description.trim()).not.toBe('|')
       expect(listed.some((s) => s.name === 'escaped')).toBe(false)
 
       const loaded = await ctx.skills.get('repo-local-tool', { cwd: workspace })

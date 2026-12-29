@@ -57,7 +57,7 @@ function readCoveredPaths(parsed: Record<string, unknown>): string[] {
   return raw.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "");
 }
 
-function findBrokenRelativeLinks(repoRoot: string, skillFile: string, body: string): RepoSkillFinding[] {
+function findBrokenRelativeLinks(repoRoot: string, skillFile: string, body: string, bodyLineOffset = 0): RepoSkillFinding[] {
   const findings: RepoSkillFinding[] = [];
   const canonicalRoot = (() => {
     try {
@@ -83,12 +83,12 @@ function findBrokenRelativeLinks(repoRoot: string, skillFile: string, body: stri
         rawTarget === "" ||
         rawTarget.startsWith("#") ||
         rawTarget.startsWith("{") ||
+        rawTarget.startsWith("//") ||
         SCHEME_RE.test(rawTarget) ||
         rawTarget.startsWith("/")
       ) {
         continue;
       }
-      if (!rawTarget.startsWith("./") && !rawTarget.startsWith("../")) continue;
       const targetNoAnchor = rawTarget.split("#")[0]!.split("?")[0]!;
       if (targetNoAnchor === "") continue;
       const resolvedTarget = resolve(skillDir, targetNoAnchor);
@@ -97,7 +97,7 @@ function findBrokenRelativeLinks(repoRoot: string, skillFile: string, body: stri
           ok: false,
           severity: "medium",
           code: "repo-skills.broken-link",
-          line: i + 1,
+          line: bodyLineOffset + i + 1,
           message: `relative link "${rawTarget}" does not exist`,
           fix: `Update or remove the broken relative link "${rawTarget}" in SKILL.md.`,
         });
@@ -110,7 +110,7 @@ function findBrokenRelativeLinks(repoRoot: string, skillFile: string, body: stri
             ok: false,
             severity: "medium",
             code: "repo-skills.broken-link",
-            line: i + 1,
+            line: bodyLineOffset + i + 1,
             message: `relative link "${rawTarget}" resolves outside the repository root`,
             fix: `Point "${rawTarget}" to a target inside ${repoRoot}.`,
           });
@@ -120,7 +120,7 @@ function findBrokenRelativeLinks(repoRoot: string, skillFile: string, body: stri
           ok: false,
           severity: "medium",
           code: "repo-skills.broken-link",
-          line: i + 1,
+          line: bodyLineOffset + i + 1,
           message: `relative link "${rawTarget}" cannot be resolved`,
           fix: `Replace "${rawTarget}" with a readable in-repository path.`,
         });
@@ -302,6 +302,16 @@ export function lintRepoSkills(
                 fix: `Set name: ${slug} or rename the directory to ${declaredName}.`,
               });
             }
+            const declaredDescription = typeof parsed.description === "string" ? parsed.description.trim() : "";
+            if (declaredDescription === "") {
+              violations.push({
+                ok: false,
+                severity: "medium",
+                code: "repo-skills.structure",
+                message: `SKILL.md in .agents/skills/${slug} is missing required non-empty frontmatter field "description"`,
+                fix: "Add a non-empty description explaining when an agent should use this skill.",
+              });
+            }
           } catch (error) {
             violations.push({
               ok: false,
@@ -317,16 +327,20 @@ export function lintRepoSkills(
           parsed !== null && typeof parsed.sync_commit === "string"
             ? parsed.sync_commit.trim()
             : extractSyncCommit(content, skillFile);
+        const kind = parsed !== null && typeof parsed.kind === "string" ? parsed.kind.trim() : "";
+        const exemptMissingSync = slug === "corpus-discovery" || kind === "corpus-discovery";
         const coveredPaths = parsed !== null ? readCoveredPaths(parsed) : [];
         const sync = resolveSyncCommitDrift(root, rawSyncCommit, coveredPaths, headSha);
         if (sync.status === "missing") {
-          violations.push({
-            ok: false,
-            severity: "medium",
-            code: "repo-skills.sync-commit-missing",
-            message: sync.detail,
-            fix: "Pin sync_commit to the current git HEAD SHA in SKILL.md frontmatter.",
-          });
+          if (!exemptMissingSync) {
+            violations.push({
+              ok: false,
+              severity: "medium",
+              code: "repo-skills.sync-commit-missing",
+              message: sync.detail,
+              fix: "Pin sync_commit to the current git HEAD SHA in SKILL.md frontmatter.",
+            });
+          }
         } else if (sync.status === "invalid") {
           violations.push({
             ok: false,
@@ -353,7 +367,9 @@ export function lintRepoSkills(
           });
         }
 
-        violations.push(...findBrokenRelativeLinks(root, skillFile, body));
+        const bodyIdx = body === "" ? content.length : content.lastIndexOf(body);
+        const bodyLineOffset = bodyIdx > 0 ? content.slice(0, bodyIdx).split(/\r?\n/).length - 1 : 0;
+        violations.push(...findBrokenRelativeLinks(root, skillFile, body, bodyLineOffset));
 
         if (options.checkBudget !== undefined) {
           const budget = options.checkBudget(content);
@@ -371,7 +387,6 @@ export function lintRepoSkills(
           }
         }
 
-        const kind = parsed !== null && typeof parsed.kind === "string" ? parsed.kind.trim() : "";
         if (kind.startsWith("promoted-") && sync.resolvedSha !== null) {
           const commitTimeMs = parseCommitTimestampMs(root, sync.resolvedSha);
           const windowMs = retireWindowDays * 24 * 60 * 60 * 1000;
