@@ -523,6 +523,12 @@ function acquirePlanboardLock(harnessDir: string): () => void {
   const acquiredAt = new Date().toISOString();
   const lockPayload = JSON.stringify({ pid: process.pid, acquiredAt });
   writeFileSync(tmpPath, lockPayload);
+  const release = (): void => {
+    try {
+      const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown; acquiredAt?: unknown };
+      if (parsed.pid === process.pid && parsed.acquiredAt === acquiredAt) unlinkSync(lockPath);
+    } catch {}
+  };
   try {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
@@ -530,12 +536,7 @@ function acquirePlanboardLock(harnessDir: string): () => void {
         try {
           unlinkSync(tmpPath);
         } catch {}
-        return () => {
-          try {
-            const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown; acquiredAt?: unknown };
-            if (parsed.pid === process.pid && parsed.acquiredAt === acquiredAt) unlinkSync(lockPath);
-          } catch {}
-        };
+        return release;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         let holderPid: number | null = null;
@@ -546,6 +547,7 @@ function acquirePlanboardLock(harnessDir: string): () => void {
         if (holderPid === null || !planboardPidAlive(holderPid)) {
           const guardPath = `${lockPath}.recover`;
           let guardHeld = false;
+          let replaced = false;
           try {
             try {
               linkSync(tmpPath, guardPath);
@@ -572,17 +574,15 @@ function acquirePlanboardLock(harnessDir: string): () => void {
               const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown };
               if (typeof parsed.pid === "number") freshPid = parsed.pid;
             } catch {}
-            if (freshPid === null || !planboardPidAlive(freshPid)) {
-              try {
-                unlinkSync(lockPath);
-              } catch {}
-            } else {
+            if (freshPid !== null && planboardPidAlive(freshPid)) {
               throw new PlanboardError("planboard.busy", `Another planboard writer (pid ${freshPid}) holds ${lockPath}. Nothing was changed.`, {
                 path: lockPath,
                 pid: freshPid,
                 recovery: "Wait for the competing planboard writer to finish, then retry the same `mstar planboard` command.",
               });
             }
+            renameSync(tmpPath, lockPath);
+            replaced = true;
           } finally {
             if (guardHeld) {
               try {
@@ -591,6 +591,7 @@ function acquirePlanboardLock(harnessDir: string): () => void {
               } catch {}
             }
           }
+          if (replaced) return release;
           continue;
         }
         throw new PlanboardError("planboard.busy", `Another planboard writer (pid ${holderPid}) holds ${lockPath}. Nothing was changed.`, {
