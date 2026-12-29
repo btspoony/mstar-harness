@@ -16,7 +16,7 @@ description: "Use when feature, requirement or goal needs 10x/100x analysis or `
 
 ## Workflow
 
-1. **Evidence.** Inspect repo/product/chat (product/user/baseline/direction, cited numbers, rest assumed). With compass skills, record the 4-field card (principle/conflict, goal/guardrail, live probe vs assumption, flip condition) & `L0/L1` tier.
+1. **Evidence.** Inspect repo/chat (product/user/baseline/direction, cited, rest=assumed). With `.agents/skills/{design-principles,project-goals}/SKILL.md`, note 4-field card (P#/conflict, goal/guardrail, probe vs assumption, flip) & tier (`L0`=stop: risk/irreversible/conflict/uncalibrated; `L1`=opt-in reversible+log).
 2. **Constraints.** Hard (security, privacy, a11y, legal, platform, budget, fixed) bind all.
 3. **Problem existence.** Needed? Wrong goal or defect workaround; deletion may lead.
 4. **Target.** One value metric, 10x/100x: `baseline x factor` up, `baseline / factor` down.

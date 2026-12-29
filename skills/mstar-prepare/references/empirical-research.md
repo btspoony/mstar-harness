@@ -28,11 +28,12 @@ Attach these four compact fields before recommending a direction or locking a no
 
 ### Single-Override Revocation (Circuit Breaker)
 
-- **Any single Owner override** (`Revise` or overriding a recommendation) in an `L1` decision class **immediately demotes** that class back to `L0` ask-first.
-- It remains `L0` until a concrete counter-example is added to `design-principles` and the class is recalibrated with explicit Owner opt-in.
+- **Any single Owner override** (`Revise` or overriding a recommendation) in an `L1` class **immediately demotes** it back to `L0` ask-first.
+- **Record & re-read**: persist active `L1` delegations and revocations in `.agents/skills/design-principles/SKILL.md` under `## Autonomy Tiers & Revocation (L0 / L1)` (and matching `owner-decisions.md` receipt when present); read before reusing any `L1` opt-in.
+- It stays `L0` until a counter-example is added to `design-principles` and recalibrated with explicit Owner opt-in.
 
 ## Caller Integration
 
-- **`mstar-prepare` Step 1**: complete the 4-field card and check `L0` vs opt-in `L1` before framing the Goal Contract or plan lock.
-- **`mstar-wish` Step 1**: record the 4-field card and `L0`/`L1` tier inline (standalone pack closure; zero cross-skill load) to separate cited facts from unverified hypotheses before recommending a lead approach.
-- **`mstar-solution-options`**: include the card once beside the option set so every tier and recommendation traces back to `P#`, `project-goals`, a live probe, and a flip condition, keeping `L0` choices explicit and Owner-owned.
+- **`mstar-prepare` Step 1**: fill the 4-field card and `L0`/`L1` check before Goal Contract or plan lock.
+- **`mstar-wish` Step 1**: record card and `L0`/`L1` tier inline (standalone closure; no cross-skill load) before picking a lead approach.
+- **`mstar-solution-options`**: include the card beside the option set, tying each tier to `P#`, `project-goals`, probe, and flip condition.
