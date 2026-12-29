@@ -25,17 +25,18 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand as an impleme
 
 ### Requirement-first simplicity
 
-- Apply **Occam's razor and YAGNI**: prefer fewer concepts, moving parts, and assumptions that fully satisfy current requirements. Small does not mean incomplete, temporary, symptom-only, or cleverly compressed; a one-liner that needs decoding is not simpler. Between equally simple options, choose the one correct at the affected boundaries.
-- Do not grow a design from existing layers just because they exist. Keep useful patterns, but replace a bad abstraction when the requested outcome requires it; do not preserve it solely for consistency.
-- Never add imagined future features, extension frameworks, configuration knobs, compatibility wrappers, or speculative error handling. Each addition must answer a current requirement or a demonstrated risk in a supported workflow. Keep values in their existing form unless the contract requires conversion; do not add layers or wrappers merely to reshape them.
-- Do not add validation, confirmation, or preflight gates for unsupported or hypothetical conditions. Retain trust-boundary validation, required authorization, security, data-loss prevention, accessibility, necessary hardware calibration, and requested behavior. Moving or merging code preserves its validation and error handling.
+- Apply **Occam's razor and YAGNI**: prefer fewer concepts, moving parts and assumptions that satisfy current requirements. Small does not mean incomplete, temporary, symptom-only or cleverly compressed; a one-liner needing decoding is not simpler. Between equally simple options, choose the one correct at affected boundaries.
+- Do not grow a design from existing layers just because they exist. Keep useful patterns; replace a bad abstraction when the outcome requires it, never preserve it solely for consistency.
+- Never add imagined future features, extension frameworks, configuration knobs, compatibility wrappers or speculative error handling. Each addition must answer a current requirement or demonstrated risk. Keep values in their existing form unless the contract requires conversion; do not add layers or wrappers merely to reshape them.
+- Do not add validation, confirmation or preflight gates for unsupported or hypothetical conditions. Retain trust-boundary validation, required authorization, security, data-loss prevention, accessibility, hardware calibration and requested behavior. Moving or merging code preserves its validation and error handling.
+- **UI edits:** read `DESIGN.md` tokens (`mstar-design-md`) and derived fixtures (`mstar-design-system`) first; never hand-edit generated fixtures or diverge from the confirmed prototype.
 - Take the **first option that fully works**, not the shortest incomplete diff:
   1. Reuse a valid project helper, component, service, or pattern as surrounding code does; a suitable house component takes precedence over a native replacement.
   2. Use a standard-library or platform feature when no suitable house solution exists.
   3. Use an installed dependency; check its documentation and types before assuming it lacks the capability.
-  4. Otherwise write the minimum readable direct solution. Add an established, well-maintained library only when it reduces overall complexity or improves reliability; check maintenance and size, and state the need in one sentence, not a new package for a few lines.
-- Centralize and reuse sources of truth for prompts, contracts, and data instead of copying them; do not invent an abstraction framework to do so.
-- Mark a deliberate bounded shortcut with `simplify:` and its ceiling/bound. For an unavoidable workaround, explain why, label it `simplify:` or `temporary:`, and record its bound in the existing plan/status artifact before claiming completion. A `temporary` marker must cite that artifact.
+  4. Otherwise write the minimum readable direct solution. Add an established, maintained library only when it reduces complexity or improves reliability; check maintenance and size, and state the need in one sentence.
+- Centralize and reuse sources of truth for prompts, contracts and data instead of copying them; do not invent an abstraction framework.
+- Mark a deliberate bounded shortcut with `simplify:` and its ceiling/bound. For an unavoidable workaround, label it `simplify:` or `temporary:` and record its bound in the existing plan/status artifact before claiming completion; `temporary` must cite that artifact.
 
 ### Architecture governance rounds
 
@@ -50,14 +51,14 @@ Treat ordinary agent mistakes as expected usage. Prioritize **discoverability, f
 - Keep agent-authored content and mutations revisable through supported public operations. Avoid one-way restrictions or hidden manual repair; protect truly irreversible actions without making routine edits irreversible.
 - Refusals must name the actual cause and exact supported recovery, not a generic block or an undocumented escape. When authority or an external prerequisite is missing, identify it honestly rather than inventing a bypass.
 - Preserve real errors, distinctions, and partial outcomes. Never swallow or normalize away failures, fabricate success, or silently substitute a fallback that changes the meaning of the result.
-- When a correction returns, move it up the ladder instead of restating it: remove the choice → deterministic check → runtime verification → prose (`references/constraint-ladder.md`); a comment states only what the code cannot show, and carries its own bounds (`references/comments.md`).
+- When a correction returns, move it up the ladder instead of restating it: remove the choice → deterministic check → runtime verification → prose (`references/constraint-ladder.md`); a comment states only what code cannot show, carrying its own bounds (`references/comments.md`).
 
 ### Surgical diagnosis and review
 
 - Trace each changed region to the request, acceptance criteria, or a necessary integration fix. Follow callers only far enough to resolve the concrete affected behavior; do not restart repository-wide investigation.
 - Read complete errors and relevant traces. Use observations to form a falsifiable cause, not a guessed patch. If reproduction is unavailable, disclose that limit and obtain the smallest missing evidence.
-- Do not suppress an exception or special-case the failing input to make symptoms disappear. Correct the responsible invariant or flow and cover the demonstrated regression.
-- Review suggestions are technical input, not automatic authorization. Prioritize correctness, security, and data loss; reject unrelated feature requests and ungrounded style changes rather than expanding scope.
+- Do not suppress an exception or special-case the failing input to hide symptoms. Correct the responsible invariant or flow and cover the demonstrated regression.
+- Review suggestions are technical input, not authorization. Prioritize correctness, security and data loss; reject unrelated feature requests and ungrounded style changes rather than expanding scope.
 
 ## Evidence
 

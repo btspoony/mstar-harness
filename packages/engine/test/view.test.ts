@@ -250,6 +250,16 @@ describe("resolveViewRoots", () => {
 });
 
 describe("buildPacketIndex", () => {
+  test("excludes generated visual-compare index.html from packet files", () => {
+    const harnessDir = makeHarness();
+    writeEvidence(harnessDir, "wf-visual", { verification_surface: "visual" });
+    writeFixture(harnessDir, "evidence/wf-visual/visual-compare/index.html", "<!doctype html>");
+    writeFixture(harnessDir, "evidence/wf-visual/prototypes/p1.html", "<!doctype html>");
+    const packet = buildPacketIndex(resolveViewRoots(harnessDir)).find((entry) => entry.root === "evidence");
+    expect(packet?.files.some((file) => file.relPath.includes("visual-compare"))).toBe(false);
+    expect(packet?.files.find((file) => file.relPath.endsWith("prototypes/p1.html"))?.kind).toBe("prototype");
+  });
+
   test("assembles the notes anchor packet by convention and hides raw JSON files", () => {
     const { harnessDir, roots } = seededHarness();
     const packet = packetFor(roots, "notes");
@@ -293,6 +303,7 @@ describe("buildPacketIndex", () => {
     expect(files.get("captures/base.png")?.kind).toBe("image");
     expect(files.get("captures/cp1.png")?.kind).toBe("image");
     expect(files.has("manifest.json")).toBe(false);
+    expect(packet.files.some((file) => file.relPath.includes("visual-compare"))).toBe(false);
 
     expect(packet.evidence?.verdict).toBe("on-track");
     expect(packet.evidence?.verificationSurface).toBe("visual+behavioral");

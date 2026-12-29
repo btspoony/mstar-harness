@@ -6,6 +6,7 @@ import {
   JOURNEY_COMMAND_TIMEOUT_MS,
   JOURNEY_OUTCOMES,
   MEMO_DISPOSITIONS,
+  VERIFICATION_SURFACES,
   VERIFICATION_VERDICTS,
   VerificationError,
   bootstrapVerification,
@@ -57,6 +58,10 @@ type VerifyInput = {
   goalFile?: string;
   prototypeRevision?: string;
   prototypeFile?: string;
+  surface?: (typeof VERIFICATION_SURFACES)[number];
+  fixtureFile?: string;
+  ownerWaiverReceipt?: string;
+  ownerDecisionFile?: string;
   baseSha?: string;
   baseStatus?: BaseStatus;
   baseReason?: string;
@@ -107,6 +112,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     goalFile: absolutePath.optional(),
     prototypeRevision: nonBlank.optional(),
     prototypeFile: absolutePath.optional(),
+    surface: z.enum(VERIFICATION_SURFACES).optional(),
+    fixtureFile: absolutePath.optional(),
     baseSha: nonBlank.optional(),
     baseStatus: z.enum(BASE_STATUSES).optional(),
     baseReason: z.string().optional(),
@@ -130,6 +137,10 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     goalFile: absolutePath.optional(),
     prototypeRevision: nonBlank.optional(),
     prototypeFile: absolutePath.optional(),
+    surface: z.enum(VERIFICATION_SURFACES).optional(),
+    fixtureFile: absolutePath.optional(),
+    ownerWaiverReceipt: nonBlank.optional(),
+    ownerDecisionFile: absolutePath.optional(),
     lang: z.enum(PROCESS_LANGUAGES).optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
@@ -143,6 +154,7 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     goalFile: absolutePath.optional(),
     prototypeRevision: nonBlank.optional(),
     prototypeFile: absolutePath.optional(),
+    fixtureFile: absolutePath.optional(),
     report: absolutePath.optional(),
     summary: z.string().optional(),
     packet: absolutePath.optional(),
@@ -330,7 +342,13 @@ function failed(
             : "Capture a clean observation without source files, diff headers, or review reports, then retry mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
           : error.code === "verify.base-missing"
             ? 'Capture Base at <base_sha> into <harness>/evidence/<workflow-id>/base/<attempt>/ (or <harness>/evidence/<workflow-id>/<plan-id>/base/<attempt>/ when --plan differs from --workflow) and pass mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --base-observation <abs-path> --cp-observation <abs-path>; OR pass mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> --base-status feature-absent --base-reason "<proof>".'
-            : error.code === "verify.attempt-duplicate"
+            : error.code === "verify.visual-captures-missing"
+              ? 'Capture rendered screenshots (.png|.jpg|.jpeg|.webp) into <harness>/evidence/<workflow-id>[/<plan-id>]/<cp-dir>/<attempt>/captures/ and (when --prototype-file is set) prototype/<attempt>/captures/, per mstar-verification/references/execution/browser.md, then retry mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --surface visual; for a non-visual/pre-impl check start a separate workspace or workflow with --surface behavioral.'
+              : error.code === "verify.fixture-not-tracked"
+                ? "Store the derived fixture as a tracked repository file (not under {HARNESS_DIR} or .mstar/) and retry with --fixture-file <tracked-path> on verify init/packet/record."
+                : error.code === "verify.prototype-waiver-unattested"
+                  ? "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then retry mstar verify packet --workflow <workflow-id> [--plan <plan-id>] --cp <CPk> --owner-waiver-receipt <OD-NNN|dec-...> [--owner-decision-file <abs-path>], or remove the waiver claim from --in-slice."
+                  : error.code === "verify.attempt-duplicate"
             ? "Inspect recorded attempts with mstar verify status --workflow <workflow-id> [--plan <plan-id>], then retry with a fresh --attempt-id or omit --attempt-id to auto-allocate the next sequence id."
             : error.code === "verify.memo-not-found"
               ? "Inspect recorded Steering Memos with mstar verify status --workflow <workflow-id> [--plan <plan-id>], then retry mstar verify resolve-memo --workflow <workflow-id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
@@ -381,6 +399,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
     ...(parsed.data.planFile === undefined ? {} : { planFile: trimOpt(parsed.data.planFile) }),
     ...(parsed.data.goalFile === undefined ? {} : { goalFile: trimOpt(parsed.data.goalFile) }),
     ...(parsed.data.prototypeFile === undefined ? {} : { prototypeFile: trimOpt(parsed.data.prototypeFile) }),
+    ...(parsed.data.fixtureFile === undefined ? {} : { fixtureFile: trimOpt(parsed.data.fixtureFile) }),
+    ...(parsed.data.ownerDecisionFile === undefined ? {} : { ownerDecisionFile: trimOpt(parsed.data.ownerDecisionFile) }),
     ...(parsed.data.observation === undefined ? {} : { observation: trimOpt(parsed.data.observation) }),
     ...(parsed.data.baseObservation === undefined ? {} : { baseObservation: trimOpt(parsed.data.baseObservation) }),
     ...(parsed.data.cpObservation === undefined ? {} : { cpObservation: trimOpt(parsed.data.cpObservation) }),
@@ -414,6 +434,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.goalFile === undefined ? {} : { goalFile: data.goalFile }),
         ...(data.prototypeRevision === undefined ? {} : { prototypeRevision: data.prototypeRevision }),
         ...(data.prototypeFile === undefined ? {} : { prototypeFile: data.prototypeFile }),
+        ...(data.surface === undefined ? {} : { surface: data.surface }),
+        ...(data.fixtureFile === undefined ? {} : { fixtureFile: data.fixtureFile }),
         ...(data.baseSha === undefined ? {} : { baseSha: data.baseSha }),
         ...(data.baseStatus === undefined ? {} : { baseStatus: data.baseStatus }),
         ...(data.baseReason === undefined ? {} : { baseReason: data.baseReason }),
@@ -440,6 +462,10 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.goalFile === undefined ? {} : { goalFile: data.goalFile }),
         ...(data.prototypeRevision === undefined ? {} : { prototypeRevision: data.prototypeRevision }),
         ...(data.prototypeFile === undefined ? {} : { prototypeFile: data.prototypeFile }),
+        ...(data.surface === undefined ? {} : { surface: data.surface }),
+        ...(data.fixtureFile === undefined ? {} : { fixtureFile: data.fixtureFile }),
+        ...(data.ownerWaiverReceipt === undefined ? {} : { ownerWaiverReceipt: data.ownerWaiverReceipt }),
+        ...(data.ownerDecisionFile === undefined ? {} : { ownerDecisionFile: data.ownerDecisionFile }),
         ...(data.lang === undefined ? {} : { lang: data.lang }),
       }));
     }
@@ -454,6 +480,7 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.goalFile === undefined ? {} : { goalFile: data.goalFile }),
         ...(data.prototypeRevision === undefined ? {} : { prototypeRevision: data.prototypeRevision }),
         ...(data.prototypeFile === undefined ? {} : { prototypeFile: data.prototypeFile }),
+        ...(data.fixtureFile === undefined ? {} : { fixtureFile: data.fixtureFile }),
         ...(data.cpSha === undefined ? {} : { cpSha: data.cpSha }),
         ...(data.report === undefined ? {} : { reportPath: data.report }),
         ...(data.summary === undefined ? {} : { summary: data.summary }),
@@ -659,6 +686,8 @@ const contract: Record<VerifyVerb, {
       { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file; --goal takes precedence when both are given." },
       { key: "prototypeRevision", flags: "--prototype-revision <rev>", required: false, help: "Prototype baseline revision; defaults to ad-hoc when --prototype-file is given without a plan." },
       { key: "prototypeFile", flags: "--prototype-file <abs-path>", required: false, help: "Absolute path to an existing readable prototype baseline file (pointer only, never inlined into blind packets)." },
+      { key: "surface", flags: `--surface <${VERIFICATION_SURFACES.join("|")}>`, required: false, help: "Verification surface persisted on the manifest; refuses a conflict with plan verification_surface; ad-hoc defaults to unspecified." },
+      { key: "fixtureFile", flags: "--fixture-file <abs-path>", required: false, help: "Tracked machine-readable fixture path derived from the confirmed prototype (never under {HARNESS_DIR} or .mstar/)." },
       { key: "baseSha", flags: "--base-sha <sha>", required: false, help: "Defaults to plan ## Async Verification base_sha, git rev-parse HEAD, or unpinned." },
       { key: "baseStatus", flags: `--base-status <${BASE_STATUSES.join("|")}>`, required: false, help: "Baseline capture status (captured | feature-absent | not-applicable); feature-absent requires --base-reason." },
       { key: "baseReason", flags: "--base-reason <text>", required: false, help: "Required proof when --base-status is feature-absent; optional rationale otherwise." },
@@ -687,6 +716,10 @@ const contract: Record<VerifyVerb, {
       { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file for a lazy-init ad-hoc workspace; --goal takes precedence." },
       { key: "prototypeRevision", flags: "--prototype-revision <rev>", required: false, help: "Prototype baseline revision for packet/lazy-init; defaults to ad-hoc when --prototype-file is given without a plan." },
       { key: "prototypeFile", flags: "--prototype-file <abs-path>", required: false, help: "Absolute path to an existing readable prototype baseline file (pointer only, never inlined into blind packets)." },
+      { key: "surface", flags: `--surface <${VERIFICATION_SURFACES.join("|")}>`, required: false, help: "Verification surface for packet/lazy-init; visual enforces rendered prototype/CP captures; refuses conflicts with plan verification_surface." },
+      { key: "fixtureFile", flags: "--fixture-file <abs-path>", required: false, help: "Tracked machine-readable fixture path derived from the confirmed prototype (never under {HARNESS_DIR} or .mstar/)." },
+      { key: "ownerWaiverReceipt", flags: "--owner-waiver-receipt <OD-NNN|dec-...>", required: false, help: "Active Owner decision receipt id (receipt_id or decision_id) required when in-slice claims waive or deviate from the confirmed prototype." },
+      { key: "ownerDecisionFile", flags: "--owner-decision-file <abs-path>", required: false, help: "Owner decisions file (owner-decisions.md) used to verify the waiver receipt instead of scanning {HARNESS_DIR}/{notes,evidence}/**." },
       { key: "lang", flags: `--lang <${PROCESS_LANGUAGES.join("|")}>`, required: false, help: "Process language for generated verification artifacts (auto | zh | en)." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
@@ -708,6 +741,7 @@ const contract: Record<VerifyVerb, {
       { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file for a lazy-init ad-hoc workspace; --goal takes precedence." },
       { key: "prototypeRevision", flags: "--prototype-revision <rev>", required: false, help: "Prototype baseline revision for lazy-init or conflict checking; defaults to ad-hoc when --prototype-file is given without a plan." },
       { key: "prototypeFile", flags: "--prototype-file <abs-path>", required: false, help: "Absolute path to an existing readable prototype baseline file (pointer only, never inlined into blind packets)." },
+      { key: "fixtureFile", flags: "--fixture-file <abs-path>", required: false, help: "Tracked machine-readable fixture path persisted on the manifest (never under {HARNESS_DIR} or .mstar/)." },
       { key: "baseObservation", flags: "--base-observation <abs-path>", required: false, help: "Baseline observation file recorded with the attempt (checked for contamination)." },
       { key: "cpObservation", flags: "--cp-observation <abs-path>", required: false, help: "Checkpoint observation file recorded with the attempt (checked for contamination)." },
       { key: "baseStatus", flags: `--base-status <${BASE_STATUSES.join("|")}>`, required: false, help: "Baseline capture status (captured | feature-absent | not-applicable); feature-absent requires --base-reason." },

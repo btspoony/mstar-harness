@@ -43,6 +43,9 @@ export const VERIFICATION_ERROR_CODES = [
   "verify.attempt-duplicate",
   "verify.packet-contaminated",
   "verify.base-missing",
+  "verify.visual-captures-missing",
+  "verify.fixture-not-tracked",
+  "verify.prototype-waiver-unattested",
   "verify.memo-not-found",
   "verify.memo-already-resolved",
   "verify.recovery-invalid",
@@ -99,6 +102,13 @@ export function resolveGitHeadSha(cwd: string): string {
   } catch {
     return "unpinned";
   }
+}
+
+export function isGitTrackedFile(filePath: string): boolean {
+  const resolved = resolve(filePath);
+  if (!existsSync(resolved)) return false;
+  const out = gitOutput(dirname(resolved), ["ls-files", "--error-unmatch", "--", basename(resolved)]);
+  return out !== undefined && out.toString("utf8").trim() !== "";
 }
 
 export function resolveGitHeadShaOrNull(cwd: string): string | null {

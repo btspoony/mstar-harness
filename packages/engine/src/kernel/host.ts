@@ -84,6 +84,8 @@ export const CORE_ENTRY_SKILLS = [
   "mstar-prepare",
   "mstar-coding-behavior",
   "mstar-verification",
+  "mstar-design-md",
+  "mstar-design-system",
   "drt",
 ] as const;
 

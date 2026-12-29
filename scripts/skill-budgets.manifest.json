@@ -176,6 +176,7 @@
   { "file": "skills/mstar-pr-loop/references/external-review-seat.md", "maxLines": 50, "maxChars": 6600, "maxLineChars": 650 },
   { "file": "skills/mstar-prepare/SKILL.md", "maxLines": 40, "maxChars": 8100, "maxLineChars": 1050 },
   { "file": "skills/mstar-prepare/references/decision-bundle.md", "maxLines": 80, "maxChars": 5500 },
+  { "file": "skills/mstar-prepare/references/visual-delivery.md", "maxLines": 30, "maxChars": 2200 },
   { "file": "skills/mstar-prose/SKILL.md", "maxLines": 90, "maxChars": 8550 },
   { "file": "skills/mstar-prose/references/calibrated-examples.md", "maxLines": 150, "maxChars": 6750 },
   { "file": "skills/mstar-roles/SKILL.md", "maxLines": 90, "maxChars": 6900 },

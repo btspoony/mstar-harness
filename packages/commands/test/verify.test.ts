@@ -81,6 +81,17 @@ function writeText(filePath: string, content: string): string {
   return filePath;
 }
 
+const PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
+
+function writePng(filePath: string): string {
+  mkdirSync(path.dirname(filePath), { recursive: true });
+  writeFileSync(filePath, PNG_1X1);
+  return filePath;
+}
+
 function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), "mstar-verify-family-"));
   tempDirs.push(root);
@@ -544,6 +555,7 @@ describe("verify command family", () => {
     expectRefusal(blankReason, "verify.invalid-input");
     expect(String((blankReason as { message?: string }).message ?? "")).toContain('--base-reason "<proof>"');
 
+    writePng(path.join(f.harness, "evidence", "wf-vis-cli", "p-vis", "cp-1", "att-001", "captures", "cp.png"));
     expect((await executeCommand("verify.packet", { workflow: "wf-vis-cli", plan: "p-vis", cp: "CP1", observation: f.obsFile, baseStatus: "feature-absent", baseReason: "Brand new panel absent at base", harness: f.harness }, ctx)).status).toBe("ok");
     expect(dataOf(await executeCommand("verify.status", { workflow: "wf-vis-cli", plan: "p-vis", harness: f.harness }, ctx))).toMatchObject({
       base_status: "feature-absent",

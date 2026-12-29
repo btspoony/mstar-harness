@@ -7,10 +7,10 @@ import { cliEnvelope, expectUsageDiagnostic, violationCodes } from "./support/cl
 import { DESIGN_LEVEL1 } from "./support/cli-content-fixtures";
 
 // ---------------------------------------------------------------------------
-// mstar design-md validate
+// see skills/mstar-design-md/SKILL.md - mstar lint --type design-md
 // ---------------------------------------------------------------------------
 
-describe("mstar design-md validate — tokens / parity / completeness", () => {
+describe("mstar lint --type design-md — tokens / parity / completeness", () => {
   test("valid Level 1 DESIGN.md → tokens OK, completeness MVP, exit 0", () => {
     withTempDir("mstar-slice4-cli-", (dir) => {
       writeFileSync(join(dir, "DESIGN.md"), DESIGN_LEVEL1);

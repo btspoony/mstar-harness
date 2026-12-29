@@ -21,8 +21,6 @@ export const TOPIC_SKILLS = [
   "mstar-collaboration",
   "mstar-conventions",
   "mstar-delivery",
-  "mstar-design-md",
-  "mstar-design-system",
   "mstar-dispatch-gates",
   "mstar-doc-corpus",
   "mstar-e2e",

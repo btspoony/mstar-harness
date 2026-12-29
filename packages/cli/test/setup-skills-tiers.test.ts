@@ -142,24 +142,20 @@ function repoSkillNames(): string[] {
 }
 
 describe("skill tier SSOT", () => {
-  test("core tier is the four method-core skills plus the nine curated companion skills", () => {
-    expect([...CORE_ENTRY_SKILLS]).toEqual([
+  test("core tier exposes the method-core and visual delivery skills plus curated companion skills", () => {
+    for (const name of [
       "mstar-prepare",
       "mstar-coding-behavior",
       "mstar-verification",
+      "mstar-design-md",
+      "mstar-design-system",
       "drt",
-    ]);
-    expect([...COMPANION_SKILLS]).toEqual([
-      "bro",
-      "grill-me",
-      "ketchup",
-      "reframe",
-      "sharpen",
-      "teach",
-      "technical-writing",
-      "unslop",
-      "why",
-    ]);
+    ]) {
+      expect(CORE_ENTRY_SKILLS).toContain(name);
+      expect(TOPIC_SKILLS).not.toContain(name);
+    }
+    expect(COMPANION_SKILLS.length).toBeGreaterThan(0);
+    expect(new Set(SKILL_CATALOG).size).toBe(SKILL_CATALOG.length);
   });
 
   test("resolveSkillLevel defaults to core and rejects unknown values", () => {

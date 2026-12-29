@@ -42,6 +42,7 @@ import {
   filterPackets,
   formatOrcheSummary,
   groupPacketFiles,
+  isBundlePrototypeFile,
   isFocusedTargetMode,
   matchPacketFile,
   packetFileLabels,
@@ -556,6 +557,106 @@ describe("stage-evidence.ts greenfield baseline card, attempt selector, and mult
     expect(baseLeftHtml).toContain('<span class="curtain-tag curtain-tag-left mono">BASE</span>');
     expect(baseLeftHtml).toContain('data-greenfield-baseline="1"');
     expect(baseLeftHtml).not.toContain("No capture for this checkpoint");
+  });
+});
+
+describe("stage-evidence.ts Prototype baseline comparison", () => {
+  test("parses all Prototype capture path shapes and pairs prototype attempts separately", () => {
+    const parsed: Array<[string, { checkpoint: string; scenario: string; attempt?: string }]> = [
+      ["prototype/att-001/captures/desktop.png", { checkpoint: "Prototype", scenario: "desktop", attempt: "att-001" }],
+      ["prototype/captures/desktop.png", { checkpoint: "Prototype", scenario: "desktop" }],
+      ["captures/prototype/desktop.png", { checkpoint: "Prototype", scenario: "desktop" }],
+      ["prototype-desktop.png", { checkpoint: "Prototype", scenario: "desktop" }],
+      ["proto-att-002/captures/desktop.png", { checkpoint: "Prototype", scenario: "desktop", attempt: "proto-att-002" }],
+    ];
+    for (const [relPath, expected] of parsed) {
+      expect(parseEvidenceCapturePath(relPath)).toEqual(expected);
+    }
+
+    const captures = [
+      { checkpoint: "Prototype", scenario: "desktop", relPath: "prototype/att-001/captures/desktop.png", attempt: "att-001" },
+      { checkpoint: "Prototype", scenario: "desktop", relPath: "prototype/att-002/captures/desktop.png", attempt: "att-002" },
+      { checkpoint: "CP1", scenario: "desktop", relPath: "cp-1/att-001/captures/desktop.png", attempt: "att-001" },
+    ];
+    const pair = pairEvidenceCaptures(["CP1"], captures)[0]!;
+    expect(pair.prototype?.attempt).toBe("att-002");
+    expect(pair.prototypeAttempts.map((c) => c.attempt)).toEqual(["att-001", "att-002"]);
+    expect(pair.checkpoints.map((c) => c.checkpoint)).toEqual(["CP1"]);
+    const overridden = pairEvidenceCaptures(["CP1"], captures, { Prototype: "att-001" })[0]!;
+    expect(overridden.prototype?.attempt).toBe("att-001");
+  });
+
+  test("defaults greenfield Prototype vs CP1 side-by-side and curtain with a left-slot toggle", () => {
+    const packet: PacketItem = {
+      root: "evidence",
+      bundleId: "evidence:proto-gf",
+      title: "Prototype Greenfield",
+      relPath: "proto-gf",
+      pendingCount: 0,
+      evidence: {
+        baseSha: "4e8a91c",
+        baseStatus: "feature-absent",
+        baseReason: "No base route",
+        prototypeRevision: "p1",
+        checkpoints: ["CP1"],
+      },
+      files: [
+        { relPath: "proto-gf/digest.md", kind: "markdown" },
+        { relPath: "proto-gf/prototype/att-001/captures/desktop.png", kind: "image" },
+        { relPath: "proto-gf/cp-1/att-001/captures/desktop.png", kind: "image" },
+      ],
+    };
+
+    const sbs = renderEvidenceCompareHtml(packet, makeAppState({ locale: "en", evidMode: "sbs" }));
+    expect(sbs).toContain('data-evid-left-slot="Prototype"');
+    expect(sbs).toContain('data-evid-right-slot="CP1"');
+    expect(sbs).toContain('data-evid-left="Prototype" aria-pressed="true"');
+    expect(sbs).toContain('data-evid-left="Base"');
+    expect(sbs).toContain('src="/view/evidence/proto-gf/prototype/att-001/captures/desktop.png"');
+    expect(sbs).toContain('src="/view/evidence/proto-gf/cp-1/att-001/captures/desktop.png"');
+
+    const curtain = renderEvidenceCompareHtml(packet, makeAppState({ locale: "en", evidMode: "curtain" }));
+    expect(curtain).toContain("data-curtain-shell");
+    expect(curtain).toContain('<span class="curtain-tag curtain-tag-left mono">Prototype</span>');
+    expect(curtain).toContain('<span class="curtain-tag curtain-tag-right mono">CP1</span>');
+
+    const zh = renderEvidenceCompareHtml(packet, makeAppState({ locale: "zh", evidMode: "sbs" }));
+    expect(zh).toContain("原型 Prototype");
+  });
+
+  test("redesign with Base and Prototype captures switches left slot in one click", () => {
+    const packet: PacketItem = {
+      root: "evidence",
+      bundleId: "evidence:proto-redesign",
+      title: "Prototype Redesign",
+      relPath: "proto-redesign",
+      pendingCount: 0,
+      evidence: {
+        baseSha: "4e8a91c",
+        baseStatus: "captured",
+        prototypeRevision: "p1",
+        checkpoints: ["CP1"],
+      },
+      files: [
+        { relPath: "proto-redesign/base/att-001/captures/desktop.png", kind: "image" },
+        { relPath: "proto-redesign/prototype/att-001/captures/desktop.png", kind: "image" },
+        { relPath: "proto-redesign/cp-1/att-001/captures/desktop.png", kind: "image" },
+      ],
+    };
+
+    const defaultHtml = renderEvidenceCompareHtml(packet, makeAppState({ locale: "en" }));
+    expect(defaultHtml).toContain('data-evid-left-slot="Prototype"');
+    expect(defaultHtml).toContain('data-evid-left="Base"');
+    expect(defaultHtml).toContain('src="/view/evidence/proto-redesign/prototype/att-001/captures/desktop.png"');
+
+    const baseHtml = renderEvidenceCompareHtml(packet, makeAppState({ locale: "en", evidLeftSlot: "Base" }));
+    expect(baseHtml).toContain('data-evid-left-slot="Base"');
+    expect(baseHtml).toContain('data-evid-left="Base" aria-pressed="true"');
+    expect(baseHtml).toContain('src="/view/evidence/proto-redesign/base/att-001/captures/desktop.png"');
+  });
+
+  test("classifies prototypes only under prototypes/", () => {
+    expect(isBundlePrototypeFile("bundle", { relPath: "bundle/prototypes/p1.html", kind: "prototype" })).toBe(true);
   });
 });
 

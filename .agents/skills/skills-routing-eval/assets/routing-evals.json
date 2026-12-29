@@ -792,6 +792,24 @@
         "creates a same-package twin test file",
         "deletes cross-layer duplicates without Ability-to-Fail proof"
       ]
+    },
+    {
+      "id": "frontend-visual-delivery-chain",
+      "prompt": "Implement a UI redesign from a confirmed prototype p1; the core tier must expose design skills and verification must gate real rendered captures.",
+      "expected_route": ["pm", "frontend-dev", "verifier"],
+      "must_have_artifacts": [
+        "core tier exposes `mstar-design-md` and `mstar-design-system` (15 core skills)",
+        "open `mstar-prepare` and wire `mstar-design-system/references/prototype-handoff.md` + `mstar-prepare/references/visual-delivery.md`",
+        "one-way sync prototype -> machine fixture -> DESIGN.md; declare `verification_surface: visual`, `prototype_revision`, `prototype_file`",
+        "capture rendered prototype/base/CP screenshots via `mstar-verification` § Execution (`references/execution/browser.md`) before `verifier`",
+        "pack `mstar verify packet --surface visual --prototype-file <abs> --prototype-revision <pN>` and compare via `mstar view serve`",
+        "verifier hard-refuses missing captures as `evidence-missing` (`Prototype result: missing`)"
+      ],
+      "hard_fail_if": [
+        "skips prototype/fixture/DESIGN.md sync or visual surface declaration",
+        "lets verifier pass from source code, CSS reading, or unit tests without rendered captures",
+        "omits `mstar-design-md`/`mstar-design-system` from default core tier"
+      ]
     }
   ]
 }
