@@ -553,5 +553,24 @@ describe("opt-in compass skills (harness.init --compass + repo-skills lint)", ()
     const repairedText = fs.readFileSync(dpPath, "utf8");
     expect(repairedText).toContain(`sync_commit: "${headSha}"`);
     expect(repairedText).toContain(customMarker.trim());
+
+    const exampleBody = '\n```yaml\n---\nname: example\nsync_commit: "unpinned"\n---\n```\n';
+    fs.writeFileSync(dpPath, repairedText + exampleBody, "utf8");
+    commitAll(repo, "add fenced yaml example with unpinned sync_commit");
+    const untouched = await executeCommand("harness.init", { path: repo, compass: true }, makeContext(repo));
+    expect(untouched.exitCode).toBe(0);
+    expect((untouched.data as { warnings?: string[] }).warnings).toBeUndefined();
+    expect(fs.readFileSync(dpPath, "utf8")).toContain(exampleBody);
+
+    const symFileRepo = makeTempRepo("mstar-compass-symfile-");
+    writeFile(symFileRepo, "README.md", "# Symfile\n");
+    commitAll(symFileRepo, "init");
+    const targetDir = path.join(makeTempRepo("mstar-compass-symtarget-"), "dir");
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.mkdirSync(path.join(symFileRepo, ".agents/skills/design-principles"), { recursive: true });
+    fs.symlinkSync(targetDir, path.join(symFileRepo, ".agents/skills/design-principles/SKILL.md"));
+    const symFileRes = await executeCommand("harness.init", { path: symFileRepo, compass: true }, makeContext(symFileRepo));
+    expect(symFileRes.exitCode).toBe(1);
+    expect(symFileRes.code).toBe("compass.init-skill.symlink-refused");
   });
 });

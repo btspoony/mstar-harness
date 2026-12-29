@@ -114,7 +114,23 @@ export type SeedRepoSkillResult = {
 
 export type SeedDesignSystemSkillResult = SeedRepoSkillResult;
 
-const UNPINNED_FRONTMATTER_RE = /^(---\r?\n(?:(?!^---(?:\r?\n|$))[\s\S])*?^sync_commit:\s*)(?:"unpinned"|'unpinned'|unpinned)([ \t]*(?:\r?\n(?:(?!^---(?:\r?\n|$))[\s\S])*?)?^---(?:\r?\n|$))/m;
+const OPENING_FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const UNPINNED_SYNC_COMMIT_LINE_RE = /^(sync_commit:\s*)(?:"unpinned"|'unpinned'|unpinned)[ \t]*$/m;
+
+/** True when a document's opening YAML frontmatter pins `sync_commit` to `"unpinned"`. */
+export function hasUnpinnedFrontmatterSyncCommit(text: string): boolean {
+  const fm = OPENING_FRONTMATTER_RE.exec(text);
+  return fm !== null && UNPINNED_SYNC_COMMIT_LINE_RE.test(fm[1]!);
+}
+
+function pinOpeningFrontmatterSyncCommit(text: string, syncCommit: string): string {
+  const fm = OPENING_FRONTMATTER_RE.exec(text);
+  if (fm === null) return text;
+  const body = fm[1]!;
+  if (!UNPINNED_SYNC_COMMIT_LINE_RE.test(body)) return text;
+  const updated = body.replace(UNPINNED_SYNC_COMMIT_LINE_RE, `$1"${syncCommit}"`);
+  return text.slice(0, fm[0].indexOf(body)) + updated + text.slice(fm[0].indexOf(body) + body.length);
+}
 
 function seedRepoSkillFile(
   repoRoot: string,
@@ -142,7 +158,7 @@ function seedRepoSkillFile(
   if (existed && options.force !== true) {
     if (options.pinUnpinned === true && syncCommit !== "unpinned") {
       const current = readFileSync(target, "utf8");
-      const next = current.replace(UNPINNED_FRONTMATTER_RE, `$1"${syncCommit}"$2`);
+      const next = pinOpeningFrontmatterSyncCommit(current, syncCommit);
       if (next !== current) {
         writeFileSync(target, next, "utf8");
         return { path: target, created: false, overwritten: false, skipped: false, pinned: true, syncCommit };

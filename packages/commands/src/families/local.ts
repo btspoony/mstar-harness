@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { scaffoldHarness, syncAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
+import { hasUnpinnedFrontmatterSyncCommit, scaffoldHarness, syncAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
 import { CANONICAL_ROLE_IDS, CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, HOST_IDS, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveRunsDir, TOOL_SIGNALS, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
 import type { CollaborationLocation, HostId, ProcessLanguage, StoreContext, ToolSignal } from "@mstar-harness/engine/kernel";
 import { checkPathOwnership, isResultPath, nearestExistingDir, pathOwnershipWarning, probeCheckoutRoot, probePathOwnership, setArtifactStore, createFsStore } from "@mstar-harness/engine/run";
@@ -418,14 +418,28 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; comp
     ".agents/skills/design-principles/SKILL.md",
     ".agents/skills/project-goals/SKILL.md",
   ] as const;
+  const readRegularCompassFile = (rel: string): string | null => {
+    const parts = rel.split("/");
+    let cur = workspaceRootForCompass;
+    for (let i = 0; i < parts.length; i += 1) {
+      cur = path.join(cur, parts[i]!);
+      try {
+        const st = fs.lstatSync(cur);
+        if (st.isSymbolicLink()) return null;
+        if (i === parts.length - 1 && !st.isFile()) return null;
+        if (i < parts.length - 1 && !st.isDirectory()) return null;
+      } catch {
+        return null;
+      }
+    }
+    return fs.readFileSync(cur, "utf8");
+  };
   const compassBefore = compass
     ? new Map(
         compassTargets.map((rel) => {
-          const full = path.join(workspaceRootForCompass, rel);
-          if (!fs.existsSync(full)) return [rel, "absent" as const];
-          const text = fs.readFileSync(full, "utf8");
-          const isUnpinned = /^---\r?\n(?:(?!^---(?:\r?\n|$))[\s\S])*?^sync_commit:\s*(?:"unpinned"|'unpinned'|unpinned)[ \t]*$/m.test(text);
-          return [rel, isUnpinned ? ("unpinned" as const) : ("pinned" as const)];
+          const text = readRegularCompassFile(rel);
+          if (text === null) return [rel, "absent" as const];
+          return [rel, hasUnpinnedFrontmatterSyncCommit(text) ? ("unpinned" as const) : ("pinned" as const)];
         }),
       )
     : null;
@@ -471,9 +485,8 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; comp
   if (compassBefore !== null) {
     for (const rel of compassTargets) {
       const prev = compassBefore.get(rel);
-      const full = path.join(workspaceRootForCompass, rel);
-      const text = fs.existsSync(full) ? fs.readFileSync(full, "utf8") : "";
-      const stillUnpinned = /^---\r?\n(?:(?!^---(?:\r?\n|$))[\s\S])*?^sync_commit:\s*(?:"unpinned"|'unpinned'|unpinned)[ \t]*$/m.test(text);
+      const text = readRegularCompassFile(rel);
+      const stillUnpinned = text !== null && hasUnpinnedFrontmatterSyncCommit(text);
       if (prev === "absent") created.push(rel);
       else if (prev === "unpinned" && !stillUnpinned) created.push(`${rel} (pinned sync_commit)`);
       else skipped.push(`${rel} (already present)`);
