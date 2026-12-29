@@ -14,7 +14,9 @@ Inspect inputs, oracle, assertions, coverage and provenance per criterion; ask i
 
 **Shell-less verifier:** without shell/exec tools, stay read-only (never delegate or run tests/builds) and mark unrun build/test/runtime claims `missing`/unverified (never `on-track`/`match` or silent `PASS`); return the gap to the coordinator for an authorized producer to run.
 
-Deterministic: partition valid/boundary/invalid inputs (pre/op/post, forbidden side effects). Stateful: check invariants and shortest breaking sequence (retry/cancel/reorder). Transforms: use an independent oracle. Apply layered reading (`execution/methodology.md` § Read in layers) and per-cell pointers (`shared/evidence-contract.md` § Cell-level citations); unpointed cells stay uncovered.
+Deterministic: partition valid/boundary/invalid inputs (pre/op/post, forbidden side effects). Stateful: invariants, progress obligation with assumptions, shortest breaking sequence (retry/cancel/reorder). Transforms: independent oracle. Layered reading (`execution/methodology.md` § Read in layers) and per-cell pointers (`shared/evidence-contract.md` § Cell-level citations); unpointed cells stay uncovered.
+
+One trace illustrates a case; bounded exploration covers only declared states/schedules/depth. Claim proof only for the supplied spec, assumptions and checked proof entailing the goal; name gaps.
 
 ## Keep comparisons independent
 
@@ -22,4 +24,6 @@ Judge goal fit and prototype fidelity separately; missing, stale or incomparable
 
 ## Return
 
-Freeze one row per goal/criterion before conclusions: `| Goal / criterion | Scenario and observable expectation | Evidence pointer and observation | Goal result | Prototype result | Counterexample or gap → smallest next check and owner |`. Use `match`/`mismatch`/`missing` (`N/A` only without prototype); separate witnessed failure from hypothetical counterexample. State checkpoint, scope, revisions, limitations, independence, and the key unanswered question. Single bounded round: stop at budget/scope; never re-open; inherit host default model.
+Freeze one row per goal/criterion before conclusions: `| Goal / criterion | Scenario and observable expectation | Evidence pointer and observation | Goal result | Prototype result | Counterexample or gap → smallest next check and owner |`.
+
+Use `match`/`mismatch`/`missing` (`N/A` only without prototype); cover goals without criteria; separate witnessed failure from hypothetical counterexample. State checkpoint, scope, revisions, limitations, independence, and key unanswered question. Single bounded round: stop at budget/scope; record uncovered claims as `missing`, never re-open; inherit host default model, no default cross-family switch.
