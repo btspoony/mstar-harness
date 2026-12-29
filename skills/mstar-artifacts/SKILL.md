@@ -36,7 +36,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 - **Fail-loud handoff & Lifecycle**: capture validates input at the domain boundary and refuses malformed submissions (nothing written; “Fail-loud handoff contract”). An issue is **open** until a §4 closure authority retires it (`resolved` / `waived` / `duplicate` / `superseded`); machine severity and disposition semantics → `references/status-and-residuals.md`.
 - **Findings cleanup:** coordinator prepare records `zero-residual | allow-residual`, default **allow-residual**. Leaf Assignments mirror the effective mode for evidence duties, not admission sealing → `references/status-and-residuals.md`.
 
-> **Engine check:** run `mstar issue tech-debt` (read-only open-issue rollup) to inspect findings linked to the plan in the collaboration lane.
+> **Engine check:** run `mstar issue tech-debt` (read-only open-issue rollup) to inspect findings linked to the plan in the collaboration lane. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 - **`{WORKFLOW_DIR}/<id>/notes.jsonl`**: plain append-only runtime notes, not accepted-operation authority; duplicate IDs/submissions append again. Historical plan-row arrays stay read-only. Append/read semantics → **`references/status-and-residuals.md`**; `mstar issue tech-debt` reads open issues in the collaboration lane.
 - **Iteration safety:** source metadata supplies checkout scope; atomic coordinator transactions/CAS protect state, while workflow-wide delivery merge exclusion protects real serial merges (`execution_integration_leases`). Fields → `references/status-and-residuals.md`; procedure → `mstar-iteration/references/phase-2-worktree-lease.md`.
