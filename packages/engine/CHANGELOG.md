@@ -6,6 +6,24 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.0.0-rc.7] - 2026-12-29
+
+### Changed
+
+- Calibrated **Scoring V2** to `scoring-v2.0-beta.4` (preserving persisted `beta.2`/`beta.3` envelope compatibility):
+  - Added optional `changedPaths?: readonly string[]` to `ScoringV2Signals` with unified sensitive-surface path detection (`auth`, `security`, `migration`, `schema`, `store`, `hook`, `contract`, `webhook`, `crypto`, `billing`, `secret`, `sql`, `sqlite`, `middleware`) and precedence `sensitiveSurface` > `changedPaths` > findings fallback (only when both are omitted), keeping clean or remediated sensitive-surface PRs at `100` (`applicable: true`). Exported `hasSensitiveChangedPath` and `resolveSensitiveSurface`.
+  - Updated `verification_hygiene` so only `ci === "failing"` (`-15`) penalizes delivery score; `ci === "pending"` and `ci === "none"` carry penalty `0` (preserving `checks pending` / `checks not reported` notes and Axis 2 `verifyScore`). Exported `resolveHighRiskUnverified`, limiting automatic `high-risk-unverified` caps to unverified sensitive-surface PRs with failing CI or unresolved security findings.
+  - Decoupled unlinked `spec_alignment` (`hasSpec: false`) from Review Confidence via dynamic weight renormalization (removing the fixed `-6` penalty) and updated `renderScoreBreakdown` Notes to display `no linked issue`. Kept `mstar.review/v1` free of a redundant top-level `unmet_ac` key (`synthesizeReview({ unmetAc })` remains the single input).
+  - Exported `filterTruncatedScopes` to deterministically strip negative disclaimers (e.g., `"none"`, `"No truncated scopes."`, `"No broad cross-file..."`) before scoring/capping, and tightened `prReviewSeatPrompt` plus `skills/mstar-audit/references/{pr-review,finding-format}.md` so JSON `finding.body` holds only compact `Why` (no nested `**Fix sketch**`, `- **Confidence**`, or `- **Evidence tier**`).
+  - Added optional `sinceSha?: string` to `RenderReviewMarkdownOptions` (`renderVerdictHead` renders ``Round N · `<sha7>` · since `<since7>` · Gate <floor>[ passed]``) and a 50-PR calibration replay test verifying 0% false caps.
+- **Retire `STRATEGY.md` (clean cut)**: deleted `skills/mstar-knowledge/references/strategy-document.md`, removed its entry from `scripts/skill-budgets.manifest.json` (removal only), removed `lintStrategySections` and the `strategy` lint type from `@mstar-harness/engine` and `@mstar-harness/commands`, and updated active skill/doc pointers to `.agents/skills/{design-principles,project-goals}/SKILL.md`.
+- **Opt-in Project Decision OS compass skills (`T1`)**: added `renderDesignPrinciplesSkill` / `seedDesignPrinciplesSkill` and `renderProjectGoalsSkill` / `seedProjectGoalsSkill` (symlink-refusing, zero-CLI, `<= 1 page`) wired through opt-in `mstar harness init --compass` (plain `harness init` stays unchanged); extended `mstar lint --type repo-skills` to validate `design-principles` and `project-goals` with a non-blocking `repo-skills.compass-length-advisory` above 80 lines; dogfooded both skills in this repo and refreshed the root `AGENTS.md` marker block via `mstar harness sync-agents --apply`.
+- **Empirical 3-check framing**: updated `mstar-wish` and `mstar-prepare` Step 1 to consult `.agents/skills/{design-principles,project-goals}/SKILL.md` when present for principle tie-breakers, subsystem guardrails, and 1 cheapest read-only probe (deferred heavy `T2` eval runner).
+
+- Version alignment with harness **7.0.0-rc.7**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.0.0-rc.7**.
+
 ## [7.0.0-rc.6] - 2026-12-29
 
 ### Added

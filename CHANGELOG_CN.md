@@ -6,6 +6,31 @@
 
 ## [Unreleased]
 
+## [7.0.0-rc.7] - 2026-12-29
+
+### Changed
+
+- 将 **Scoring V2** 校准升级至 `scoring-v2.0-beta.4`（保留已持久化 `beta.2`/`beta.3` envelope 解析与展示兼容性）：
+  - 在 `ScoringV2Signals` 新增可选 `changedPaths?: readonly string[]`，基于统一敏感面词典（`auth`、`security`、`migration`、`schema`、`store`、`hook`、`contract`、`webhook`、`crypto`、`billing`、`secret`、`sql`、`sqlite`、`middleware`）执行路径判定，优先级为显式 `sensitiveSurface` > `changedPaths` > findings 回退（仅在两者皆省略时触发），确保干净或修复后的敏感面 PR 稳定返回 `applicable: true, score: 100`。导出 `hasSensitiveChangedPath` 与 `resolveSensitiveSurface`。
+  - 调整 `verification_hygiene` 仅在 `ci === "failing"`（`-15`）时扣除交付分；`ci === "pending"` 与 `ci === "none"` 交付扣分为 `0`（保留 `checks pending` / `checks not reported` 提示及 Axis 2 `verifyScore`）。导出 `resolveHighRiskUnverified`，仅在未验证敏感面且存在 `ci-failing` 或未解决安全 finding（或显式标记）时触发 `high-risk-unverified` 封顶。
+  - 将无关联 Issue 的 `spec_alignment`（`hasSpec: false`）与置信度解耦，改为动态权重重归一化（消除固定 `-6` 惩罚），并在 `renderScoreBreakdown` 的 Notes 列显示 `no linked issue`。`mstar.review/v1` 不新增冗余顶层 `unmet_ac` 字段（维持 `synthesizeReview({ unmetAc })` 单一入口）。
+  - 导出 `filterTruncatedScopes`，在计分与封顶前确定性过滤显式否定免责声明（如 `"none"`、`"No truncated scopes."`、`"No broad cross-file..."`），并收紧 `prReviewSeatPrompt` 与 `skills/mstar-audit/references/{pr-review,finding-format}.md`，要求 JSON `finding.body` 仅写紧凑 `Why`（禁嵌 `**Fix sketch**`、`- **Confidence**`、`- **Evidence tier**`）。
+  - 为 `RenderReviewMarkdownOptions` 新增可选 `sinceSha?: string`（`renderVerdictHead` 输出 ``Round N · `<sha7>` · since `<since7>` · Gate <floor>[ passed]``），并补充 50-PR 合成校准回放测试验证 0% 误杀。
+- **Clean Cut 退役 `STRATEGY.md`**：删除 `skills/mstar-knowledge/references/strategy-document.md` 及 `scripts/skill-budgets.manifest.json` 中对应条目（仅删不增）；从 `@mstar-harness/engine` 与 `@mstar-harness/commands` 移除 `lintStrategySections` 与 `strategy` lint 类型；更新活跃技能与文档指针至 `.agents/skills/{design-principles,project-goals}/SKILL.md`。
+- **Opt-in 项目决策罗盘技能（`T1`）**：新增 `renderDesignPrinciplesSkill` / `seedDesignPrinciplesSkill` 与 `renderProjectGoalsSkill` / `seedProjectGoalsSkill`（拒绝 symlink、零 CLI、`<= 1` 页），通过 opt-in `mstar harness init --compass` 生成（普通 `harness init` 保持不变）；扩展 `mstar lint --type repo-skills` 识别 `design-principles` 与 `project-goals` 并对超过 80 行发出非阻塞 `repo-skills.compass-length-advisory`；在本仓 dogfood 两个技能并通过 `mstar harness sync-agents --apply` 刷新 root `AGENTS.md` marker 块。
+- **轻量 3-check 实证框架**：更新 `mstar-wish` 与 `mstar-prepare` Step 1，在 `.agents/skills/{design-principles,project-goals}/SKILL.md` 存在时检查原则冲突/tie-breaker、子系统指标/护栏与 1 个最低成本只读探针（重型 `T2` eval runner 延后）。
+
+### Fixed
+
+- 修复 **MStar View Markdown 目录布局**：在 `.doc-wrap` 与 `.mode-pane.doc-wrap` 上显式设置 `flex-direction: row`，使 `#doc-toc` 作为全高右侧栏与 `#doc-main` 并排显示，不再掉到下方。
+- 将 **TOC 响应式隐藏断点** 收敛至 `.doc-wrap` 上的无名 `@container (max-width: 800px)`（反映扣除侧栏与右栏后的真实阅读宽度），并补齐 `data-depth="5"` / `data-depth="6"` 递增缩进。
+- 修复 **右栏回执裁切溢出**：允许 `.dcard-foot .status` 在 340px 右栏内安全换行（`min-width: 0; white-space: normal; overflow-wrap: anywhere`）。
+- 在启动路由命中显式 `?file=<path>` 时标记文件已选中，确保直达链接让位 bundle inspector 并直接展示目标 Markdown 面板。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.0.0-rc.7**。
+
 ## [7.0.0-rc.6] - 2026-12-29
 
 ### Added
