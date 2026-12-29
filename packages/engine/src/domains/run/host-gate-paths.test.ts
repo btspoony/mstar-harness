@@ -47,22 +47,22 @@ describe("host-gate-paths.landedPathOf", () => {
   });
 
   test("resolves a dangling symlink to the file a write through it creates", () => {
-    const target = join(harness, "store.db-wal");
+    const target = join(harness, "collaboration.db-wal");
     const link = join(root, "dangling");
     symlinkSync(target, link);
     const landed = landedPathOf(link);
-    expect(landed.endsWith("store.db-wal")).toBe(true);
+    expect(landed.endsWith("collaboration.db-wal")).toBe(true);
     expect(isStoreAuthorityTarget(landed)).toBe(true);
   });
 
   test("follows a multi-hop dangling symlink chain (the batch-1 bypass)", () => {
-    const target = join(harness, "store.db-wal");
+    const target = join(harness, "collaboration.db-wal");
     const inner = join(root, "chain-inner");
     const outer = join(root, "chain-outer");
     symlinkSync(target, inner);
     symlinkSync("chain-inner", outer);
     const landed = landedPathOf(outer);
-    expect(landed.endsWith("store.db-wal")).toBe(true);
+    expect(landed.endsWith("collaboration.db-wal")).toBe(true);
     expect(isStoreAuthorityTarget(landed)).toBe(true);
   });
 
@@ -93,18 +93,15 @@ describe("host-gate-paths.landedPathOf", () => {
 
 describe("host-gate-paths authority naming", () => {
   test("matches the authority names case-insensitively (FW-3)", () => {
-    for (const name of ["store.db", "store.db-wal", "store.db-shm", "store.db-journal", "Store.db", "STORE.DB-WAL"]) {
+    for (const name of ["collaboration.db", "collaboration.db-wal", "collaboration.db-shm", "collaboration.db-journal", "Collaboration.db", "COLLABORATION.DB-WAL"]) {
       expect(isStoreAuthorityName(name)).toBe(true);
     }
     expect(isStoreAuthorityName("notes.md")).toBe(false);
   });
 
-  test("classifies the authority database only directly at a harness root", () => {
-    expect(isStoreAuthorityTarget(join(harness, "store.db"))).toBe(true);
-    expect(isStoreAuthorityTarget(join(harness, "Store.db"))).toBe(true);
-    expect(isStoreAuthorityTarget(join(harness, "store.db-journal"))).toBe(true);
-    expect(isStoreAuthorityTarget(join(harness, "nested", "store.db"))).toBe(false);
-    expect(isStoreAuthorityTarget(join(harness, "nested", "store.db-journal"))).toBe(false);
+  test("classifies the collaboration authority database at any depth", () => {
+    expect(isStoreAuthorityTarget(join(harness, "collaboration.db"))).toBe(true);
+    expect(isStoreAuthorityTarget(join(harness, "nested", "collaboration.db-journal"))).toBe(true);
     expect(isStoreAuthorityTarget(join(root, "store.db"))).toBe(false);
   });
 });
@@ -136,12 +133,10 @@ describe("host-gate-paths collaboration authority target", () => {
     expect(isStoreAuthorityTarget(link)).toBe(false);
   });
 
-  test("leaves other basenames and the execution lane unchanged", () => {
+  test("leaves other basenames unchanged", () => {
     expect(isStoreAuthorityTarget(reserved("notes.md"))).toBe(false);
     expect(isStoreAuthorityTarget(reserved("collaboration.dbx"))).toBe(false);
-    expect(isStoreAuthorityTarget(join(harness, "store.db"))).toBe(true);
-    expect(isStoreAuthorityTarget(join(harness, "store.db-journal"))).toBe(true);
-    expect(isStoreAuthorityTarget(join(root, "store.db"))).toBe(false);
+    expect(isStoreAuthorityTarget(join(harness, "store.db"))).toBe(false);
   });
 });
 

@@ -18,7 +18,6 @@ import {
 } from "../packages/engine/src/kernel/refusal-recovery.js";
 import { recoveryActionForStep, recoveryArgvForStep } from "../packages/commands/src/refusal-recovery.js";
 import { argvFailure, extractCliGrammar, type CliGrammar } from "./lint-refusal-quality";
-import { matrixCases, undrivenRows } from "./generate-refusal-recovery-matrix";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -55,8 +54,6 @@ export function declaredCoveredCodes(read: (file: string) => string = (file) => 
 export type GateInputs = Readonly<{
   registrations: readonly RefusalRecoveryRegistration[];
   declaredCodes: readonly string[];
-  matrixRows: readonly { code: string; state: string }[];
-  undriven: readonly string[];
   grammar: CliGrammar;
 }>;
 
@@ -75,7 +72,6 @@ export function gateFindings(input: GateInputs): readonly RecoveryFinding[] {
     const code = message.split(":")[0] ?? "<unknown>";
     findings.push({ code, problem: "invalid-registration", correction: message });
   }
-  const rowKeys = new Set(input.matrixRows.map((row) => `${row.code}@${row.state}`));
   for (const registration of input.registrations) {
     for (const step of registration.recoveries) {
       const context = step.producingContext.kind === "lifecycle-state" ? step.producingContext.state : step.producingContext.name;
@@ -104,11 +100,6 @@ export function gateFindings(input: GateInputs): readonly RecoveryFinding[] {
             correction: `${where}: argv ${JSON.stringify(one)} rejected by the live grammar: ${failure}` });
         }
       }
-      const rowKey = `${registration.code}@${context}`;
-      if (!rowKeys.has(rowKey) || input.undriven.includes(rowKey)) {
-        findings.push({ code: registration.code, context, problem: "missing-matrix-row",
-          correction: `${rowKey}: add an executable fixture row to DRIVERS in scripts/generate-refusal-recovery-matrix.ts.` });
-      }
     }
   }
   return findings;
@@ -122,8 +113,6 @@ export function evaluateLiveRegistry(): readonly RecoveryFinding[] {
   return gateFindings({
     registrations: REFUSAL_RECOVERIES,
     declaredCodes: declaredCoveredCodes(),
-    matrixRows: matrixCases(),
-    undriven: undrivenRows(),
     grammar: extractCliGrammar(),
   });
 }

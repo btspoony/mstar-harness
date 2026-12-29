@@ -6,9 +6,6 @@
  * never own an execution binding or hold a coordinator session.
  *
  * Consumers:
- * - `native-commands.ts` — the coordinator-seat-capable native tools
- *   (`mstar_plan_bind`, `mstar_execution_clear`) refuse a leaf seat
- *   fail-closed, before any admission or engine round-trip;
  * - the `tools/pre-execute` boundary below — the folded MCP surface's
  *   coordinator-seat commands refuse a leaf seat before the shared MCP client
  *   child ever executes. The refused set comes from this package's own

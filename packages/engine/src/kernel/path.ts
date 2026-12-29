@@ -1,14 +1,14 @@
 /**
  * see skills/mstar-conventions/SKILL.md — pure harness directory resolution,
  * spec/plan/sdd/iteration/workflow/notes/review path composition,
- * `resolveProcessHarnessDir`, `storeDbPath`, canonical `.gitignore` snippet,
+ * `resolveProcessHarnessDir`, canonical `.gitignore` snippet,
  * and plan-writing path gate.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ValidationResult } from "./core.js";
-import { StoreError, type StoreContext } from "./contracts.js";
+import type { StoreContext } from "./contracts.js";
 import { CoordinationError, isNonEmptyString } from "./coordination-primitives.js";
 import {
   checkoutRootOrFailure,
@@ -153,15 +153,6 @@ export function resolveProcessHarnessDir(cwd: string = process.cwd(), harnessDir
     dir = parent;
   }
   return resolveHarnessDir(start);
-}
-
-/**
- * Resolve `<harnessRoot>/store.db` from a `StoreContext`.
- */
-export function storeDbPath(context: Pick<StoreContext, "harnessDir">): string {
-  if (!context?.harnessDir) throw new StoreError("store.corrupt", "StoreContext.harnessDir is required");
-  const root = resolve(context.harnessDir);
-  return join(resolveProcessHarnessDir(root, root) ?? root, "store.db");
 }
 
 /**

@@ -14,13 +14,11 @@ import {
   type StoreErrorCode,
 } from "./contracts.js";
 import { compareVersions, readDeclaredNodeFloor, warnUncheckableNodeFloor } from "./core.js";
-import { storeDbPath } from "./path.js";
 
 export {
   StoreError,
   compareVersions,
   nowRfc3339,
-  storeDbPath,
   type ExecutionAuthorityState,
   type ExecutionMeta,
   type StoreContext,
@@ -114,8 +112,6 @@ export function loadSqliteDriverSync(): SqliteModule {
     );
   }
 }
-
-// see packages/engine/src/kernel/path.ts — storeDbPath moved to kernel/path.ts and re-exported above
 
 // see https://www.sqlite.org/pragma.html#pragma_busy_timeout — signed 32-bit millisecond count
 const MAX_BUSY_TIMEOUT_MS = 2147483647;

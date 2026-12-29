@@ -31,7 +31,7 @@ type WriteGateServices = {
   logger?: StatusLogger;
 };
 
-const AUTHORITY_RECOVERY = "Use supported mstar plan prepare|progress|done, mstar iteration next|run|status, or mstar workflow close|cleanup for lifecycle changes; use mstar issue commands for record changes; initialize a fresh execution store with mstar store init, or complete a file-era migration on the published 5.x release line bridge described in docs/migration-6.0.md before upgrading; advance an existing collaboration lane with mstar store upgrade --operator <name>. Raw database-byte edits have no supported direct-write verb, so escalate repairs to the project maintainer.";
+const AUTHORITY_RECOVERY = "Use supported mstar run init|track|status|archive and mstar verify commands for run changes; use mstar issue commands for record changes; initialize or advance the collaboration lane with mstar store upgrade --operator <name>. Raw database-byte edits have no supported direct-write verb, so escalate repairs to the project maintainer.";
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;

@@ -23,7 +23,7 @@ afterAll(() => {
 
 describe("evaluateHostWriteGate", () => {
   test("refuses store authority bytes unconditionally", async () => {
-    const decision = await evaluateHostWriteGate({ tool: "write", targets: [{ path: join(harness, "store.db"), content: "x" }] });
+    const decision = await evaluateHostWriteGate({ tool: "write", targets: [{ path: join(harness, "collaboration.db"), content: "x" }] });
     expect(decision).toMatchObject({ blocked: true, code: "store.direct-write-refused" });
   });
 

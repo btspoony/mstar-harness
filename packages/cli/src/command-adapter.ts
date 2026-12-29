@@ -749,29 +749,6 @@ export function resolveCliSessionIdentity(
     : leafSeat;
 }
 
-/**
- * The scope-consistency check the adapter can make without restating a family's
- * role/plan grammar: a launcher-minted identity declares the workflow, role and
- * plan it addresses, and a command that consumes that identity may only address
- * the scope it declares. The addressed scope is derived from the request the
- * same way the families do — a canonical session reference carries it, else the
- * selected command's own seat plus the explicit workflow/plan selectors do — and
- * a mismatch is refused here, before the command runs, so a minted identity never
- * silently authorizes a scope it does not declare. Identity stays attribution:
- * this proves the request is the one the launch declares, not that the caller
- * owns anything.
- */
-export async function mintedIdentityScopeProblem(
-  identity: ExecutionIdentity | undefined,
-  _input: Record<string, unknown>,
-  _commandId: string,
-): Promise<string | undefined> {
-  // see docs/specs/architecture/agent-navigation.md — file-native run, planboard and collaboration commands address no execution
-  // workflow seat; a launcher-minted identity is attribution only.
-  void identity;
-  return undefined;
-}
-
 function ensureCommand(program: Command, pathParts: readonly string[]): Command {
   let current = program;
   for (const part of pathParts) {
@@ -1021,14 +998,6 @@ export function registerCliCommands(
               return;
             }
             throw error;
-          }
-          const minted = sessionIdentity.executionIdentity;
-          const scopeProblem = await mintedIdentityScopeProblem(minted, collected, definition.id);
-          if (scopeProblem !== undefined && minted !== undefined) {
-            writeCliEnvelope(definition.id, usageEnvelope(definition.id, scopeProblem, {
-              identity: { code: "command.identity-scope-mismatch", workflow: minted.workflowId },
-            }), definition.effects);
-            return;
           }
         }
         // see packages/commands/src/admission.ts (admitCommandInput): the same

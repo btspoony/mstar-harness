@@ -61,7 +61,6 @@ import { resolveProcessHarnessDir } from "../src/kernel/path.js";
 import { scaffoldHarness } from "../src/application/scaffold.js";
 import {
   resolveProcessHarnessDir as resolveKernelProcessHarnessDir,
-  storeDbPath as kernelStoreDbPath,
 } from "../src/kernel/path.js";
 import {
   ISSUE_KINDS,
@@ -1899,7 +1898,7 @@ describe("assignmentSourceHomes (compass D14)", () => {
 });
 
 describe("kernel/path, kernel/contracts, and kernel boundary invariants", () => {
-  test("kernel/path resolveProcessHarnessDir resolves main worktree from linked worktree and storeDbPath resolves store.db", () => {
+  test("kernel/path resolveProcessHarnessDir resolves main worktree from linked worktree", () => {
     withRoot("kernel-path-proc-", (base) => {
       const repo = join(base, "repo");
       const wt = join(base, "wt");
@@ -1908,8 +1907,6 @@ describe("kernel/path, kernel/contracts, and kernel boundary invariants", () => 
       git(["worktree", "add", "-b", "wt-branch", wt], repo);
 
       expect(resolveKernelProcessHarnessDir(wt)).toBe(join(repo, ".mstar"));
-      expect(kernelStoreDbPath({ harnessDir: join(repo, ".mstar") })).toBe(join(repo, ".mstar", "store.db"));
-      expect(() => kernelStoreDbPath({ harnessDir: "" })).toThrow(StoreError);
     });
   });
 

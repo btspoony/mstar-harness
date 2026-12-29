@@ -1,73 +1,64 @@
-# Workflow Close Out after a verified merge
+# Run Close Out after a verified merge
 
-> Responsibility: close a registered workflow once its route's completion prerequisite is satisfied — a verified delivery merge for a PR route, or QC and PM Acceptance under the registered completion policy for a report-only workflow — writing the terminal state, unregistering, reconciling projections, then handing off cleanup explicitly. Callers: iteration route (`mstar-iteration` SKILL.md「Phase route map」Workflow Close Out) and standalone routes in `mstar-artifacts/references/plan-management.md`. **Read `mstar-harness-core` first.** Lifecycle and merge-proof semantics → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §3–§4g; for a merge route `mergeable` ≠ merged — the engine cannot probe remote PR state, so the caller verifies the merge before invoking close (the close verb is not a merge verifier).
+> Responsibility: close a file-native run once its route's completion prerequisite is satisfied — a verified delivery merge for a PR route, or QC and PM Acceptance under the registered completion policy for a report-only workflow — writing the terminal ledger state, then handing off cleanup explicitly. Callers: iteration route (`mstar-iteration` SKILL.md「Phase route map」Workflow Close Out) and standalone routes in `mstar-artifacts/references/plan-management.md`. **Read `mstar-harness-core` first.** For a merge route `mergeable` ≠ merged — the engine cannot probe remote PR state, so the caller supplies the verified merge evidence.
 
 | Route | Entry fact |
 |---|---|
-| Standalone development | Its own PR is merged, and close consults the local Git association proof. |
+| Standalone development | Its own PR is merged; the caller verifies the merge association before closing. |
 | Report-only | QC and PM Acceptance under the registered completion policy, with no PR and no merge. |
-| Iteration | Every delivery PR is merged and accepted content is on `branch.target`; close runs local chain-top proof and seam S3 consult → `references/plan-workflow-lifecycle-contract.md` §4f/§4g + §6. The primary coordinator owns per-PR evidence, content reconciliation, and `mstar-delivery/references/pr-delivery.md` gates (including owner self-merge thread dispositions). |
+| Iteration | Every delivery PR is merged and accepted content is on `branch.target`; the primary coordinator owns per-PR evidence and `mstar-delivery/references/pr-delivery.md` gates. |
 
 ## Entry
 
 1. Print `## Workflow Close Out`.
-2. **Iteration:** Track the `workflow-close` milestone on Morning Star's own progress board/store (`mstar-iteration/references/command-shared-invariants.md` § Progress tracking) without invoking host Todo tools; a standalone development close has no such milestone.
-3. Resumable: close may run in a later session, and it is idempotent against an already terminal lifecycle (a fully closed retry changes no authoritative target and does not rewrite `ended_at`).
+2. **Iteration:** Track the `workflow-close` milestone on Morning Star's own progress board without invoking host Todo tools; a standalone development close has no such milestone.
+3. Resumable: close may run in a later session, and it is idempotent against an already archived run.
 
-Ordered pipeline (HARD — fixed order, no skipping or inversion): **Terminal write → Unregister → Projection reconciliation → Cleanup handoff.** The terminal lifecycle's execution rows leave afterwards through the promotion-checked discard (last bullet of「Cleanup handoff」), which is not part of this pipeline and never substitutes for it.
+Ordered pipeline (HARD — fixed order, no skipping or inversion): **Terminal write → Projection reconciliation → Cleanup handoff.**
 
 ## Terminal write
 
 ```text
-mstar run archive [--workflow <id>] [--session-ref <wire>] [--operation <id>] \
-  [--reason <text>] [--compound-outcome <created|updated|skipped>] [--compound-reason <text>] [--harness <abs>]
+mstar run archive --run <id> --outcome <completed|failed|stopped> --reason <text> [--harness <abs>]
 ```
 
-- Close rereads current authoritative state under its transaction, validates identity/shape, returns a valid terminal no-op, or requires all rows Done and no dangling workflow integration exclusion, then writes completed + `ended_at`. The terminal state and the DB root unregister commit in the same transaction, and a failed transition rolls back whole. Per-row execution leases are removed.
-- A dangling lease, a non-`Done` row, or a missing or mismatched identity refuses the call; no failed transition is committed.
-- **`type: plan` delivery-evidence consult:** a completed close runs `verifyDeliveryEvidence` (local Git proof); the read-only gate reads terminal facts without rerunning proof. Seam S3 advisory, soft-landing and refusal codes → `references/plan-workflow-lifecycle-contract.md` §4g + §6. Record missing `delivery.compound` inline via `--compound-outcome <created|updated|skipped> [--compound-reason <text>]` (no temp JSON); repair a plan only through `mstar run status` (never hand-edited state). Unprovable closes use `--outcome stopped --reason <text>`; `failed`/`stopped` need no delivery evidence. Delivery kind declaration → `references/plan-workflow-lifecycle-contract.md` §1/§4a.
-- **Never** release a lease or forge Done to pass close — close never releases any lease, not even the caller's own. It only composes the legal bookkeeping implied by evidence the current authority records and takes no foreign ownership; releasing an exclusion belongs to direct complete in its verified attempt.
-- Close records its own timestamp and does not accept a caller-supplied clock reading; `--ended-at` is a usage refusal.
-
-## Unregister
-
-The same transaction writes the terminal state first and unregisters the workflow from `execution_registry`: either failure rolls back whole (workflow stays running + registered and recoverable), so retry reruns close as a whole (no partial-close model, no unregister-only retry). A fully closed retry changes no DB row, preserves `ended_at`, and reports already-closed.
+- Archive reads `{HARNESS_DIR}/runs/<id>/ledger.json`, marks the run terminal, and writes `ledger.md` atomically. An active `merge.lock` refuses with `run.merge-lock-active`; inspect the run with `mstar run status --run <id>` and resolve the holder first.
+- Track scope is recorded with `mstar run track --run <id> --track <track-id> --worktree <abs> --branch <branch>`; the ledger is the authority, never hand-edit it.
+- A completed close records the verified merge proof supplied by the caller; `failed`/`stopped` need no delivery evidence.
 
 ## Projection reconciliation
 
-Align only the projections the selected route actually has to the ACTIVE DB terminal state and the store issue rollup:
+Align only the projections the selected route actually has to the archived ledger state:
 
 1. the `{PLAN_DIR}` authored plan — every route
 2. compass `## Plans` — an iteration route only; the iteration README is prose only, with no status registration rows
-3. the store issue rollup — where the project has issues; the project register is migration history only and is not updated
-4. **Iteration only:** the compass `delivered` marker with its `## Roadmap Position` row and the milestone rollup — written only here, because whole-chain proof is recorded (`mstar-iteration/references/pr-stack.md`「Whole-chain proof and close」), through the existing `mstar-collaboration` operations. There is no roadmap document to replace: the local pointer board is cleaned at iteration close (`mstar-iteration/references/phase-3-iteration-close.md` §3.3), which this route does not repeat
+3. the collaboration issue rollup — where the project has issues
+4. **Iteration only:** the compass `delivered` marker with its `## Roadmap Position` row and the milestone rollup, through the existing `mstar-collaboration` operations
 
-- **Never** forge a `Done` row or close an open residual to match, never relax `zero-residual` (under `allow-residual` a registered, disclosed non-blocking open R# **stays open**; a real remaining finding blocks `zero-residual` delivery instead of being silently closed), and never slip new tracked product or documentation commits into the close (any step) — a newly found product fix opens its own authorized workflow.
+- **Never** forge a `Done` row or close an open residual to match, and never slip new tracked product or documentation commits into the close — a newly found product fix opens its own authorized run.
 
 ## Cleanup handoff
 
-Physical cleanup (delivery worktree / local branch / remote branch deletion) is an **explicit separate step** after Terminal write → Unregister → Projection reconciliation — timing lane 2: the delivery surface is cleaned only after a valid terminal close plus a verified merge. It covers only the merge-backed resources of the development routes: a report-only close has none and records the handoff as not applicable, while the guarded timing below is unchanged for development resources. This file fixes only the order and the guards; it does not implement deletion:
+Physical cleanup (delivery worktree / local branch / remote branch deletion) is an **explicit separate step** after Terminal write → Projection reconciliation — timing lane 2: the delivery surface is cleaned only after a valid terminal close plus a verified merge. It covers only the merge-backed resources of the development routes: a report-only close has none and records the handoff as not applicable. This file fixes only the order and the guards; it does not implement deletion:
 
 - Cleanup is **never automatic** and never bypasses ownership or merge-evidence guards. The contract body (ownership, merge evidence, refusals, apply order) has one home → **`mstar-branch-worktree`**「Worktree / branch cleanup」; this section is only the call site.
-- `mstar worktree verify --workflow <id> [--harness <path>] [--apply] [--remote] [--worktree <path>] [--all-workflows] [--verbose]` — dry-run by default, printing `verdict | kind | ref | reason` per candidate (flag semantics, default candidate scope and guards live in the owning contract above); check that every protected row reads `keep`/`refuse` in the dry run before `--apply`.
-- Cleanup/close never releases an exclusion to force eligibility. Direct complete owns release for its verified attempt; a remaining foreign or in-flight claim stays protected and must be resolved through its owning authority. Never hand-edit state or revive a transfer sequence.
-- A squash-merged branch (its tip is not an ancestor of base) deletes only through the exact-proof cleanup route: exact `{branch, tip, base}` + `prMerged: true` PR merge evidence removes it with `git update-ref -d refs/heads/<branch> <tip>` after `git branch -d` fails; **never** `git branch -D`. Missing, moved, unverified or unmatched proof (including a non-GitHub origin) → STOP → residue. Contract → `mstar-branch-worktree`「Worktree / branch cleanup」.
-- **Discard after close** (execution rows only): `mstar run archive --workflow <id> --reason <text> [--operation <id>]` under the acquired coordinator identity deletes one terminal lifecycle's execution rows in a store transaction, re-reads the promotion facts the close stored (never re-proves Git), and never deletes a worktree or branch. Promotion facts, refusal codes (`workflow.discard-promotion-missing`, `workflow.discard-not-terminal`, `workflow.discard-composite-open`, `workflow.discard-unknown`) and replay rules → `mstar-artifacts/references/plan-workflow-lifecycle-contract.md` §4h.
+- Inspect the archived run with `mstar run status --run <id>` and `mstar worktree verify --run <id>` before deleting anything; a squash-merged branch deletes only through the exact-proof cleanup route and **never** `git branch -D`. Missing or unverified proof → STOP → residue.
+- Cleanup/close never releases an exclusion to force eligibility. Never hand-edit state or revive a transfer sequence.
 
-The close-state gate checks **local state only** (valid terminal shape + no dangling lease + root entry unregistered; for a completed `type: plan` workflow, every owned row Done); it does **not** verify remote merged evidence and does **not** check whether physical cleanup happened.
+The close-state gate checks **local state only** (valid terminal ledger shape); it does **not** verify remote merged evidence and does **not** check whether physical cleanup happened.
 
-> **Engine check:** run `mstar run status --workflow <id> --close-check` (engine `workflowEntryPreDispatchCheck`) — a read-only close-state probe over the local post-merge close state (valid terminal shape + no dangling lease + root entry unregistered; stable codes `PHASE6_*`; an invalid or unreadable root is not proof that the entry is unregistered). On refusal (`workflow.close-check-failed`), do not proceed — fix and re-run. The retired `iteration next` `--phase` / `--workflow` close-probe spelling and the removed `iteration gate` command are usage refusals; the current spelling is `mstar run status --iteration <id> [--target <branch>] [--delivery-head <ref>]`. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** run `mstar run status --run <id>` (engine `readRunLedger`) — a read-only close-state probe over the local post-merge ledger state. On refusal, do not proceed — fix and re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Standalone plans and abandonment
 
-A `type: plan` standalone lifecycle uses the same `mstar run archive` command — after its PR merges (`development`), or under its registered completion policy (`verification/report-only`) — with no second verb, `--outcome` or `--force`. An already-terminal (`failed` / `stopped`) lifecycle keeps its state and must not run completed close (contract → `references/plan-workflow-lifecycle-contract.md` §1/§4g/§5).
+A standalone run uses the same `mstar run archive --run <id> --outcome <completed|failed|stopped> --reason <text>` command — after its PR merges (`development`), or under its registered completion policy (`verification/report-only`).
 
 ## Evidence
 
-Close is complete when the ACTIVE `mstar run archive` applied/replay receipt is retained, terminal `completed` + `ended_at` and the same-transaction unregister are confirmed, and narrative projections match. `mstar status snapshot` (no explicit file path) and `mstar run status --workflow <id> --close-check` are diagnostic/recovery reads rather than mandatory post-close steps (an ACTIVE read does not return unregistered workflow history, so root absence alone is not terminal proof). Record `workflow-close` complete on Morning Star's own progress board/store once verified.
+Close is complete when the archived `{HARNESS_DIR}/runs/<id>/ledger.json` records the terminal outcome and narrative projections match. `mstar status snapshot` and `mstar run status --run <id>` are diagnostic/recovery reads rather than mandatory post-close steps. Record `workflow-close` complete on Morning Star's own progress board once verified.
 
 ## References
 
 - When routing the close or judging a phase-transition boundary: route / transition-gate SSOT → `mstar-iteration` SKILL.md「Phase route map」+「Phase transition gates」; standalone routes → `mstar-artifacts/references/plan-management.md`
-- Open when writing a close receipt, judging terminal `completed` + `ended_at`, or needing lease semantics and `unregisterWorkflow`: `mstar-artifacts/references/status-and-residuals.md`
+- Open when writing a close receipt, judging terminal ledger state, or needing lease semantics: `mstar-artifacts/references/status-and-residuals.md`
 - Cleanup ownership / guard contract body (two timing lanes) → `mstar-branch-worktree`「Worktree / branch cleanup」

@@ -110,16 +110,8 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
               : code === "store.operation-conflict"
                 ? "The --operation id was already used for a different request. Retry with a new operation id."
                 : code === "store.not-active"
-                  ? "The collaboration authority is not ACTIVE: complete a staged file-era lane on the 5.x release line described in docs/migration-6.0.md or initialize a fresh lane with mstar store init --harness <abs>, then retry mstar store collaboration bind --harness <abs> --provider linear --workspace-id <uuid> --team-id <uuid> --project-id <uuid> --operation <id>."
-                  : id === "store.init" && code === "remote.unavailable"
-        ? "Store init never creates a remote cache: access to the canonical origin and the protected selector ref is the prerequisite, and the checkout is inspected with mstar harness paths. Then check mstar store collaboration remote status --harness <abs>, have the Host Agent verify the selected scope, complete the reviewed bind with mstar store collaboration remote bind --harness <abs> --input <file|->, and retry mstar store init --harness <abs>."
-        : id === "store.init" && code === "collaboration.stale-binding"
-        ? (message.includes("Re-publish the reviewed")
-          ? "Re-publish the reviewed collaboration authority ref at the canonical origin, then rerun mstar store init --harness <abs>; this checkout keeps the observation it recorded, so a mode change alone does not clear the fence."
-          : message.includes("Declare 'mode=")
-            ? "Declare the published selector mode in [collaboration] in .mstarc (for example mode=mirror or mode=local) to follow the selector, then rerun mstar store init --harness <abs>; never override it with a local-mode bind."
-            : "Store init never creates or adopts an authority this checkout is not bound to: inspect the checkout with mstar harness paths and correct its origin or .mstarc mode. A remote checkout whose selector moved or whose binding is stale re-establishes its cache with mstar store collaboration remote bind --harness <abs> --input <file|->, then retries mstar store init --harness <abs>. A local or mirror checkout that holds no finalized binding for its own published authority adopts it with mstar store collaboration adopt --harness <abs> --expect-store <store-id>; a checkout that now resolves to another repository starts a new checkout instead.")
-        : code === "store.attestation-invalid"
+                  ? "The collaboration authority is not ACTIVE: complete a staged file-era lane on the 5.x release line described in docs/migration-6.0.md or run mstar store upgrade --operator <name> for a fresh lane, then retry mstar store collaboration bind --harness <abs> --provider linear --workspace-id <uuid> --team-id <uuid> --project-id <uuid> --operation <id>."
+                  : code === "store.attestation-invalid"
         ? "Rerun the verb through the installed Node CLI with a valid operator attestation: mstar store collaboration restore --backup <abs-manifest> --operator <name> --attestation <absolute-json>; a pre-5.0 migration is completed on the 5.x release line described in docs/migration-6.0.md."
         : code === "collaboration.mode-unavailable"
           ? "This checkout selects remote collaboration, a read-only provider observation cache: edit the issue or milestone directly in GitHub or Linear, then run mstar issue-sync ingest --records <file|-> from a local or mirror checkout (a remote checkout only reads the observation cache), or switch the checkout to local or mirror collaboration; inspect the cache with mstar store collaboration remote status --harness <abs>."
@@ -136,11 +128,11 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
                   : code === "collaboration.not-active"
                     ? "The collaboration authority is staged, not published: this build publishes no file-era register import or combined-store cutover. Complete the reviewed migration on the 5.x release line described in docs/migration-6.0.md, then upgrade with mstar store upgrade --operator <name>."
                     : code === "collaboration.not-initialized"
-                      ? "This checkout has no collaboration authority yet: run mstar store init for a fresh scope, use the 5.x bridge described in docs/migration-6.0.md when file-era inputs exist, or mstar store collaboration restore --backup <abs-manifest> for a verified backup."
+                      ? "This checkout has no collaboration authority yet: run mstar store upgrade --operator <name> for a fresh scope, use the 5.x bridge described in docs/migration-6.0.md when file-era inputs exist, or mstar store collaboration restore --backup <abs-manifest> for a verified backup."
                       : code === "collaboration.unreadable" || code === "collaboration.stale-binding"
-                        ? "Resolve the scope again with mstar harness paths and correct the configured origin or .mstarc mode; a checkout that must bind an already published authority uses mstar store collaboration adopt --harness <abs> --expect-store <store-id>, and store init is never the binding route; a bound checkout is never retargeted by editing its mode."
+                        ? "Resolve the scope again with mstar harness paths and correct the configured origin or .mstarc mode; a checkout that must bind an already published authority uses mstar store collaboration adopt --harness <abs> --expect-store <store-id>, and the binding route is mstar store collaboration adopt; a bound checkout is never retargeted by editing its mode."
         : code === "remote.selector-unavailable"
-          ? "The protected selector ref could not be read from the canonical origin, so no selector was available to this command. Restore Git access to that origin and confirm the reviewed selector is published there as reviewed, then rerun the same store verb \u2014 for example mstar store init --harness <abs> or mstar harness paths."
+          ? "The protected selector ref could not be read from the canonical origin, so no selector was available to this command. Restore Git access to that origin and confirm the reviewed selector is published there as reviewed, then rerun the same store verb \u2014 for example mstar store upgrade --operator <name> or mstar harness paths."
         : code === "remote.unavailable" || code === "collaboration.observation-incomplete" || code === "collaboration.observation-stale"
           ? "Restore Git access to the canonical origin and the protected selector ref, then inspect mstar store collaboration remote status --harness <abs>; the Host Agent refreshes the scope and resubmits mstar store collaboration remote observe --input <file|->. A required read is never answered from local rows."
           : code === "remote.unsafe-fidelity"
@@ -150,25 +142,18 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
           : code === "remote.input-invalid" || code === "remote.denied" || code === "remote.revoked"
               ? "Correct the document or the host's verified provider scope (Linear workspace/team/project or GitHub owner/repo/repositoryId), immutable provider IDs, permissions and field fidelity, then resubmit mstar store collaboration remote bind --input <file|-> or mstar store collaboration remote observe --input <file|-> for the checked selector commit and generation."
               : code === "store.runtime-unsupported"
-          ? "This command needs a runtime that provides native node:sqlite: install or select Node.js >=24.18.0 on PATH, then rerun the store verb you invoked with the same options \u2014 mstar store init, mstar store upgrade --operator <name> --harness <control-root>, or mstar store backup --out <path>. An existing store is untouched by this refusal, so nothing needs repair first."
+          ? "This command needs a runtime that provides native node:sqlite: install or select Node.js >=24.18.0 on PATH, then rerun the store verb you invoked with the same options \u2014 mstar store upgrade --operator <name> --harness <control-root> or mstar store backup --out <path>. An existing store is untouched by this refusal, so nothing needs repair first."
           : code === "store.schema-unsupported"
-          // see packages/engine/src/kernel/collaboration-store.ts — the engine names the generation and whether the store still holds
-          // collaboration rows; this fallback runs only without a recovery sidecar, so it prescribes the
-          // disposable-execution route rather than an impossible upgrade.
-          ? "Preserve the store file. When collaboration rows exist only in this file, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store. Run mstar store init --harness <abs> for the fresh execution store."
-          : id === "store.init" && message.includes("file-era execution state exists at ")
-          ? "Use the published 5.x release line pre-upgrade bridge described in docs/migration-6.0.md to retire the file-era inputs, or move them aside deliberately; this build never reads or imports them. Then run mstar harness init and mstar store init --harness <control-root>."
+          ? "Preserve the store file. When collaboration rows exist only in this file, publish them with the release that wrote the store and verify that handoff, then recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store."
           : code === "store.already-exists"
-            ? "Inspect the existing execution authority with mstar status validate; do not initialize an existing store and do not migrate it."
+            ? "Inspect the existing collaboration authority with mstar store collaboration show --harness <abs>; do not re-initialize or migrate it."
             : code === "store.created-handle-failed"
               ? "The named store is created, active and retained. Once the named condition clears, inspect it with mstar status validate; initialization is create-only."
               : code === "store.publication-barrier-failed"
                 ? "The named store is published and retained, but this call could not synchronize its directory entry. Resolve the named platform/filesystem condition; the store stays published, and initialization is create-only."
               : code === "store.publication-failed"
-                ? "No store was created at the named path. Resolve the named filesystem condition (permissions, space or hard-link support), then run mstar store init --harness <control-root>. Select a hard-link-capable filesystem before the attempt."
-                : id === "store.init"
-                  ? "Choose an empty harness root and run mstar store init."
-                  : id === "store.upgrade"
+                ? "No store was created at the named path. Resolve the named filesystem condition (permissions, space or hard-link support), then run mstar store upgrade --operator <name> --harness <control-root>. Select a hard-link-capable filesystem before the attempt."
+                : id === "store.upgrade"
                     ? "Correct the collaboration-lane state named by the upgrade diagnostic, then run mstar store upgrade --operator <name>."
                     : id === "store.backup"
                       ? "Choose a writable backup destination and confirm the active store is readable. Run mstar store backup."
@@ -184,29 +169,6 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
           : {}),
       },
     });
-}
-
-function findLegacyWorkspaceFact(harnessDir: string): string | null {
-  const storePath = path.join(harnessDir, "store.db");
-  if (existsSync(storePath)) return `a store already exists at ${storePath} \u2014 inspect it with mstar status validate instead of initializing`;
-  const workflowsDir = path.join(harnessDir, "workflows");
-  const workflowSnapshots = !existsSync(workflowsDir)
-    ? []
-    : readdirSync(workflowsDir, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
-        .map((entry) => path.join(workflowsDir, entry.name, "snapshot.json"))
-        .filter((snapshot) => existsSync(snapshot));
-  const first = [
-    path.join(harnessDir, "status.json"),
-    ...workflowSnapshots,
-    path.join(harnessDir, "iterations", "README.md"),
-  ].find((candidate) => existsSync(candidate));
-  if (first === undefined) return null;
-  return (
-    `file-era execution state exists at ${first} and prevents store initialization. This build never imports or retires ` +
-    `file-era inputs: use the published 5.x release line pre-upgrade bridge described in docs/migration-6.0.md, then ` +
-    `initialize a fresh workspace with "mstar harness init" and "mstar store init", or move the named input aside deliberately.`
-  );
 }
 
 function contextOf(input: StoreInput, invocation: InvocationContext): StoreContext {

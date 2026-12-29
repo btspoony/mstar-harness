@@ -166,7 +166,7 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
   } else if (file === "skills/pm/references/operating-contract.md") {
     result = result.replace(" (dsh Agent Teams board protocol → **`mstar-host`** → `mstar-host/references/hosts/dsh.md`)", "");
   } else if (file === "skills/mstar-iteration/references/phase-1-prepare.md") {
-    result = replaceRequired(result, /托管宿主 omp 用[^\n]*?；席位取得后/, "Qoder 使用 `mstar workflow resume --workflow <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后");
+    result = replaceRequired(result, /托管宿主 omp 用[^\n]*?；席位取得后/, "Qoder 使用 `mstar run status --run <id>`（形状 → **`mstar-use-cli`** `mstar-use-cli/references/plan-and-workflow.md`）；席位取得后");
   } else if (file === "skills/mstar-sdd/references/sticky-implementer-session.md") {
     result = replaceRequired(result, /^SSOT for mode selection and host session resume.*$/m, "SSOT for mode selection and host session resume → this file; run-origin/elapsed/remaining capability, `mstar sdd resume` unsupported conditions and `capped`/`timed_out` recovery → **`mstar-harness-core/references/run-outcome.md`**. Per-task artifacts → **`file-handoffs.md`**.");
     result = replaceRequired(result, /^`host` names the host.*$/m, "`host` names the host the ledger belongs to; `host_agent_id` identifies the session a supported resume would address.");

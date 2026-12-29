@@ -137,7 +137,7 @@ const CLEANUP_AUTHORITY_UNAVAILABLE_CODE = 'findings.cleanup-authority-unavailab
  * classes throw it:
  *
  * - the UNCONDITIONAL store-authority refusals:
- *   a hand write of `{HARNESS_DIR}/store.db` (`store.direct-write-refused`) or
+ *   a hand write of `{HARNESS_DIR}/collaboration.db` (`store.direct-write-refused`) or
  *   of a retired execution coordination document (`execution.direct-write-refused`
  *   / `store.authority-unavailable`) — an authority invariant, vetoed in BOTH
  *   enforcement modes;
@@ -175,7 +175,7 @@ export class StatusVetoError extends Error {
  * violation codes.
  *
  * ASYNC because the cleanup extension reads the issue authority
- * (`{HARNESS_DIR}/store.db`), the engine's async domain boundary.
+ * (`{HARNESS_DIR}/collaboration.db`), the engine's async domain boundary.
  * @param kind - the target's {@link HarnessDocKind} (matching engine validator).
  * @param harnessDir - the resolved `{HARNESS_DIR}`; required for the
  * snapshot kind's cleanup extension (it is the store context), otherwise

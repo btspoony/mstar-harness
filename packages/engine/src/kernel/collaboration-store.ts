@@ -85,7 +85,6 @@ import {
   publicationCause,
   readAppliedMigrations,
   removeStagingFiles,
-  storeDbPath,
   syncDirectoryEntry,
   tableNamesOn,
   validateAppliedMigrations,

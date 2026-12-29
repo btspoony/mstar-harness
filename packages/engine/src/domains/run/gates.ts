@@ -28,6 +28,7 @@ import { resolveHarnessDir, resolveRunsDir } from "../../kernel/path.js";
 import { validateStatus, type StatusV2Doc } from "./harness-status.js";
 import { readJson, type ValidationResult } from "../../kernel/core.js";
 import { validateWorkflowSnapshot } from "./workflow.js";
+export { validateWorkflowSnapshot } from "./workflow.js";
 
 const STATUS_FILE = "status.json";
 const SNAPSHOT_FILE = "snapshot.json";

@@ -29,7 +29,7 @@ import {
 /** Store artifact kinds: the governed `review` documents and the `json`
  * escape hatch (a caller-supplied absolute path). The former `status` /
  * `snapshot` migration-staging kinds and the `residuals` kind are retired:
- * `store.db` is the findings/execution authority, and the legacy files are
+ * `collaboration.db` is the issue authority, and the legacy files are
  * migration history that must never be recreated. */
 export type ArtifactKind = "review" | "json";
 

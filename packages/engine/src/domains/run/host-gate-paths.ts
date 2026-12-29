@@ -3,20 +3,6 @@ import { basename, dirname, relative, resolve } from "node:path";
 import { isHarnessRootDir, type HarnessDocKind } from "./gates.js";
 import { resolveRunsDir } from "../../kernel/path.js";
 
-/** The execution store database and its SQLite sidecars, directly at a
- * harness root. The rollback journal is included: it is the same bytes under
- * the same names. */
-export const STORE_AUTHORITY_FILES: readonly string[] = [
-  "store.db",
-  "store.db-wal",
-  "store.db-shm",
-  "store.db-journal",
-];
-
-/** The same authority names case-folded — the match never hinges on byte case
- * (FW-3). */
-export const STORE_AUTHORITY_NAMES: readonly string[] = STORE_AUTHORITY_FILES.map((name) => name.toLowerCase());
-
 /** The refusal code a host reports when {@link landedPathOf} refuses a symlink
  * chain. Engine-owned so all hosts name the same failure. */
 export const SYMLINK_RESOLUTION_REFUSED_CODE = "write.symlink-resolution-refused";
@@ -96,6 +82,16 @@ export function landedPathOf(filePath: string): string {
   }
 }
 
+export const STORE_AUTHORITY_FILES: readonly string[] = [
+  "collaboration.db",
+  "collaboration.db-wal",
+  "collaboration.db-shm",
+  "collaboration.db-journal",
+];
+
+/** The same authority names case-folded — the match never hinges on byte case (FW-3). */
+export const STORE_AUTHORITY_NAMES: readonly string[] = STORE_AUTHORITY_FILES.map((name) => name.toLowerCase());
+
 const COLLABORATION_AUTHORITY_NAMES: readonly string[] = [
   "collaboration.db",
   "collaboration.db-wal",
@@ -103,19 +99,12 @@ const COLLABORATION_AUTHORITY_NAMES: readonly string[] = [
   "collaboration.db-journal",
 ];
 
-/** True when `target` (absolute) IS runtime-owned database bytes: the execution
- * authority database (or a SQLite sidecar) sitting directly at a harness root —
- * the runtime's own store location for a harness root is `<harness root>/store.db`
- * — or a file carrying the reserved collaboration authority name anywhere.
- * Hand-writing either is never a supported operation — hard vs soft, staged vs
- * active, alias or not, all the same.
+/** True when `target` (absolute) carries the reserved collaboration authority database name (or a SQLite sidecar) anywhere. Hand-writing those bytes is never a supported operation — hard vs soft, staged vs active, alias or not, all the same.
  *
  * Path classification only: no database is opened or probed. */
 export function isStoreAuthorityTarget(target: string): boolean {
   const name = basename(target).toLowerCase();
-  if (COLLABORATION_AUTHORITY_NAMES.includes(name)) return true;
-  if (!isStoreAuthorityName(name)) return false;
-  return isHarnessRootDir(dirname(target));
+  return COLLABORATION_AUTHORITY_NAMES.includes(name);
 }
 
 /** The case-folded coordination-document classification the exact-case

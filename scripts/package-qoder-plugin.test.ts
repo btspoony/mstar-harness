@@ -130,7 +130,7 @@ describe("Qoder release package", () => {
       const bridge = readFileSync(join(hostRoot, "references/plan-mode-bridge.md"), "utf8");
       expect(bridge).toContain("## Host Plan-Control Delta");
       expect(bridge).not.toContain("SwitchMode");
-      expect(readFileSync(join(unpacked, "skills/mstar-iteration/references/phase-1-prepare.md"), "utf8")).toContain("mstar workflow resume --workflow <id>");
+      expect(readFileSync(join(unpacked, "skills/mstar-iteration/references/phase-1-prepare.md"), "utf8")).toContain("mstar run status --run <id>");
       expect(readFileSync(join(unpacked, "skills/mstar-collaboration/references/linear-mirror.md"), "utf8")).not.toContain("## DSH specifics");
       expect(hooks.hooks.Stop).toHaveLength(1);
       expect(hooks.hooks.Stop[0].hooks[0].command).toContain(".qoder-plugin/hooks/mstar-verify-stop.mjs");

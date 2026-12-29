@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { resolveRunsDir } from "../../kernel/path.js";
 import { RunError } from "./errors.js";
 import { acquireMergeLock, releaseMergeLock } from "./lock.js";
 import { assertNoOwnershipConflict } from "./ownership.js";
@@ -28,7 +29,7 @@ export function assertRunId(value: string): string {
 }
 
 export function runDirOf(harnessDir: string, runId: string): string {
-  return join(harnessDir, RUNS_DIR, assertRunId(runId));
+  return join(resolveRunsDir(harnessDir, { harnessDir }), assertRunId(runId));
 }
 
 export function ledgerPathOf(harnessDir: string, runId: string): string {
@@ -70,7 +71,7 @@ export function readRunLedger(harnessDir: string, runId: string): RunLedger {
   if (!existsSync(path)) {
     throw new RunError(
       "run.not-found",
-      `No run '${runId}' exists under ${join(harnessDir, RUNS_DIR)}. Nothing was read.`,
+      `No run '${runId}' exists under ${resolveRunsDir(harnessDir, { harnessDir })}. Nothing was read.`,
       {
         run: runId,
         path,
