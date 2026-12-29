@@ -24,12 +24,12 @@ Attach these four compact fields before recommending a direction or locking a no
 | Tier | Entry condition | Required behavior |
 | --- | --- | --- |
 | **`L0` — Mandatory Stop** | Security/auth/secrets/billing; merge/publish/GA authorization; irreversible API/schema/data contracts; unresolved `P#` vs `P#` conflicts; guardrail breaches; uncalibrated domains (no close-call eval or `< 85%` agreement). | Stop and ask the Owner before acting. Defaults, confidence scores, or silence never authorize an `L0` action. |
-| **`L1` — Opt-In Reversible Autonomy** | Active **only** when explicitly delegated by the Owner (never silent). Reversible with clean rollback, unambiguous `P#` tie-breaker, and clean live probe. | Proceed and record an **async Decision Log** (plan/Goal Contract, `{NOTES_DIR}` bundle, or `owner-decisions.md`) citing `P#`, probe, rollback, and calibration source. |
+| **`L1` — Opt-In Reversible Autonomy** | Active **only** when explicitly delegated by the Owner (never silent). Reversible with clean rollback, unambiguous `P#` tie-breaker, and clean live probe. | Proceed and record an **async Decision Log** (plan/Goal Contract or `{NOTES_DIR}` bundle) citing `P#`, probe, rollback, and calibration source. |
 
 ### Single-Override Revocation (Circuit Breaker)
 
 - **Any single Owner override** (`Revise` or overriding a recommendation) in an `L1` class **immediately demotes** it back to `L0` ask-first.
-- **Record & re-read**: persist active `L1` delegations and revocations in `.agents/skills/design-principles/SKILL.md` under `## Autonomy Tiers & Revocation (L0 / L1)` (and matching `owner-decisions.md` receipt when present); read before reusing any `L1` opt-in.
+- **Record & re-read**: persist active `L1` delegations and revocations in `.agents/skills/design-principles/SKILL.md` under `## Autonomy Tiers & Revocation (L0 / L1)`; read it (plus any Owner-authored `owner-decisions.md` receipt, read-only) before reusing any `L1` opt-in.
 - It stays `L0` until a counter-example is added to `design-principles` and recalibrated with explicit Owner opt-in.
 
 ## Caller Integration
