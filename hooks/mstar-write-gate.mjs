@@ -10853,13 +10853,15 @@ var COLLABORATION_AUTHORITY_NAMES = [
   "collaboration.db-shm",
   "collaboration.db-journal"
 ];
-function isStoreAuthorityTarget(target) {
+function isStoreAuthorityTarget(target, harnessDir) {
   const name = basename32(target).toLowerCase();
   if (COLLABORATION_AUTHORITY_NAMES.includes(name))
     return true;
   if (!isStoreAuthorityName(name))
     return false;
-  return isHarnessRootDir(dirname42(target));
+  if (isHarnessRootDir(dirname42(target)))
+    return true;
+  return harnessDir !== undefined && resolve8(dirname42(target)) === resolve8(harnessDir);
 }
 function caseFoldedDocKind(candidate) {
   const target = resolve8(candidate);
@@ -10927,7 +10929,7 @@ async function evaluateHostWriteGate(input, _deps) {
       }
       throw error;
     }
-    const storeTarget = isStoreAuthorityTarget(requested) ? requested : isStoreAuthorityTarget(landed) ? landed : null;
+    const storeTarget = isStoreAuthorityTarget(requested, input.harnessDir) ? requested : isStoreAuthorityTarget(landed, input.harnessDir) ? landed : null;
     if (storeTarget !== null) {
       const message = storeDirectWriteMessage(storeTarget);
       return block(STORE_DIRECT_WRITE_CODE, message, [refusal(STORE_DIRECT_WRITE_CODE, message)], logs);

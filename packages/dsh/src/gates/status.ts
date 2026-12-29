@@ -341,7 +341,7 @@ async function gateStatusIntent(
     if (harnessDir === null) return
     const kind = harnessDocKindOfTarget(harnessDir, target.displayPath)
     // see docs/specs/architecture/store-authority.md § Read/write refusal surface.
-    const decision = await evaluateHostWriteGate({ tool: 'write', targets: [{ path: target.displayPath }] })
+    const decision = await evaluateHostWriteGate({ tool: 'write', targets: [{ path: target.displayPath }], harnessDir })
     const authorityRefusals = decision.blocked ? decision.violations.filter((violation) => violation.code === STORE_DIRECT_WRITE_CODE) : []
     if (authorityRefusals.length > 0) {
       const hard = resolveSeamHard(harnessDir, config)

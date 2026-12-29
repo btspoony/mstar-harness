@@ -18,7 +18,6 @@ import { applyEnforcement, COORDINATOR_SEAT, resolveHarnessDir } from '@mstar-ha
 import { resolveRepoEnforcement } from '@mstar-harness/engine/run'
 import type { GateResult, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { Config as SkillLocalConfig } from '@deepseek-ai/dsh-skill-filesystem'
-import type { IterationGateListView, IterationGateViolationView } from '../types.ts'
 import type { SessionHint } from './workflow-selection.ts'
 /** Canonical harness status file name (mstar-artifacts status.json). */
 export const STATUS_FILE = 'status.json'
@@ -602,20 +601,6 @@ export type SessionHintRead =
 /** The tool-execution actor of one fs-intent event, when it carries an agent. */
 export function actorAgentOf(actor: object | undefined): unknown {
   return (actor as { agent?: unknown } | undefined)?.agent
-}
-/**
- * Map one engine `ValidationResult` to its lossless JSON view (`fix` omitted
- * when absent so `additionalProperties: false` never sees an undefined key).
- * The view interfaces live in `types.ts` (shared with the pre-step
- * iteration-gate catalog row).
- */
-export function iterationViolationView(v: ValidationResult): IterationGateViolationView {
-  return { severity: v.severity, code: v.code, message: v.message, ...(v.fix !== undefined ? { fix: v.fix } : {}) }
-}
-
-/** Map one engine gate (`GateResult`) to its JSON view. */
-export function iterationGateView(gate: GateResult): IterationGateListView {
-  return { ok: gate.ok, violations: gate.violations.map(iterationViolationView) }
 }
 /**
  * Build the dsh skill-filesystem registration payload from the plugin Config

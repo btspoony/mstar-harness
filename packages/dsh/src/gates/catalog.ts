@@ -19,7 +19,6 @@ import type {
   MstarEngineStatusPayload,
   MstarEngineStatusSource,
   MstarHarnessState,
-  MstarIterationGateView,
   ResidualFindingView,
   MilestoneSourceView,
   StoreFactsView,
@@ -104,7 +103,6 @@ function engineStatusPayload(harnessDir: string | null, hint?: SessionHint, fact
   // retired document to find out what the selection was about.
   const snapshot = authority?.kind === 'active' ? authority.snapshot : undefined
   const selection = resolved
-  const iteration = harnessDir !== null ? iterationGateSource(harnessDir, selection, snapshot) : undefined
   return {
     version: pluginVersion(),
     harnessDir,
@@ -115,7 +113,6 @@ function engineStatusPayload(harnessDir: string | null, hint?: SessionHint, fact
     // composed message to the real session, whose `Session.append` rejects
     // event data that is not losslessly JSON-serializable (undefined-valued
     // object properties included) with a hard round failure.
-    ...(iteration !== undefined ? { iteration } : {}),
     state: harnessDir !== null && selection !== undefined
       ? harnessStateSource(harnessDir, selection, facts ?? UNREAD_STORE_FACTS, snapshot)
       : null,
@@ -1038,14 +1035,6 @@ function selectedCompass(
 function pathInside(root: string, candidate: string): boolean {
   const rel = relative(root, candidate)
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
-}
-
-function iterationGateSource(
-  _harnessDir: string | null,
-  _selection: WorkflowSelectionView | undefined,
-  _authoritySnapshot?: Record<string, unknown>,
-): MstarIterationGateView | undefined {
-  return undefined
 }
 
 /** Listener options for {@link preStepCatalogListener}. */

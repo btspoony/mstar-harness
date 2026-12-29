@@ -31,6 +31,7 @@ export type HostWriteGateInput = Readonly<{
   tool: string;
   targets: readonly HostWriteGateTarget[];
   edit?: HostWriteGateEdit;
+  harnessDir?: string;
 }>;
 
 export type HostWriteGateLog = Readonly<{ level: "warn" | "error"; message: string }>;
@@ -116,9 +117,9 @@ export async function evaluateHostWriteGate(
       throw error;
     }
 
-    const storeTarget = isStoreAuthorityTarget(requested)
+    const storeTarget = isStoreAuthorityTarget(requested, input.harnessDir)
       ? requested
-      : isStoreAuthorityTarget(landed)
+      : isStoreAuthorityTarget(landed, input.harnessDir)
         ? landed
         : null;
     if (storeTarget !== null) {

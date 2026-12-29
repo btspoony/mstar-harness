@@ -111,11 +111,12 @@ const COLLABORATION_AUTHORITY_NAMES: readonly string[] = [
  * active, alias or not, all the same.
  *
  * Path classification only: no database is opened or probed. */
-export function isStoreAuthorityTarget(target: string): boolean {
+export function isStoreAuthorityTarget(target: string, harnessDir?: string): boolean {
   const name = basename(target).toLowerCase();
   if (COLLABORATION_AUTHORITY_NAMES.includes(name)) return true;
   if (!isStoreAuthorityName(name)) return false;
-  return isHarnessRootDir(dirname(target));
+  if (isHarnessRootDir(dirname(target))) return true;
+  return harnessDir !== undefined && resolve(dirname(target)) === resolve(harnessDir);
 }
 
 /** The case-folded coordination-document classification the exact-case

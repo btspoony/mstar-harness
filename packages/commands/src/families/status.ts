@@ -41,6 +41,7 @@ function listRuns(harnessDir: string): unknown[] {
     if (!existsSync(join(runsDir, entry.name, "ledger.json"))) continue;
     try {
       const ledger = readRunLedger(harnessDir, entry.name);
+      if (ledger.archived !== null || ledger.status !== "active") continue;
       runs.push({
         id: ledger.id,
         status: ledger.status,
@@ -58,7 +59,7 @@ function listRuns(harnessDir: string): unknown[] {
         })),
       });
     } catch {
-      runs.push({ id: entry.name, status: "unreadable" });
+      continue;
     }
   }
   return runs;
