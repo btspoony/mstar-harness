@@ -438,7 +438,8 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
         "export const Commented = () => (",
         "  <div>",
         "    {/* var(--ignored-jsx) */}",
-        "    <style>{`/* --c: var(--c); */ .ok { color: var(--gray-1000); }`}</style>",
+        '    <button className="h-[var(--control-h-md)]" />',
+        "    <style>{`/* --c: var(--c); */ .ok { color: var(--gray-1000); height: var(--control-h-md); }`}</style>",
         "  </div>",
         ");",
         "",
@@ -460,14 +461,29 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
     writeFile(
       repo,
       "src/app/UntrackedOverride.tsx",
-      'export const Page = () => <div className="h-7.5" />;\n',
+      'export const Page = () => <div className="h-7.5" style={{ height: 30 }} />;\n',
     );
+    writeFile(repo, "src/app/inline.css", ".x {\nheight: 1.5rem;\n}\n");
+    fs.symlinkSync(".", path.join(repo, "src/app/again"));
     const badRes = await executeCommand("lint", { target: repo, type: "design-md", diffBase: "HEAD" }, makeContext(repo));
     expect(badRes.status).toBe("refused");
     if (badRes.status !== "refused") return;
     const rows = (badRes.details?.results as { violations: { code: string; message: string }[] }[]) ?? [];
-    const codes = new Set(rows.flatMap((r) => r.violations).map((v) => v.code));
+    const violations = rows.flatMap((r) => r.violations);
+    const codes = new Set(violations.map((v) => v.code));
     expect(codes.has("design-md.css.self-cycle")).toBe(true);
     expect(codes.has("design-md.single-source.consumer-override")).toBe(true);
+    const cssOverrideMsg = violations.find((v) => v.message.includes("inline.css"))?.message ?? "";
+    expect(cssOverrideMsg).toContain("inline.css:2");
+    expect(violations.some((v) => v.message.includes("height: 30"))).toBe(true);
+
+    const typoRepo = makeTempRepo();
+    writeFile(typoRepo, "DESIGN.md", validDesignMd(`designSystem:\n  consumerRoots:\n    - "src/missing-dir"\n`));
+    const typoRes = await executeCommand("lint", { target: typoRepo, type: "design-md" }, makeContext(typoRepo));
+    expect(typoRes.status).toBe("refused");
+    if (typoRes.status === "refused") {
+      const typoCodes = new Set(((typoRes.details?.results as { violations: { code: string }[] }[]) ?? []).flatMap((r) => r.violations).map((v) => v.code));
+      expect(typoCodes.has("design-md.css.consumer-root-missing")).toBe(true);
+    }
   });
 });

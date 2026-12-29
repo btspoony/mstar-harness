@@ -5,7 +5,7 @@
  * 3. WCAG AA contrast checks (sRGB hex & OKLCH)
  * 4. Single-source guard (primitiveGlobs full-repo hard reject + consumer --diff-base ratchet)
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import type { ValidationResult } from "../../kernel/core.js";
 import type { DesignFrontmatter } from "./design-md.js";
@@ -451,6 +451,17 @@ export function knownTokensByTheme(
     for (const key of Object.keys(fm.spacing)) names.add(`spacing-${key}`);
     for (const key of Object.keys(fm.rounded)) names.add(`rounded-${key}`);
     for (const key of Object.keys(fm.typography)) names.add(`typo-${key}`);
+    if (isMap(fm.geometry)) {
+      if (isMap(fm.geometry.controlHeights)) {
+        for (const key of Object.keys(fm.geometry.controlHeights)) names.add(`control-h-${key}`);
+      }
+      if (isMap(fm.geometry.rowHeights)) {
+        for (const key of Object.keys(fm.geometry.rowHeights)) names.add(`row-h-${key}`);
+      }
+      if (typeof fm.geometry.tabHeight === "string" && fm.geometry.tabHeight.trim() !== "") {
+        names.add("tab-h");
+      }
+    }
     return names;
   };
   out.light = addFromFm(lightFm);
@@ -796,7 +807,7 @@ export type SingleSourceResult = {
 };
 
 const PRIMITIVE_TW_RE = /(?<![\w-])(h-(?:\d+(?:\.\d+)?|\[(?!var\()[^\]]+\])|text-(?:xs|sm|base|lg|xl|[2-6]xl|\[\d+(?:\.\d+)?(?:px|rem|em)\])|rounded-(?:none|sm|md|lg|xl|2xl|3xl|\[(?!var\()[^\]]+\]))(?![\w-])/g;
-const PRIMITIVE_CSS_PX_RE = /(?:^|[;{\s])(height|min-height|font-size|border-radius)\s*:\s*(\d+(?:\.\d+)?px)(?![\w-])/g;
+const PRIMITIVE_CSS_PX_RE = /(?:^|[;{\s,])(height|min-height|font-size|border-radius|minHeight|fontSize|borderRadius)\s*:\s*(?:["']?(\d+(?:\.\d+)?(?:px|rem|em))["']?|(\d+(?:\.\d+)?))(?![\w.%-])/g;
 const CONSUMER_OVERRIDE_RE = /(?<![\w-])(h-\d+\.\d+|h-\[\d+(?:\.\d+)?(?:px|rem|em)\]|text-\[\d+(?:\.\d+)?(?:px|rem|em)\]|rounded-\[\d+(?:\.\d+)?(?:px|rem|em)\])(?![\w-])/g;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -968,9 +979,11 @@ export function checkSingleSource(options: {
       }
       for (const match of cleaned.matchAll(PRIMITIVE_CSS_PX_RE)) {
         const prop = match[1]!;
-        const val = match[2]!;
+        const val = match[2] ?? match[3]!;
+        if (match[3] !== undefined && kind !== "script") continue;
         const key = `${prop}:${val}`;
-        const line = lineNumberAt(cleaned, match.index!);
+        const propIndex = match.index! + match[0].indexOf(prop);
+        const line = lineNumberAt(cleaned, propIndex);
         const finding: SingleSourceFinding = {
           rule: "primitive-hardcode",
           file: norm,
@@ -998,6 +1011,24 @@ export function checkSingleSource(options: {
         line,
         key,
         message: `consumer file ${norm}:${line} introduces arbitrary DS override "${key}"; use a design-system token or propose a Token & Pattern Delta`,
+      };
+      if (isAllowed(finding)) allowlisted.push(finding);
+      else findings.push(finding);
+    }
+    for (const match of cleaned.matchAll(PRIMITIVE_CSS_PX_RE)) {
+      const prop = match[1]!;
+      const val = match[2] ?? match[3]!;
+      if (match[3] !== undefined && kind !== "script") continue;
+      const propIndex = match.index! + match[0].indexOf(prop);
+      const line = lineNumberAt(cleaned, propIndex);
+      if (!inRanges(line, touched)) continue;
+      const key = `${prop}:${val}`;
+      const finding: SingleSourceFinding = {
+        rule: "consumer-override",
+        file: norm,
+        line,
+        key,
+        message: `consumer file ${norm}:${line} hardcodes "${prop}: ${val}"; use a design-system token or propose a Token & Pattern Delta`,
       };
       if (isAllowed(finding)) allowlisted.push(finding);
       else findings.push(finding);
@@ -1030,54 +1061,77 @@ export function checkSingleSource(options: {
   };
 }
 
-/** Walk directories under `repoRoot` collecting CSS/HTML/JS/TS/TSX/Vue/Svelte source files (relative POSIX paths). */
+export type ConsumerWalkDiagnostics = {
+  missingRoots: string[];
+  failures: string[];
+};
+
+/** Walk directories under `repoRoot` collecting CSS/HTML/JS/TS/TSX/Vue/Svelte source files (relative POSIX paths). Skips directory symlinks to prevent loops and records missing/unreadable paths when `diagnostics` is supplied. */
 export function collectDesignConsumerFiles(
   repoRoot: string,
   roots: readonly string[],
   excludeFile?: string,
+  diagnostics?: ConsumerWalkDiagnostics,
 ): CssSourceFile[] {
   const excludedNorm = excludeFile?.replace(/\\/g, "/").replace(/^\.\//, "");
   const seen = new Set<string>();
+  const visitedDirs = new Set<string>();
   const out: CssSourceFile[] = [];
 
   const walk = (dir: string) => {
-    if (!existsSync(dir)) return;
+    let realDir: string;
+    try {
+      realDir = realpathSync(dir);
+    } catch (error) {
+      diagnostics?.failures.push(`${path.relative(repoRoot, dir) || "."}: unreadable (${error instanceof Error ? error.message : String(error)})`);
+      return;
+    }
+    if (visitedDirs.has(realDir)) return;
+    visitedDirs.add(realDir);
     let entries: string[];
     try {
       entries = readdirSync(dir);
-    } catch {
+    } catch (error) {
+      diagnostics?.failures.push(`${path.relative(repoRoot, dir) || "."}: unreadable (${error instanceof Error ? error.message : String(error)})`);
       return;
     }
     for (const entry of entries) {
       if (entry === "node_modules" || entry === ".git" || entry === "dist") continue;
       const full = path.join(dir, entry);
-      let isDir = false;
+      let lstat;
       try {
-        isDir = statSync(full).isDirectory();
-      } catch {
+        lstat = lstatSync(full);
+      } catch (error) {
+        diagnostics?.failures.push(`${path.relative(repoRoot, full)}: unreadable (${error instanceof Error ? error.message : String(error)})`);
         continue;
       }
-      if (isDir) {
+      if (lstat.isSymbolicLink()) continue;
+      if (lstat.isDirectory()) {
         walk(full);
         continue;
       }
-      if (consumerKindOf(entry) === null) continue;
+      if (!lstat.isFile() || consumerKindOf(entry) === null) continue;
       const rel = path.relative(repoRoot, full).split(path.sep).join("/");
       if (excludedNorm !== undefined && rel === excludedNorm) continue;
       if (seen.has(rel)) continue;
       seen.add(rel);
       try {
         out.push({ file: rel, text: readFileSync(full, "utf8") });
-      } catch {
+      } catch (error) {
+        diagnostics?.failures.push(`${rel}: unreadable (${error instanceof Error ? error.message : String(error)})`);
       }
     }
   };
 
   for (const root of roots) {
     const abs = path.isAbsolute(root) ? root : path.join(repoRoot, root);
-    if (!existsSync(abs)) continue;
+    if (!existsSync(abs)) {
+      diagnostics?.missingRoots.push(root);
+      continue;
+    }
     try {
-      if (statSync(abs).isDirectory()) {
+      const rootStat = statSync(abs);
+      if (rootStat.isDirectory()) {
         walk(abs);
       } else if (consumerKindOf(abs) !== null) {
         const rel = path.relative(repoRoot, abs).split(path.sep).join("/");
@@ -1086,17 +1140,27 @@ export function collectDesignConsumerFiles(
           out.push({ file: rel, text: readFileSync(abs, "utf8") });
         }
       }
-    } catch {
+    } catch (error) {
+      diagnostics?.failures.push(`${root}: unreadable (${error instanceof Error ? error.message : String(error)})`);
     }
   }
   return out.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
 }
 
-/** Collect repo-relative files matching any of `globs` (skipping node_modules/.git/dist). */
+/** Collect repo-relative files matching any of `globs` (skipping node_modules/.git/dist and symlinks). */
 export function collectDesignGlobFiles(repoRoot: string, globs: readonly string[]): CssSourceFile[] {
   if (globs.length === 0) return [];
+  const visitedDirs = new Set<string>();
   const out: CssSourceFile[] = [];
   const walk = (dir: string) => {
+    let realDir: string;
+    try {
+      realDir = realpathSync(dir);
+    } catch {
+      return;
+    }
+    if (visitedDirs.has(realDir)) return;
+    visitedDirs.add(realDir);
     let entries: string[];
     try {
       entries = readdirSync(dir);
@@ -1106,16 +1170,18 @@ export function collectDesignGlobFiles(repoRoot: string, globs: readonly string[
     for (const entry of entries) {
       if (entry === "node_modules" || entry === ".git" || entry === "dist") continue;
       const full = path.join(dir, entry);
-      let isDir = false;
+      let lstat;
       try {
-        isDir = statSync(full).isDirectory();
+        lstat = lstatSync(full);
       } catch {
         continue;
       }
-      if (isDir) {
+      if (lstat.isSymbolicLink()) continue;
+      if (lstat.isDirectory()) {
         walk(full);
         continue;
       }
+      if (!lstat.isFile()) continue;
       const rel = path.relative(repoRoot, full).split(path.sep).join("/");
       if (consumerKindOf(entry) === null) continue;
       if (!globs.some((glob) => matchDesignGlob(rel, glob))) continue;

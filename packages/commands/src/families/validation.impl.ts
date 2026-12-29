@@ -1805,8 +1805,28 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           }
 
           let cssVars: ReturnType<typeof scanDanglingCssVars> | undefined;
+          let consumerFiles: ReturnType<typeof collectDesignConsumerFiles> = [];
           if (dsConsumerRoots.length > 0) {
-            const consumerFiles = collectDesignConsumerFiles(dir, dsConsumerRoots, dsGenerated);
+            const walkDiag = { missingRoots: [] as string[], failures: [] as string[] };
+            consumerFiles = collectDesignConsumerFiles(dir, dsConsumerRoots, dsGenerated, walkDiag);
+            for (const missing of walkDiag.missingRoots) {
+              violations.push({
+                ok: false,
+                severity: "medium",
+                code: "design-md.css.consumer-root-missing",
+                message: `declared designSystem.consumerRoots entry not found: ${missing}`,
+                fix: "fix the typo in designSystem.consumerRoots or create the missing directory",
+              });
+            }
+            for (const failure of walkDiag.failures) {
+              violations.push({
+                ok: false,
+                severity: "medium",
+                code: "design-md.css.consumer-unreadable",
+                message: `failed to read design-system consumer source: ${failure}`,
+                fix: "restore read permissions on the reported path or remove it from designSystem.consumerRoots",
+              });
+            }
             cssVars = scanDanglingCssVars(consumerFiles, knownTokensByTheme(fixture, fm, darkFm));
             violations.push(...cssVars.violations);
           }
@@ -1877,7 +1897,6 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               }
             }
             const primitiveFiles = collectDesignGlobFiles(dir, primitiveGlobs);
-            const consumerFiles = dsConsumerRoots.length > 0 ? collectDesignConsumerFiles(dir, dsConsumerRoots, dsGenerated) : [];
             const mergedByFile = new Map<string, { file: string; text: string }>();
             for (const f of [...primitiveFiles, ...consumerFiles]) {
               if (!mergedByFile.has(f.file)) mergedByFile.set(f.file, f);
