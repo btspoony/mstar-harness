@@ -712,7 +712,7 @@ export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationR
         "high",
         "PLAN_DELIVERY_KIND_UNREGISTERED",
         `Plan workflow '${workflowId}' carries no registered delivery_kind \u2014 a plan workflow declares its delivery kind at registration (mstar-artifacts/references/plan-workflow-lifecycle-contract.md \u00a71), so its delivery evidence cannot be consulted`,
-        `Cause: this plan workflow has no registered delivery_kind, so delivery evidence cannot be checked. The kind is fixed at registration and cannot be added to an existing workflow. Close it honestly with \`mstar workflow close --workflow ${workflowId} --outcome failed --reason "<blocker>"\`, then register a replacement workflow with a new id and the correct declared delivery kind; keep the failed workflow as history.`,
+        `Cause: this plan workflow has no registered delivery_kind, so delivery evidence cannot be checked. The kind is fixed at registration and cannot be added to an existing workflow. Close it honestly with \`mstar run archive --run ${workflowId} --outcome failed --reason "<blocker>"\`, then register a replacement workflow with a new id and the correct declared delivery kind; keep the failed workflow as history.`,
       ),
     ];
   }
@@ -740,10 +740,10 @@ export function consultDeliveryEvidence(snapshot: WorkflowSnapshot): ValidationR
   return [
     kind === "development"
       ? incomplete(
-          `Record the missing branch anchor(s) with 'mstar workflow config --workflow ${workflowId} --branch-work <branch> --branch-target <branch> --reason "<text>"', then retry 'mstar workflow close --workflow ${workflowId}'.`,
+          `Record the missing branch anchor(s) with 'mstar run track --run ${workflowId} --track <track-id> --branch <branch> --worktree <path>', then retry 'mstar run archive --run ${workflowId}'.`,
         )
       : incomplete(
-          `completion_policy is declared at registration and cannot be added to an existing workflow: close it honestly with 'mstar workflow close --workflow ${workflowId} --outcome failed --reason "<blocker>"', then register a replacement with --completion-policy (\u00a71)`,
+          `completion_policy is declared at registration and cannot be added to an existing workflow: close it honestly with 'mstar run archive --run ${workflowId} --outcome failed --reason "<blocker>"', then register a replacement with --completion-policy (\u00a71)`,
         ),
   ];
 }
@@ -765,7 +765,7 @@ export function deliveryCompoundWarnings(snapshot: WorkflowSnapshot): Resolution
       message:
         `Plan workflow '${workflowId}' has no recorded delivery.compound disposition; ` +
         `record it inline with --compound-outcome <created|updated|skipped> [--compound-reason <text>] on workflow close ` +
-        `or with mstar workflow evidence --workflow ${workflowId} --file <absolute-json>.`,
+        `or with mstar run status --run ${workflowId}.`,
     },
   ];
 }

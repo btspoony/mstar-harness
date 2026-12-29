@@ -7,10 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { GATED_SPECS, checkCompositionReport } from './check-composition-report.ts'
 import { LOCAL_SKILL_MOUNT_SKIP_REASON } from '../tests/skip-reasons.ts'
 
-const [
-  { file: SESSION_SPEC, expectedExecuted: SESSION_CASES },
-  { file: SKILLS_SPEC, expectedExecuted: SKILLS_CASES },
-] = GATED_SPECS
+const [{ file: SKILLS_SPEC, expectedExecuted: SKILLS_CASES }] = GATED_SPECS
 const SCRIPT = join(import.meta.dir, 'check-composition-report.ts')
 
 const scratch = mkdtempSync(join(tmpdir(), 'dsh-composition-report-'))
@@ -44,28 +41,24 @@ function runScript(xml: string): { exitCode: number; stdout: string; stderr: str
   return { exitCode: proc.exitCode ?? -1, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() }
 }
 
-const VALID_XML = report(suite(SESSION_SPEC, gated(SESSION_SPEC, SESSION_CASES)), suite(SKILLS_SPEC, gated(SKILLS_SPEC, SKILLS_CASES)))
-const SKIPPED_XML = report(suite(SESSION_SPEC, gated(SESSION_SPEC, SESSION_CASES)), suite(SKILLS_SPEC, [...gated(SKILLS_SPEC, SKILLS_CASES - 1), ...gated(SKILLS_SPEC, 1, true)]))
-const DELETED_XML = report(suite(SESSION_SPEC, gated(SESSION_SPEC, SESSION_CASES - 1)), suite(SKILLS_SPEC, gated(SKILLS_SPEC, SKILLS_CASES)))
+const VALID_XML = report(suite(SKILLS_SPEC, gated(SKILLS_SPEC, SKILLS_CASES)))
+const SKIPPED_XML = report(suite(SKILLS_SPEC, [...gated(SKILLS_SPEC, SKILLS_CASES - 1), ...gated(SKILLS_SPEC, 1, true)]))
+const DELETED_XML = report(suite(SKILLS_SPEC, gated(SKILLS_SPEC, SKILLS_CASES - 1)))
 
 describe('composition report gate — synthetic reports', () => {
-  test('valid: both gated files executed, an unrelated file and ordinary skipped case may skip', () => {
+  test('valid: the gated file executed, unrelated files and ordinary skipped cases may skip', () => {
     const check = checkCompositionReport(report(
-      suite(SESSION_SPEC, [...gated(SESSION_SPEC, SESSION_CASES), testcase(SESSION_SPEC, 'an ordinary case', true)]),
-      suite(SKILLS_SPEC, gated(SKILLS_SPEC, SKILLS_CASES)),
+      suite(SKILLS_SPEC, [...gated(SKILLS_SPEC, SKILLS_CASES), testcase(SKILLS_SPEC, 'an ordinary case', true)]),
       suite('tests/install-e2e.spec.ts', [testcase('tests/install-e2e.spec.ts', 'no dsh bin on PATH', true)], false),
     ))
     expect(check.ok).toBe(true)
     if (!check.ok) return
-    expect(check.files.map((entry) => entry.file)).toEqual([SESSION_SPEC, SKILLS_SPEC])
+    expect(check.files.map((entry) => entry.file)).toEqual([SKILLS_SPEC])
     expect(check.files.every((entry) => entry.skipped === 0)).toBe(true)
   })
 
   test('over-executed: a parametrized gated case may exceed the pinned count', () => {
-    const check = checkCompositionReport(report(
-      suite(SESSION_SPEC, gated(SESSION_SPEC, SESSION_CASES + 1)),
-      suite(SKILLS_SPEC, gated(SKILLS_SPEC, SKILLS_CASES + 1)),
-    ))
+    const check = checkCompositionReport(report(suite(SKILLS_SPEC, gated(SKILLS_SPEC, SKILLS_CASES + 1))))
     expect(check.ok).toBe(true)
   })
 
@@ -73,17 +66,17 @@ describe('composition report gate — synthetic reports', () => {
     {
       name: 'deleted gated case names file and both counts',
       xml: DELETED_XML,
-      expected: [SESSION_SPEC, `executed ${SESSION_CASES - 1}`, `expected at least ${SESSION_CASES}`],
+      expected: [SKILLS_SPEC, `executed ${SKILLS_CASES - 1}`, `expected at least ${SKILLS_CASES}`],
     },
     {
       name: 'ordinary cases cannot stand in for a missing gated case',
-      xml: report(suite(SESSION_SPEC, [...ordinary(SESSION_SPEC, 9), ...gated(SESSION_SPEC, SESSION_CASES - 1)]), suite(SKILLS_SPEC, gated(SKILLS_SPEC, SKILLS_CASES))),
-      expected: [SESSION_SPEC, `executed ${SESSION_CASES - 1} gated case(s)`, `expected at least ${SESSION_CASES}`],
+      xml: report(suite(SKILLS_SPEC, [...ordinary(SKILLS_SPEC, 9), ...gated(SKILLS_SPEC, SKILLS_CASES - 1)])),
+      expected: [SKILLS_SPEC, `executed ${SKILLS_CASES - 1} gated case(s)`, `expected at least ${SKILLS_CASES}`],
     },
     {
       name: 'deleting every gated case from a many-case file refuses',
-      xml: report(suite(SESSION_SPEC, ordinary(SESSION_SPEC, 11)), suite(SKILLS_SPEC, gated(SKILLS_SPEC, SKILLS_CASES))),
-      expected: [SESSION_SPEC, 'no executed gated case'],
+      xml: report(suite(SKILLS_SPEC, ordinary(SKILLS_SPEC, 11))),
+      expected: [SKILLS_SPEC, 'no executed gated case'],
     },
     {
       name: 'skipped gated case names that file',
@@ -92,12 +85,12 @@ describe('composition report gate — synthetic reports', () => {
     },
     {
       name: 'missing gated suite names that file',
-      xml: report(suite(SESSION_SPEC, gated(SESSION_SPEC, SESSION_CASES)), suite('tests/invariant.spec.ts', [testcase('tests/invariant.spec.ts', 'exports')], false)),
+      xml: report(suite('tests/invariant.spec.ts', [testcase('tests/invariant.spec.ts', 'exports')], false)),
       expected: [SKILLS_SPEC, 'absent'],
     },
     {
       name: 'empty gated suite names that file',
-      xml: report(suite(SESSION_SPEC, gated(SESSION_SPEC, SESSION_CASES)), suite(SKILLS_SPEC, [])),
+      xml: report(suite(SKILLS_SPEC, [])),
       expected: [SKILLS_SPEC, 'no executed gated case'],
     },
   ])('$name', ({ xml, expected }) => {
@@ -112,7 +105,7 @@ describe('composition report gate — script exit status', () => {
   test.each([
     { name: 'exits 0 and reports population when gate holds', xml: VALID_XML, exitCode: 0, stdout: [`${SKILLS_SPEC} executed=${SKILLS_CASES} skipped=0`], stderr: [] },
     { name: 'exits 1 naming offending file when a gated case skipped', xml: SKIPPED_XML, exitCode: 1, stdout: [], stderr: [SKILLS_SPEC] },
-    { name: 'exits 1 with expected-vs-actual counts when a gated case was deleted', xml: DELETED_XML, exitCode: 1, stdout: [], stderr: [SESSION_SPEC, `executed ${SESSION_CASES - 1}`, `expected at least ${SESSION_CASES}`] },
+    { name: 'exits 1 with expected-vs-actual counts when a gated case was deleted', xml: DELETED_XML, exitCode: 1, stdout: [], stderr: [SKILLS_SPEC, `executed ${SKILLS_CASES - 1}`, `expected at least ${SKILLS_CASES}`] },
   ])('$name', ({ xml, exitCode, stdout, stderr }) => {
     const run = runScript(xml)
     expect(run.exitCode).toBe(exitCode)
@@ -130,13 +123,12 @@ describe("composition report gate — the reporter's own output", () => {
   const gatedCase = (index: number, skipped = false): string =>
     `test${skipped ? '.skip' : ''}("mounts the real composition surface ${index} ${marker}", () => {})`
 
-  function realReport(sessionCases: readonly string[]): string {
+  function realReport(skillCases: readonly string[]): string {
     mkdirSync(join(realRoot, 'tests'), { recursive: true })
-    writeFileSync(join(realRoot, SESSION_SPEC), `import { test } from 'bun:test'\n${sessionCases.join('\n')}\ntest("an ordinary case", () => {})\n`)
-    writeFileSync(join(realRoot, SKILLS_SPEC), `import { test } from 'bun:test'\n${Array.from({ length: SKILLS_CASES }, (_, index) => gatedCase(index + 1)).join('\n')}\n`)
+    writeFileSync(join(realRoot, SKILLS_SPEC), `import { test } from 'bun:test'\n${skillCases.join('\n')}\ntest("an ordinary case", () => {})\n`)
     const reportPath = join(realRoot, 'report.xml')
     const proc = Bun.spawnSync(
-      [process.execPath, 'test', SESSION_SPEC, SKILLS_SPEC, '--reporter=junit', `--reporter-outfile=${reportPath}`],
+      [process.execPath, 'test', SKILLS_SPEC, '--reporter=junit', `--reporter-outfile=${reportPath}`],
       { cwd: realRoot },
     )
     expect(proc.exitCode).toBe(0)
@@ -144,13 +136,10 @@ describe("composition report gate — the reporter's own output", () => {
   }
 
   test('a real report of executed gated cases satisfies the gate', () => {
-    const check = checkCompositionReport(realReport(Array.from({ length: SESSION_CASES }, (_, index) => gatedCase(index + 1))))
+    const check = checkCompositionReport(realReport(Array.from({ length: SKILLS_CASES }, (_, index) => gatedCase(index + 1))))
     expect(check).toEqual({
       ok: true,
-      files: [
-        { file: SESSION_SPEC, executed: SESSION_CASES, skipped: 0 },
-        { file: SKILLS_SPEC, executed: SKILLS_CASES, skipped: 0 },
-      ],
+      files: [{ file: SKILLS_SPEC, executed: SKILLS_CASES, skipped: 0 }],
     })
   })
 
@@ -158,7 +147,7 @@ describe("composition report gate — the reporter's own output", () => {
     const check = checkCompositionReport(realReport([gatedCase(1), gatedCase(2, true)]))
     expect(check.ok).toBe(false)
     if (check.ok) return
-    expect(check.reason).toContain(SESSION_SPEC)
+    expect(check.reason).toContain(SKILLS_SPEC)
     expect(check.reason).toContain('1 skipped gated case(s)')
   })
 })

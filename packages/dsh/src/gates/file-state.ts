@@ -4,7 +4,7 @@
  * SQLite. Writes are atomic tmp+rename; reads are fail-soft so a damaged file
  * degrades instead of breaking a gate.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { resolveRunsDir } from '@mstar-harness/engine/kernel'
 import type { DshSelectedGeneration, StoreContext } from '@mstar-harness/engine/kernel'
@@ -44,7 +44,57 @@ function statePath(harnessDir: string): string {
 }
 
 function emptyState(): DshStateFile {
-  return { version: 1, bindings: {}, emissions: {} }
+  return { version: 1, bindings: Object.create(null), emissions: Object.create(null) }
+}
+
+function normalizeMap<T>(value: unknown): Record<string, T> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? Object.assign(Object.create(null), value)
+    : Object.create(null)
+}
+
+function sleepMs(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+function withStateWrite(
+  harnessDir: string,
+  mutate: (state: DshStateFile) => DshWriteResult | undefined,
+): DshWriteResult {
+  const path = statePath(harnessDir)
+  const lock = `${path}.lock`
+  try {
+    mkdirSync(dirname(path), { recursive: true })
+  } catch (error) {
+    return { kind: 'degraded', reason: error instanceof Error ? error.message : String(error) }
+  }
+  const deadline = Date.now() + 5000
+  while (true) {
+    try {
+      closeSync(openSync(lock, 'wx'))
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        return { kind: 'degraded', reason: error instanceof Error ? error.message : String(error) }
+      }
+      try {
+        if (Date.now() - statSync(lock).mtimeMs > 30_000) unlinkSync(lock)
+      } catch {}
+      if (Date.now() > deadline) return { kind: 'degraded', reason: 'dsh-state-lock-timeout' }
+      sleepMs(10)
+    }
+  }
+  try {
+    const read = readState(harnessDir)
+    if (read.kind === 'unavailable') return { kind: 'degraded', reason: read.reason }
+    const refused = mutate(read.state)
+    if (refused !== undefined) return refused
+    return writeState(harnessDir, read.state)
+  } finally {
+    try {
+      unlinkSync(lock)
+    } catch {}
+  }
 }
 
 function readState(harnessDir: string): { kind: 'ok'; state: DshStateFile } | { kind: 'unavailable'; reason: string } {
@@ -57,8 +107,8 @@ function readState(harnessDir: string): { kind: 'ok'; state: DshStateFile } | { 
       kind: 'ok',
       state: {
         version: 1,
-        bindings: typeof parsed.bindings === 'object' && parsed.bindings !== null ? parsed.bindings : {},
-        emissions: typeof parsed.emissions === 'object' && parsed.emissions !== null ? parsed.emissions : {},
+        bindings: normalizeMap(parsed.bindings),
+        emissions: normalizeMap(parsed.emissions),
       },
     }
   } catch {
@@ -86,7 +136,7 @@ export function readDshSessionBinding(
 ): { kind: 'ok'; binding?: DshSessionBinding } | { kind: 'unavailable'; reason: string; recordedCwd?: string } {
   const read = readState(context.harnessDir)
   if (read.kind === 'unavailable') return read
-  const stored = read.state.bindings[sessionId]
+  const stored = Object.hasOwn(read.state.bindings, sessionId) ? read.state.bindings[sessionId] : undefined
   if (stored === undefined) return { kind: 'ok' }
   if (stored.cwd !== cwd) return { kind: 'unavailable', reason: 'cwd-mismatch', recordedCwd: stored.cwd }
   return { kind: 'ok', binding: stored }
@@ -99,20 +149,19 @@ export function writeDshSessionBinding(
   update: DshSessionBindingUpdate,
   _selectedGeneration?: DshSelectedGeneration,
 ): DshWriteResult {
-  const read = readState(context.harnessDir)
-  if (read.kind === 'unavailable') return { kind: 'degraded', reason: read.reason }
-  const existing = read.state.bindings[sessionId]
-  if (existing !== undefined && existing.cwd !== cwd) return { kind: 'degraded', reason: 'cwd-mismatch' }
-  const next: DshSessionBinding = {
-    sessionId,
-    cwd,
-    selectedWorkflowId: update.selectedWorkflowId ?? existing?.selectedWorkflowId ?? null,
-    executionBinding: update.executionBinding === undefined ? existing?.executionBinding ?? null : update.executionBinding,
-    excludedBeforeSeq: Math.max(update.excludedBeforeSeq, existing?.excludedBeforeSeq ?? 0),
-    updatedAt: new Date().toISOString(),
-  }
-  read.state.bindings[sessionId] = next
-  return writeState(context.harnessDir, read.state)
+  return withStateWrite(context.harnessDir, (state) => {
+    const existing = Object.hasOwn(state.bindings, sessionId) ? state.bindings[sessionId] : undefined
+    if (existing !== undefined && existing.cwd !== cwd) return { kind: 'degraded', reason: 'cwd-mismatch' }
+    state.bindings[sessionId] = {
+      sessionId,
+      cwd,
+      selectedWorkflowId: update.selectedWorkflowId ?? existing?.selectedWorkflowId ?? null,
+      executionBinding: update.executionBinding === undefined ? existing?.executionBinding ?? null : update.executionBinding,
+      excludedBeforeSeq: Math.max(update.excludedBeforeSeq, existing?.excludedBeforeSeq ?? 0),
+      updatedAt: new Date().toISOString(),
+    }
+    return undefined
+  })
 }
 
 export function recordDshStatusEmission(
@@ -124,17 +173,17 @@ export function recordDshStatusEmission(
   selectedGeneration?: DshSelectedGeneration,
   emittedAt?: string,
 ): DshWriteResult {
-  const read = readState(context.harnessDir)
-  if (read.kind === 'unavailable') return { kind: 'degraded', reason: read.reason }
-  read.state.emissions[sessionId] = {
-    sessionId,
-    cwd,
-    turn,
-    emittedAt: emittedAt ?? new Date().toISOString(),
-    payload,
-    ...(selectedGeneration === undefined ? {} : { selectedGeneration }),
-  }
-  return writeState(context.harnessDir, read.state)
+  return withStateWrite(context.harnessDir, (state) => {
+    state.emissions[sessionId] = {
+      sessionId,
+      cwd,
+      turn,
+      emittedAt: emittedAt ?? new Date().toISOString(),
+      payload,
+      ...(selectedGeneration === undefined ? {} : { selectedGeneration }),
+    }
+    return undefined
+  })
 }
 
 export function readDshStatusEmission(
@@ -144,7 +193,7 @@ export function readDshStatusEmission(
 ): { kind: 'ok'; emission?: DshStateFile['emissions'][string] } | { kind: 'unavailable'; reason: string } {
   const read = readState(context.harnessDir)
   if (read.kind === 'unavailable') return read
-  const emission = read.state.emissions[sessionId]
+  const emission = Object.hasOwn(read.state.emissions, sessionId) ? read.state.emissions[sessionId] : undefined
   if (emission === undefined) return { kind: 'ok' }
   if (emission.cwd !== cwd) return { kind: 'unavailable', reason: 'cwd-mismatch' }
   return { kind: 'ok', emission }

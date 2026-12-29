@@ -69,8 +69,8 @@ function hasEntry(dir: string, name: string): boolean {
 /** see skills/mstar-harness-core/SKILL.md
  * True when `dir` carries the coordination-document markers that make
  * it a harness root: a `status.json` root file plus the workflow layout
- * dir. Default-layout fast path: the `workflows/` name. A `.mstarc`
- * custom `workflow_dir` layout is recognized via the resolved absolute dir.
+ * dir. Default-layout fast path: the `runs/` name. A `.mstarc`
+ * custom `runs_dir` layout is recognized via the resolved absolute dir.
  * Never throws — a missing/unreadable path is not a marker.
  */
 function hasHarnessRootMarkers(dir: string): boolean {
@@ -123,8 +123,8 @@ function resolveHarnessRootOf(target: string): string | null {
  * under `{WORKFLOW_DIR}/<id>/` (harness-relative, one path component each),
  * AND the harness root resolves — marker probe first (custom-layout-aware
  * Phase-5 F1), `resolveHarnessDir` as the fixed-root fallback. The snapshot
- * rel is computed against the RESOLVED layout dir (`.mstarc` `workflow_dir`
- * honored, default `workflows`), so a custom layout classifies at the same
+ * rel is computed against the RESOLVED layout dir (`.mstarc` `runs_dir`
+ * honored, default `runs`), so a custom layout classifies at the same
  * location the runtime writes. Everything else is not a gated write.
  * Returns the harness dir + doc kind when gated.
  */

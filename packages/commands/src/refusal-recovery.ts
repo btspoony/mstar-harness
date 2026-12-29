@@ -285,12 +285,6 @@ function text(value: unknown, fallback: string): string {
   return typeof value === "string" && value !== "" ? value : fallback;
 }
 
-/** see docs/specs/architecture/refusal-recovery.md — the selected cleanup workflow every worktree-cleanup retry addresses, bound to the refusal's own harness. */
-function cleanupRetryArgv(details: Record<string, unknown> | undefined): string[] {
-  const workflow = text(details?.workflow_id, "<workflow-id>");
-  return withHarness(["mstar", "worktree", "cleanup", "--workflow", text(details?.selected_workflow, workflow)], details);
-}
-
 const RETIRED_RECOVERY_INTENTS: ReadonlySet<RecoveryIntent> = new Set<RecoveryIntent>([
   "workflow.resume", "plan.status", "plan.unprotect-then-cleanup", "worktree.register-release",
   "worktree.release-then-cleanup", "worktree.unlock-then-cleanup", "worktree.commit-then-cleanup",
@@ -320,10 +314,6 @@ export function formatRecoveryArgv(argv: readonly string[]): string {
 function checkoutPaths(details: Record<string, unknown> | undefined): readonly string[] {
   const paths = details?.active_checkout_paths ?? details?.paths;
   return Array.isArray(paths) ? paths.filter((path): path is string => typeof path === "string" && path !== "") : [];
-}
-
-function releaseArgv(workflow: string, path: string): string[] {
-  return ["mstar", "worktree", "register", "--workflow", workflow, "--purpose", "<purpose>", "--path", path, "--status", "released", "--reason", "<text>"];
 }
 
 /**

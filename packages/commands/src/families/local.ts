@@ -546,7 +546,7 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
   if (unnamedStart !== undefined) return unnamedStart;
   const startDir = input.path === undefined ? context.cwd : resolveCliPath(input.path, context.cwd);
   if (input.path !== undefined) {
-  // see packages/engine/src/domains/workflow/path-check.ts
+  // see packages/engine/src/domains/run/path-check.ts
     // The verdict comes from Git state; the resolved result dirs only
     // decide whether an ignored-but-legal path also earns the warning.
     // The anchor is the nearest existing directory — Git and the harness
@@ -555,7 +555,7 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
     const facts = controlFacts(anchor);
     const { controlRoot } = facts;
     const processHarness = facts.controlHarnessDir ?? facts.harnessDir;
-  // see packages/engine/src/domains/workflow/path-check.ts
+  // see packages/engine/src/domains/run/path-check.ts
     // The caller is the invoker, not the named target: a committable path
     // checked from a linked checkout that lives in the control checkout
     // belongs to the wrong checkout. Outside Git the target's own
@@ -614,7 +614,7 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
   const adrDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "adrDir");
   const notesDir = resolveNotesDir(processHarness, { harnessDir: processHarness });
   const targets: PathOwnershipTarget[] = [
-  // see packages/engine/src/domains/workflow/path-check.ts
+  // see packages/engine/src/domains/run/path-check.ts
     // The result marking only adds the ignored-result warning.
     ...[specsDir, knowledgeDir, adrDir].flatMap((dir) => (dir === null ? [] : [{ path: dir, result: true }])),
     { path: resolvePlanDir(processHarness) },

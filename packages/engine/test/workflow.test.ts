@@ -318,7 +318,7 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
 
     const unregistered = consultDeliveryEvidence(validSnapshot({ type: "plan", status: "running", ended_at: undefined }) as never);
     expect(unregistered.map((item) => item.code)).toContain("PLAN_DELIVERY_KIND_UNREGISTERED");
-    expect(unregistered[0]?.fix).toContain("mstar workflow close --workflow");
+    expect(unregistered[0]?.fix).toContain("mstar run archive --run");
     expect(unregistered[0]?.fix).toContain("--outcome failed");
     expect(unregistered[0]?.fix).not.toContain("workflow resume --status");
     expect(unregistered[0]?.code).not.toContain("PHASE6_");
@@ -356,7 +356,7 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
     }) as never);
     expect(missing.map((entry) => entry.code)).toContain("PLAN_DELIVERY_EVIDENCE_INCOMPLETE");
     expect(missing[0]?.fix).toContain("--completion-policy");
-    expect(missing[0]?.fix).toContain("mstar workflow close --workflow");
+    expect(missing[0]?.fix).toContain("mstar run archive --run");
     expect(missing[0]?.fix).toContain("--outcome failed");
     expect(missing[0]?.fix).not.toContain("workflow resume --status");
   });

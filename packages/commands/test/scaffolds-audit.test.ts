@@ -281,9 +281,9 @@ describe("object-first scaffolds and audit actions", () => {
   });
 
   test("the verify gate publishes the engine's own fix text with no compatibility rewrite", () => {
-    const gate: GateResult = { ok: false, violations: [{ ok: false, severity: "high", code: "worktree.entry.invalid", message: "m", fix: "Rerun mstar worktree verify --workflow w --entry." }] };
-    const legacy: GateResult = { ...gate, violations: [{ ...gate.violations[0]!, fix: "Rerun mstar worktree check --workflow w --entry." }] };
-    expect(legacy.violations[0]?.fix).toBe("Rerun mstar worktree check --workflow w --entry.");
+    const gate: GateResult = { ok: false, violations: [{ ok: false, severity: "high", code: "worktree.entry.invalid", message: "m", fix: "Rerun mstar worktree verify --run w --entry." }] };
+    const legacy: GateResult = { ...gate, violations: [{ ...gate.violations[0]!, fix: "Rerun mstar worktree check --run w --entry." }] };
+    expect(legacy.violations[0]?.fix).toBe("Rerun mstar worktree check --run w --entry.");
   });
 
   test("harness init is repeatable and harness paths replays the resolved root", async () => {

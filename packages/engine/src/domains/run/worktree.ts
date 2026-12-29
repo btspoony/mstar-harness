@@ -281,8 +281,8 @@ const deliveryAnchorFlags: Readonly<Record<string, string | null>> = {
 function anchorRecovery(workflowId: string, key: string): string {
   const flag = deliveryAnchorFlags[key];
   return flag === null || flag === undefined
-    ? `The anchor is recorded only at registration, so no running-workflow repair admits it. Close it with mstar workflow close --workflow ${workflowId} --outcome failed --reason "<blocker>", then register a replacement with the correct branch anchors; rerun mstar worktree verify --workflow <new-id> --entry.`
-    : `Record the missing branch.${key} with mstar workflow config --workflow ${workflowId} ${flag} <branch> --reason "<why branch.${key} is absent>", then rerun mstar worktree verify --workflow ${workflowId} --entry.`;
+    ? `The anchor is recorded only at registration, so no running-workflow repair admits it. Close it with mstar run archive --run ${workflowId} --outcome failed --reason "<blocker>", then register a replacement with the correct branch anchors; rerun mstar worktree verify --run <new-id> --entry.`
+    : `Record the missing branch.${key} with mstar run track --run ${workflowId} ${flag} <branch> --reason "<why branch.${key} is absent>", then rerun mstar worktree verify --run ${workflowId} --entry.`;
 }
 
 /** Engine-enforced workflow-entry subset; this does not clear the full pre-dispatch checklist. */
@@ -303,15 +303,15 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
   }
   const expected = input.expectedMainBranch?.trim() ?? "";
   if (input.mainWorktree === null) {
-    violations.push(violation("high", "worktree.main.unresolved", `main worktree identity cannot be proved for workflow "${input.workflowId}"`, "Run git worktree list --porcelain from an accessible repository checkout, then rerun mstar worktree verify --workflow <id> --entry."));
+    violations.push(violation("high", "worktree.main.unresolved", `main worktree identity cannot be proved for workflow "${input.workflowId}"`, "Run git worktree list --porcelain from an accessible repository checkout, then rerun mstar worktree verify --run <id> --entry."));
   } else {
-    if (expected === "") violations.push(violation("high", "worktree.main.expected-branch-missing", `workflow "${input.workflowId}" has no recorded main branch expectation`, "Declare `main_worktree_branch: <branch>` in every registered plan header, then rerun mstar worktree verify --workflow <id> --entry."));
+    if (expected === "") violations.push(violation("high", "worktree.main.expected-branch-missing", `workflow "${input.workflowId}" has no recorded main branch expectation`, "Declare `main_worktree_branch: <branch>` in every registered plan header, then rerun mstar worktree verify --run <id> --entry."));
     else violations.push(...assertMainWorktreeResidency(input.mainWorktree, expected).violations);
     const owner = input.lifecycleBranches.find((entry) => entry.branch === input.mainWorktree!.branch && entry.branch !== expected);
     if (owner) {
       const recovery = owner.workflowId === null
         ? `Run mstar status validate to identify the active lifecycle owner of branch "${owner.branch}", then coordinate its supported close process before switching branches.`
-        : `Coordinate with workflow ${owner.workflowId}'s coordinator; if its lifecycle is ready to close, run mstar workflow close --workflow ${owner.workflowId} --reason <reason>, verify ownership is released with mstar status validate, then restore the recorded branch using git -C ${shellQuote(input.mainWorktree.root)} checkout ${shellQuote(expected)}.`;
+        : `Coordinate with workflow ${owner.workflowId}'s coordinator; if its lifecycle is ready to close, run mstar run archive --run ${owner.workflowId} --reason <reason>, verify ownership is released with mstar status validate, then restore the recorded branch using git -C ${shellQuote(input.mainWorktree.root)} checkout ${shellQuote(expected)}.`;
       violations.push(violation("high", "worktree.main.residency-switched", `main worktree branch "${owner.branch}" is owned by workflow ${owner.workflowId ?? "unknown"}`, recovery));
     }
   }
@@ -323,12 +323,12 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
       ? "<delivery-start-commit> is the pinned delivery.base_sha when the workflow has one, otherwise the commit the registered branch.base resolves to."
       : "If that recorded delivery line ref does not resolve here, restore or fetch it first.";
     if (deliveryPath === "") {
-      violations.push(violation("high", "worktree.entry.delivery-path-missing", `iteration "${input.workflowId}" has no recorded delivery_worktree_path`, `Create a fresh detached checkout at the recorded commit with \`git worktree add --detach <fresh-path> ${headArgument}\` (never over an existing path), then register it through \`mstar worktree register --workflow ${shellQuote(input.workflowId)} --path <fresh-path> --delivery --reason <text>\`. ${headStateNote} A delivery checkout must be clean before entry and use; this check verifies that.`));
+      violations.push(violation("high", "worktree.entry.delivery-path-missing", `iteration "${input.workflowId}" has no recorded delivery_worktree_path`, `Create a fresh detached checkout at the recorded commit with \`git worktree add --detach <fresh-path> ${headArgument}\` (never over an existing path), then register it through \`mstar run track --run ${shellQuote(input.workflowId)} --track <track-id> --path <fresh-path> --delivery --reason <text>\`. ${headStateNote} A delivery checkout must be clean before entry and use; this check verifies that.`));
     } else if (!existsSync(deliveryPath)) {
-      violations.push(violation("high", "worktree.entry.delivery-missing", `delivery worktree "${deliveryPath}" does not exist`, `Recreate the recorded checkout at the same commit with \`git worktree add --detach ${shellQuote(deliveryPath)} ${headArgument}\` if that path is free, otherwise detach an existing clean checkout there (\`git -C ${shellQuote(deliveryPath)} checkout --detach ${headArgument}\`); ${headStateNote} then register or verify it with \`mstar worktree register --workflow ${shellQuote(input.workflowId)} --path ${shellQuote(deliveryPath)} --delivery --reason <text>\`.`));
+      violations.push(violation("high", "worktree.entry.delivery-missing", `delivery worktree "${deliveryPath}" does not exist`, `Recreate the recorded checkout at the same commit with \`git worktree add --detach ${shellQuote(deliveryPath)} ${headArgument}\` if that path is free, otherwise detach an existing clean checkout there (\`git -C ${shellQuote(deliveryPath)} checkout --detach ${headArgument}\`); ${headStateNote} then register or verify it with \`mstar run track --run ${shellQuote(input.workflowId)} --track <track-id> --path ${shellQuote(deliveryPath)} --delivery --reason <text>\`.`));
     } else {
       const probe = probeBranch(deliveryPath, opts);
-      if ("error" in probe) violations.push(violation("high", "worktree.entry.delivery-branch-probe-failed", `cannot probe the delivery worktree: ${probe.error}`, `Inspect \`git -C ${shellQuote(deliveryPath)} rev-parse --show-toplevel\` and \`git -C ${shellQuote(deliveryPath)} branch --show-current\`; restore the accessible recorded checkout before rerunning mstar worktree verify --workflow ${shellQuote(input.workflowId)} --entry.`));
+      if ("error" in probe) violations.push(violation("high", "worktree.entry.delivery-branch-probe-failed", `cannot probe the delivery worktree: ${probe.error}`, `Inspect \`git -C ${shellQuote(deliveryPath)} rev-parse --show-toplevel\` and \`git -C ${shellQuote(deliveryPath)} branch --show-current\`; restore the accessible recorded checkout before rerunning mstar worktree verify --run ${shellQuote(input.workflowId)} --entry.`));
       else if (probe.branch !== "") violations.push(violation("high", "worktree.entry.delivery-branch-attached", `delivery worktree is on "${probe.branch}" \u2014 a delivery worktree is never branch-attached`, `Detach that clean checkout at the recorded commit (\`git -C ${shellQuote(deliveryPath)} checkout --detach ${headArgument}\`) or replace it with a fresh checkout at a new path; never add a worktree over the existing path. ${headStateNote} The delivery head ref advances through completion, not anchor repair.`));
       else {
         const headRef = input.deliveryHeadRef?.trim() ?? "";
@@ -337,13 +337,13 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
           if (!head.ok) {
             violations.push(head.kind === "mismatch"
               ? violation("high", "worktree.entry.delivery-head-mismatch", `delivery worktree is detached, but ${head.detail}`, `Check out the recorded head (\`git -C ${shellQuote(deliveryPath)} checkout --detach ${shellQuote(headRef)}\`); the delivery head ref advances through completion, not anchor repair.`)
-              : violation("high", "worktree.entry.delivery-head-unverified", `cannot verify the delivery checkout against its recorded head ref: ${head.detail}`, `Run \`git -C ${shellQuote(deliveryPath)} rev-parse --verify ${shellQuote(headRef)}^{commit}\` and \`git -C ${shellQuote(deliveryPath)} rev-parse --verify HEAD\`; restore the recorded layer ref before rerunning mstar worktree verify --workflow ${shellQuote(input.workflowId)} --entry.`));
+              : violation("high", "worktree.entry.delivery-head-unverified", `cannot verify the delivery checkout against its recorded head ref: ${head.detail}`, `Run \`git -C ${shellQuote(deliveryPath)} rev-parse --verify ${shellQuote(headRef)}^{commit}\` and \`git -C ${shellQuote(deliveryPath)} rev-parse --verify HEAD\`; restore the recorded layer ref before rerunning mstar worktree verify --run ${shellQuote(input.workflowId)} --entry.`));
           }
         }
       }
       const status = probeStatus(deliveryPath, opts, true);
       if ("error" in status) violations.push(violation("high", "worktree.entry.delivery-status-probe-failed", `cannot inspect delivery worktree status: ${status.error}`, `Inspect \`git -C ${shellQuote(deliveryPath)} rev-parse --show-toplevel\`, then run \`git -C ${shellQuote(deliveryPath)} status --short\` once the checkout is accessible.`));
-      else if (status.status.trim() !== "") violations.push(violation("high", "worktree.entry.delivery-dirty", "delivery worktree has uncommitted changes", `Inspect \`git -C ${shellQuote(deliveryPath)} status --short\`; commit intended changes or explicitly restore only changes you own, then rerun mstar worktree verify --workflow ${shellQuote(input.workflowId)} --entry. Do not use git clean or reset as automatic cleanup.`));
+      else if (status.status.trim() !== "") violations.push(violation("high", "worktree.entry.delivery-dirty", "delivery worktree has uncommitted changes", `Inspect \`git -C ${shellQuote(deliveryPath)} status --short\`; commit intended changes or explicitly restore only changes you own, then rerun mstar worktree verify --run ${shellQuote(input.workflowId)} --entry. Do not use git clean or reset as automatic cleanup.`));
       if (input.mainWorktree !== null) {
         const same = sameCheckout(input.mainWorktree.root, deliveryPath, opts);
         if (same === true) violations.push(violation("critical", "worktree.entry.delivery-equals-main", `delivery worktree "${deliveryPath}" is the main worktree "${input.mainWorktree.root}" \u2014 the delivery checkout is the sole merge cwd and must be dedicated`, `Create a dedicated detached checkout (\`git worktree add --detach ${shellQuote(deliveryPath)}\`) and record it as delivery_worktree_path.`));
@@ -517,7 +517,7 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
           "high",
           "worktree.main.expected-branch-missing",
           `plan "${planId}" has no recorded \`main_worktree_branch\` plan-header declaration, no L1-only \`--main-branch\` override, and no explicit \`branch.base\` fallback \u2014 the expectation is never the branch observed at check time`,
-          `Declare \`main_worktree_branch: <branch>\` in the plan header, pass the L1-only \`mstar worktree verify <plan-id> --workflow <workflow-id> --main-branch <branch>\` override, or provide explicit \`branch.base\` for SDD/dsh callers`,
+          `Declare \`main_worktree_branch: <branch>\` in the plan header, pass the L1-only \`mstar worktree verify <plan-id> --run <run-id> --main-branch <branch>\` override, or provide explicit \`branch.base\` for SDD/dsh callers`,
         ),
       );
     } else {
@@ -559,7 +559,7 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
         "high",
         "worktree.l1.feature-scope-missing",
         `metadata.worktree_path is empty for plan "${planId}" \u2014 no registered feature worktree to dispatch against`,
-        `Run \`mstar plan prepare --workflow ${input.workflowId ?? "<workflow-id>"} --plan ${planId} --worktree-path <absolute-feature-worktree> --working-branch ${rowWorkingBranch.trim() === "" ? "<feature-branch>" : JSON.stringify(rowWorkingBranch)}\` to record the missing worktree path`,
+        `Run \`mstar run track --run ${input.workflowId ?? "<run-id>"} --track ${planId} --worktree <absolute-feature-worktree> --branch ${rowWorkingBranch.trim() === "" ? "<feature-branch>" : JSON.stringify(rowWorkingBranch)}\` to record the missing worktree path`,
       ),
     );
   }
@@ -569,7 +569,7 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
         "high",
         "worktree.l1.feature-branch-missing",
         `metadata.working_branch is empty for plan "${planId}"`,
-        `Run \`mstar plan prepare --workflow ${input.workflowId ?? "<workflow-id>"} --plan ${planId} --worktree-path ${rowWorktreePath.trim() === "" ? "<absolute-feature-worktree>" : JSON.stringify(rowWorktreePath)} --working-branch <feature-branch>\` to record the missing feature branch`,
+        `Run \`mstar run track --run ${input.workflowId ?? "<run-id>"} --track ${planId} --worktree ${rowWorktreePath.trim() === "" ? "<absolute-feature-worktree>" : JSON.stringify(rowWorktreePath)} --branch <feature-branch>\` to record the missing feature branch`,
       ),
     );
   }

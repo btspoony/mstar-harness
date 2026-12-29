@@ -152,7 +152,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
               : code === "store.runtime-unsupported"
           ? "This command needs a runtime that provides native node:sqlite: install or select Node.js >=24.18.0 on PATH, then rerun the store verb you invoked with the same options \u2014 mstar store init, mstar store upgrade --operator <name> --harness <control-root>, or mstar store backup --out <path>. An existing store is untouched by this refusal, so nothing needs repair first."
           : code === "store.schema-unsupported"
-          // see packages/engine/src/kernel/store-db.ts — the engine names the generation and whether the store still holds
+          // see packages/engine/src/kernel/collaboration-store.ts — the engine names the generation and whether the store still holds
           // collaboration rows; this fallback runs only without a recovery sidecar, so it prescribes the
           // disposable-execution route rather than an impossible upgrade.
           ? "Preserve the store file. When collaboration rows exist only in this file, publish them with the release that wrote the store and verify that handoff, then initialize a fresh execution store and recover work items from Git and collaboration; use a newer mstar release only when the refusal names this build as older than the store. Run mstar store init --harness <abs> for the fresh execution store."

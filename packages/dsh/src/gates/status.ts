@@ -25,7 +25,7 @@ import {
   WORKFLOW_SNAPSHOT_FILE,
 } from '@mstar-harness/engine/kernel'
 import { validateStatus, validateWorkflowSnapshot } from '@mstar-harness/engine/run'
-import { evaluateHostWriteGate } from '@mstar-harness/engine/run'
+import { evaluateHostWriteGate, STORE_DIRECT_WRITE_CODE } from '@mstar-harness/engine/run'
 import { findingsCleanupGate } from '@mstar-harness/engine/collaboration'
 import type { GateResult, StatusV2Doc, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { FsTarget, FsVersion, FsWriteIntent } from '@deepseek-ai/dsh-fs'
@@ -342,7 +342,7 @@ async function gateStatusIntent(
     const kind = harnessDocKindOfTarget(harnessDir, target.displayPath)
     // see docs/specs/architecture/store-authority.md § Read/write refusal surface.
     const decision = await evaluateHostWriteGate({ tool: 'write', targets: [{ path: target.displayPath }] })
-    const authorityRefusals = decision.blocked ? [...decision.violations] : []
+    const authorityRefusals = decision.blocked ? decision.violations.filter((violation) => violation.code === STORE_DIRECT_WRITE_CODE) : []
     if (authorityRefusals.length > 0) {
       const hard = resolveSeamHard(harnessDir, config)
       ctx.logger(LOGGER_NAME).error(

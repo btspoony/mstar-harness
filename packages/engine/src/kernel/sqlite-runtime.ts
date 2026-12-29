@@ -1,4 +1,4 @@
-/** see packages/engine/src/kernel/store-db.ts - Shared SQLite/storage runtime primitives used by both the execution store and the collaboration store. */
+/** see packages/engine/src/kernel/collaboration-store.ts - Shared SQLite/storage runtime primitives used by the collaboration store. */
 import { createRequire } from "node:module";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readSync, unlinkSync } from "node:fs";

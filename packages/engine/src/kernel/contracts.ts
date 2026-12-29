@@ -1,7 +1,7 @@
 /**
  * Shared pure domain contracts, vocabularies, error classes, and stateless
- * helpers lifted from status, workflow, dispatch, project, issue, milestone,
- * store-db, cross-authority-move, and execution modules.
+ * helpers lifted from status, dispatch, project, issue, milestone and
+ * coordination modules.
  * see packages/engine/src/kernel/index.ts
  */
 import { createHash, randomUUID } from "node:crypto";

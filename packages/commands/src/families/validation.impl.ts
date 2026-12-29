@@ -1346,7 +1346,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           });
           return gate.ok ? ok(id, gate) : refusal(id, gate.violations[0]?.code ?? "worktree.entry.invalid", gate.violations[0]?.message ?? "run-entry checks failed", { ...gate, runId: entryRunId }, `Correct every engine-enforced run-entry violation listed in details, then rerun mstar worktree verify <plan-id> --run=<id>. This does not replace the full pre-dispatch checklist.`);
         }
-        if (plan === undefined) throw new SddScriptError(`usage: ${verbUsage} <plan-id> [--run <id>]`, 2);
+        if (plan === undefined) throw new SddScriptError(`usage: ${verbUsage} <plan-id> --run <id>`, 2);
+        if (runId === undefined || ledger === null) throw new SddScriptError(`usage: ${verbUsage} <plan-id> --run <id> [--harness <path>] [--main-branch <branch>]`, 2);
         const planFile = planFileFor(plan);
         if (!existsSync(planFile)) return refusal(id, "worktree.l1.plan-not-found", `plan "${plan}" not found at ${planFile}`, { runId: runId ?? null, planId: plan }, `Correct the plan id, keeping your original mode and any --main-branch override, then rerun with mstar ${verbUsage}.`);
         let recordedMain: RecordedMainBranchResolution | undefined;
@@ -1354,7 +1355,10 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           recordedMain = resolveRecordedMainBranch([{ planId: plan, file: planFile }]);
           if (!recordedMain.ok) return refusal(id, recordedMain.code, recordedMain.message, { runId: runId ?? null, ...recordedMain.details }, RECORDED_MAIN_BRANCH_RECOVERY);
         }
-        const track = ledger?.tracks.find((candidate) => candidate.id === plan) ?? ledger?.tracks[0];
+        const track = ledger.tracks.find((candidate) => candidate.id === plan);
+        if (track === undefined) {
+          return refusal(id, "worktree.l1.track-missing", `run "${runId}" has no track for plan "${plan}"`, { runId, planId: plan }, "Record the plan scope in the ledger, then rerun `mstar worktree verify <plan-id> --run=<run>`.");
+        }
         const gate = l1PreDispatchCheck({
           workflowType: "plan",
           deliveryWorktreePath: "",
