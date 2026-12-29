@@ -240,6 +240,58 @@ function makeHealthDefinition(): CommandDefinition<HealthInput, unknown> {
   };
 }
 
+const decisionEvalInputSchema = z.object({
+  mode: z.enum(["init", "lint", "score"]),
+  dir: z.string().min(1).optional(),
+  harness: z.string().min(1).optional(),
+  fromOverrides: z.boolean().optional(),
+  force: z.boolean().optional(),
+  armB: z.string().min(1).optional(),
+  armA: z.string().min(1).optional(),
+}).strict();
+export type DecisionEvalInput = z.infer<typeof decisionEvalInputSchema>;
+
+function makeDecisionEvalDefinition(): CommandDefinition<DecisionEvalInput, unknown> {
+  const id = "audit.decision-eval";
+  const input = decisionEvalInputSchema;
+  return {
+    id,
+    cli: {
+      path: ["audit", "decision-eval"],
+      arguments: [{ key: "mode", required: true, variadic: false, choices: ["init", "lint", "score"] }],
+      options: [
+        { key: "dir", flags: "--dir <abs>", required: false, help: "Absolute eval directory holding packets/ and sealed/; defaults to {HARNESS_DIR}/evals/decisions." },
+        { key: "harness", flags: "--harness <abs>", required: false, help: "Absolute harness root holding notes/ and evidence/; defaults to the resolved control root or <cwd>/.mstar." },
+        { key: "fromOverrides", flags: "--from-overrides", required: false, help: "init only: seed redacted discriminating draft stubs from scanDecisionOverrides(harnessRoot)." },
+        { key: "force", flags: "--force", required: false, help: "init only: overwrite existing packets/cases.json and sealed/ground-truth.json." },
+        { key: "armB", flags: "--arm-b <file>", required: false, help: "score only (required): path to closecall-predictions/v1 JSON for Arm B." },
+        { key: "armA", flags: "--arm-a <file>", required: false, help: "score only: optional path to closecall-predictions/v1 JSON for Arm A baseline." },
+      ],
+    },
+    input, output: commandEnvelopeSchema, effects: ["read", "write"],
+    description: "File-native close-call decision calibration eval (`init`, `lint`, `score`): scaffolds blind packets separated from sealed ground truth (optional `--from-overrides`), runs read-only leakage/schema/balance pre-flight checks, and scores Arm B (and optional Arm A) predictions with saturation and L1 eligibility.",
+    requirements: (["cli", "mcp"] as const).flatMap((route) => [
+      { name: "mode", ownership: "caller" as const, route, required: true, constraint: "init | lint | score" },
+      { name: "dir", ownership: "derivable" as const, route, required: false, constraint: "absolute eval directory; defaults to {HARNESS_DIR}/evals/decisions" },
+      { name: "harness", ownership: "caller" as const, route, required: false, constraint: "absolute harness root; used to resolve default eval dir and --from-overrides" },
+      { name: "fromOverrides", ownership: "caller" as const, route, required: false, condition: { field: "mode", equals: "init" }, constraint: "init only: seed redacted discriminating drafts from owner decision overrides" },
+      { name: "force", ownership: "caller" as const, route, required: false, condition: { field: "mode", equals: "init" }, constraint: "init only: allow overwriting existing scaffold files" },
+      { name: "armB", ownership: "caller" as const, route, required: true, condition: { field: "mode", equals: "score" }, constraint: "score only (required): closecall-predictions/v1 JSON file for Arm B" },
+      { name: "armA", ownership: "caller" as const, route, required: false, condition: { field: "mode", equals: "score" }, constraint: "score only: optional closecall-predictions/v1 JSON file for Arm A" },
+    ]),
+    async execute(raw, context) {
+      const parsed = input.safeParse(raw);
+      return parsed.success
+        ? executeAuditDecisionEval(parsed.data, context, id)
+        : refusalEnvelope({
+            command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+            message: "Invalid input.",
+            diagnostics: decodeInputDiagnostics(parsed.error, raw),
+          });
+    },
+  };
+}
+
 export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
   return [
     makeAuditDefinition("scaffold", (verb, input, context) => executeAudit(verb, input, context, "audit.report"), {
@@ -251,6 +303,7 @@ export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
     makeValidateDefinition(),
     makeDriftDefinition(),
     makeHealthDefinition(),
+    makeDecisionEvalDefinition(),
   ];
 }
 
@@ -268,4 +321,8 @@ function executeAuditDrift(input: DriftInput, context: InvocationContext, comman
 
 function executeAuditHealth(input: HealthInput, context: InvocationContext, commandId?: string): Promise<CommandEnvelope> {
   return import("./audit.impl.js").then((module) => module.executeAuditHealth(input, context, commandId));
+}
+
+function executeAuditDecisionEval(input: DecisionEvalInput, context: InvocationContext, commandId?: string): Promise<CommandEnvelope> {
+  return import("./audit.impl.js").then((module) => module.executeAuditDecisionEval(input, context, commandId));
 }

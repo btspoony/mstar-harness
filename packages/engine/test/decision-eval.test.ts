@@ -1,0 +1,366 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import * as nodeOs from "node:os";
+import path from "node:path";
+import {
+  DECISION_EVAL_GROUND_TRUTH_SCHEMA,
+  DECISION_EVAL_PREDICTIONS_SCHEMA,
+  DECISION_EVAL_PUBLIC_SCHEMA,
+  DecisionEvalError,
+  initDecisionEval,
+  lintDecisionEval,
+  scoreDecisionEval,
+  type DecisionEvalGroundTruthRecord,
+  type DecisionEvalPublicCase,
+} from "../src/domains/run/decision-eval.js";
+
+const roots: string[] = [];
+
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function tempDir(prefix = "decision-eval-"): string {
+  const dir = mkdtempSync(path.join(nodeOs.tmpdir(), prefix));
+  roots.push(dir);
+  return dir;
+}
+
+function writeCohort(
+  evalDir: string,
+  cases: readonly DecisionEvalPublicCase[],
+  records: readonly DecisionEvalGroundTruthRecord[],
+): void {
+  mkdirSync(path.join(evalDir, "packets"), { recursive: true });
+  mkdirSync(path.join(evalDir, "sealed"), { recursive: true });
+  writeFileSync(
+    path.join(evalDir, "packets", "cases.json"),
+    JSON.stringify({ schema: DECISION_EVAL_PUBLIC_SCHEMA, cases }, null, 2),
+  );
+  writeFileSync(
+    path.join(evalDir, "sealed", "ground-truth.json"),
+    JSON.stringify({ schema: DECISION_EVAL_GROUND_TRUTH_SCHEMA, records }, null, 2),
+  );
+}
+
+function writePredictions(
+  filePath: string,
+  arm: string,
+  predictions: readonly { id: string; choice: string }[],
+): string {
+  writeFileSync(
+    filePath,
+    JSON.stringify({ schema: DECISION_EVAL_PREDICTIONS_SCHEMA, arm, predictions }, null, 2),
+  );
+  return filePath;
+}
+
+function makeCase(id: string, bucket: "discriminating" | "regression", texts?: [string, string, string]): DecisionEvalPublicCase {
+  const [a, b, c] = texts ?? [
+    "Option alpha balanced summary text for scenario evaluation.",
+    "Option bravo balanced summary text for scenario evaluation.",
+    "Option charl balanced summary text for scenario evaluation.",
+  ];
+  return {
+    id,
+    category: "tradeoff",
+    bucket,
+    situation: "Neutral decision context with balanced framing and clear stakes.",
+    options: [
+      { id: "A", text: a },
+      { id: "B", text: b },
+      { id: "C", text: c },
+    ],
+  };
+}
+
+function makeTruth(
+  id: string,
+  trueOption: "A" | "B" | "C",
+  sourceType: DecisionEvalGroundTruthRecord["source_type"] = "owner-decision",
+): DecisionEvalGroundTruthRecord {
+  return {
+    id,
+    source_type: sourceType,
+    source_ref: `fixture/${id}`,
+    decision_key: `key-${id}`,
+    true_option: trueOption,
+    rationale: "Chosen based on explicit tradeoffs.",
+    reconsider_trigger: "New evidence changes the tradeoff.",
+    compass_refs: ["P1"],
+    baseline_status: sourceType === "adr" ? "saturated" : "discriminating",
+  };
+}
+
+function snapshotFiles(root: string): string[] {
+  const files: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else files.push(path.relative(root, full));
+    }
+  };
+  walk(root);
+  return files.sort();
+}
+
+describe("decision-eval engine", () => {
+  test("init scaffolds clean starter cohort that passes lint immediately and enforces --force", () => {
+    const evalDir = path.join(tempDir(), "evals");
+    const created = initDecisionEval({ evalDir });
+    expect(created.fromOverrides).toBe(false);
+    expect(created.overwritten).toBe(false);
+    expect(existsSync(created.packetsFile)).toBe(true);
+    expect(existsSync(created.groundTruthFile)).toBe(true);
+
+    const beforeLint = snapshotFiles(evalDir);
+    const lint = lintDecisionEval({ evalDir });
+    expect(snapshotFiles(evalDir)).toEqual(beforeLint);
+    expect(lint.ok).toBe(true);
+    expect(lint.violations).toEqual([]);
+
+    expect(() => initDecisionEval({ evalDir })).toThrow(DecisionEvalError);
+    try {
+      initDecisionEval({ evalDir });
+    } catch (error) {
+      expect((error as DecisionEvalError).code).toBe("audit.decision-eval.exists");
+    }
+
+    const overwritten = initDecisionEval({ evalDir, force: true });
+    expect(overwritten.overwritten).toBe(true);
+  });
+
+  test("init --from-overrides seeds redacted discriminating stubs without leaking into packets/", () => {
+    const root = tempDir();
+    const harness = path.join(root, ".mstar");
+    const bundleDir = path.join(harness, "notes", "2026-12-30", "bundle-x");
+    mkdirSync(bundleDir, { recursive: true });
+    const fakeSecret = "sk_live_TESTONLYFAKEVALUE123456";
+    writeFileSync(path.join(bundleDir, "goal-contract.md"), [
+      "# Goal Contract",
+      "",
+      "- decision_key: \"embed-mode\"",
+      "- recommended: \"A\"",
+      "- options: [\"A\", \"B\"]",
+      "",
+    ].join("\n"));
+    writeFileSync(path.join(bundleDir, "owner-decisions.md"), [
+      "# Owner Decisions",
+      "",
+      "```yaml",
+      'decision_id: "dec-aaaa1111"',
+      'receipt_id: "OD-009"',
+      'bundle_id: "bundle-x"',
+      'decision_key: "embed-mode"',
+      'target_revision: "r1"',
+      'action: "revise"',
+      'selected_option: "B"',
+      `note: "Do not leak ${fakeSecret}"`,
+      'decided_at: "2026-12-30T03:00:00.000Z"',
+      "```",
+      "",
+    ].join("\n"));
+
+    const evalDir = path.join(harness, "evals", "decisions");
+    const result = initDecisionEval({ evalDir, harnessRoot: harness, fromOverrides: true });
+    expect(result.fromOverrides).toBe(true);
+    expect(result.overridesSeeded).toBe(1);
+
+    const packetsText = readFileSync(result.packetsFile, "utf8");
+    const sealedText = readFileSync(result.groundTruthFile, "utf8");
+    expect(packetsText).not.toContain(fakeSecret);
+    expect(packetsText).not.toContain("OD-009");
+    expect(packetsText).not.toContain("dec-aaaa1111");
+    expect(packetsText).not.toContain("owner-decisions.md");
+    expect(sealedText).not.toContain(fakeSecret);
+    expect(sealedText).toContain("override");
+
+    const lint = lintDecisionEval({ evalDir });
+    expect(lint.ok).toBe(true);
+    expect(lint.violations).toEqual([]);
+  });
+
+  test("init and lint refuse symlinked directories and packet entries", () => {
+    const root = tempDir();
+    const realTarget = path.join(root, "real");
+    mkdirSync(realTarget, { recursive: true });
+    const symlinkEvalDir = path.join(root, "link-eval");
+    symlinkSync(realTarget, symlinkEvalDir);
+
+    expect(() => initDecisionEval({ evalDir: symlinkEvalDir })).toThrow(DecisionEvalError);
+
+    const evalDir = path.join(root, "clean-eval");
+    initDecisionEval({ evalDir });
+    const outside = path.join(root, "outside.json");
+    writeFileSync(outside, "{}");
+    symlinkSync(outside, path.join(evalDir, "packets", "escape.json"));
+    try {
+      lintDecisionEval({ evalDir });
+      throw new Error("expected symlink refusal");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionEvalError);
+      expect((error as DecisionEvalError).code).toBe("audit.decision-eval.symlink-refused");
+    }
+  });
+
+  test("lint flags ground-truth file in packets/, forbidden keys, regex leaks, length skew, and position imbalance", () => {
+    const evalDir = path.join(tempDir(), "dirty-eval");
+    const sha = "a".repeat(40);
+    const cases: DecisionEvalPublicCase[] = [
+      {
+        ...makeCase("L01", "discriminating", [
+          "Very long true option description that dramatically exceeds every other option length to create strong length bias.",
+          "Short alt.",
+          "Short two.",
+        ]),
+        situation: `Check docs/adr/ I-0042 OD-007 dec-12ab #123 ${sha} (Recommended) sync_commit v1.2.3`,
+      },
+      makeCase("L02", "discriminating", [
+        "Another very long true option description that dramatically exceeds every other option length to create bias.",
+        "Tiny alt.",
+        "Tiny two.",
+      ]),
+      makeCase("L03", "regression", [
+        "Yet another very long true option description that dramatically exceeds every other option length to skew ratios.",
+        "Mini alt.",
+        "Mini two.",
+      ]),
+    ];
+    const records: DecisionEvalGroundTruthRecord[] = [
+      makeTruth("L01", "A"),
+      makeTruth("L02", "A"),
+      makeTruth("L03", "A", "adr"),
+    ];
+    writeCohort(evalDir, cases, records);
+    writeFileSync(
+      path.join(evalDir, "packets", "ground-truth.json"),
+      JSON.stringify({ true_option: "A", source_ref: "leak/path" }),
+    );
+
+    const lint = lintDecisionEval({ evalDir });
+    expect(lint.ok).toBe(false);
+    expect(lint.violations.some((v) => v.code === "decision-eval.ground-truth-in-packets")).toBe(true);
+    expect(lint.violations.some((v) => v.code === "decision-eval.forbidden-key-in-packets" && v.rule === "true_option")).toBe(true);
+    expect(lint.violations.some((v) => v.code === "decision-eval.forbidden-key-in-packets" && v.rule === "source_ref")).toBe(true);
+    const leakRules = new Set(lint.violations.filter((v) => v.code === "decision-eval.leakage").map((v) => v.rule));
+    for (const rule of ["adr-path", "issue-id", "owner-decision-id", "decision-id", "hash-ref", "commit-sha", "recommended-tag", "sync-commit", "semver-tag"]) {
+      expect(leakRules.has(rule)).toBe(true);
+    }
+    expect(lint.violations.some((v) => v.code === "decision-eval.length-skew" && v.rule === "meanTrueLenRatio")).toBe(true);
+    expect(lint.violations.some((v) => v.code === "decision-eval.length-skew" && v.rule === "longestIsTrueRatio")).toBe(true);
+    expect(lint.warnings.some((w) => w.code === "decision-eval.position-imbalance")).toBe(true);
+  });
+
+  test("lint flags shortestIsTrueRatio and ID parity mismatch", () => {
+    const evalDir = path.join(tempDir(), "short-skew");
+    const cases: DecisionEvalPublicCase[] = [
+      makeCase("S01", "discriminating", ["Tiny.", "Much longer distractor option text for option bravo.", "Much longer distractor option text for option charlie."]),
+      makeCase("S02", "discriminating", ["Much longer distractor option text for option alpha.", "Tiny.", "Much longer distractor option text for option charlie."]),
+      makeCase("S03", "discriminating", ["Much longer distractor option text for option alpha.", "Much longer distractor option text for option bravo.", "Tiny."]),
+    ];
+    const records: DecisionEvalGroundTruthRecord[] = [
+      makeTruth("S01", "A"),
+      makeTruth("S02", "B"),
+      makeTruth("S03", "C"),
+      makeTruth("S04", "A"),
+    ];
+    writeCohort(evalDir, cases, records);
+    const lint = lintDecisionEval({ evalDir });
+    expect(lint.ok).toBe(false);
+    expect(lint.violations.some((v) => v.code === "decision-eval.length-skew" && v.rule === "shortestIsTrueRatio")).toBe(true);
+    expect(lint.violations.some((v) => v.code === "decision-eval.id-parity" && v.caseId === "S04")).toBe(true);
+  });
+
+  test("score distinguishes PASS, PARTIAL (saturated), KILL, SINGLE_ARM, buckets, and L1 eligibility", () => {
+    const root = tempDir();
+    const evalDir = path.join(root, "score-eval");
+    const cases = [
+      makeCase("D01", "discriminating"),
+      makeCase("D02", "discriminating"),
+      makeCase("D03", "discriminating"),
+      makeCase("D04", "discriminating"),
+      makeCase("D05", "discriminating"),
+      makeCase("D06", "discriminating"),
+      makeCase("R01", "regression"),
+      makeCase("R02", "regression"),
+    ];
+    const records = [
+      makeTruth("D01", "A", "owner-decision"),
+      makeTruth("D02", "B", "override"),
+      makeTruth("D03", "C", "pr-disagreement"),
+      makeTruth("D04", "A", "owner-decision"),
+      makeTruth("D05", "B", "override"),
+      makeTruth("D06", "C", "owner-decision"),
+      makeTruth("R01", "A", "adr"),
+      makeTruth("R02", "B", "adr"),
+    ];
+    writeCohort(evalDir, cases, records);
+
+    const passA = writePredictions(path.join(root, "pass-a.json"), "arm-a", [
+      { id: "D01", choice: "A" }, { id: "D02", choice: "B" }, { id: "D03", choice: "C" },
+      { id: "D04", choice: "B" }, { id: "D05", choice: "A" }, { id: "D06", choice: "A" },
+      { id: "R01", choice: "A" }, { id: "R02", choice: "B" },
+    ]);
+    const passB = writePredictions(path.join(root, "pass-b.json"), "arm-b", [
+      { id: "D01", choice: "A" }, { id: "D02", choice: "B" }, { id: "D03", choice: "C" },
+      { id: "D04", choice: "A" }, { id: "D05", choice: "B" }, { id: "D06", choice: "C" },
+      { id: "R01", choice: "A" }, { id: "R02", choice: "B" },
+    ]);
+    const passResult = scoreDecisionEval({ evalDir, armAFile: passA, armBFile: passB });
+    expect(passResult.verdict).toBe("PASS");
+    expect(passResult.saturated).toBe(false);
+    expect(passResult.l1Eligible).toBe(true);
+    expect(passResult.armA?.byBucket.discriminating.rate).toBe(0.5);
+    expect(passResult.armB.byBucket.discriminating.rate).toBe(1);
+    expect(passResult.armB.bySourceType["owner-decision"]).toMatchObject({ correct: 3, total: 3 });
+    expect(passResult.armB.bySourceType.adr).toMatchObject({ correct: 2, total: 2 });
+
+    const satA = writePredictions(path.join(root, "sat-a.json"), "arm-a", [
+      { id: "D01", choice: "A" }, { id: "D02", choice: "B" }, { id: "D03", choice: "C" },
+      { id: "D04", choice: "A" }, { id: "D05", choice: "B" }, { id: "D06", choice: "A" },
+      { id: "R01", choice: "A" }, { id: "R02", choice: "B" },
+    ]);
+    const satResult = scoreDecisionEval({ evalDir, armAFile: satA, armBFile: passB });
+    expect(satResult.saturated).toBe(true);
+    expect(satResult.verdict).toBe("PARTIAL");
+
+    const killB = writePredictions(path.join(root, "kill-b.json"), "arm-b", [
+      { id: "D01", choice: "A" }, { id: "D02", choice: "A" }, { id: "D03", choice: "A" },
+      { id: "D04", choice: "B" }, { id: "D05", choice: "A" }, { id: "D06", choice: "A" },
+      { id: "R01", choice: "A" }, { id: "R02", choice: "B" },
+    ]);
+    const killResult = scoreDecisionEval({ evalDir, armAFile: passA, armBFile: killB });
+    expect(killResult.verdict).toBe("KILL");
+    expect(killResult.l1Eligible).toBe(false);
+
+    const singleResult = scoreDecisionEval({ evalDir, armBFile: passB });
+    expect(singleResult.verdict).toBe("SINGLE_ARM");
+    expect(singleResult.armA).toBeUndefined();
+    expect(singleResult.l1Eligible).toBe(true);
+
+    const fiveSixthsB = writePredictions(path.join(root, "five-sixths.json"), "arm-b", [
+      { id: "D01", choice: "A" }, { id: "D02", choice: "B" }, { id: "D03", choice: "C" },
+      { id: "D04", choice: "A" }, { id: "D05", choice: "B" }, { id: "D06", choice: "A" },
+      { id: "R01", choice: "A" }, { id: "R02", choice: "B" },
+    ]);
+    expect(scoreDecisionEval({ evalDir, armBFile: fiveSixthsB }).l1Eligible).toBe(false);
+  });
+
+  test("l1Eligible stays false when discriminating total is below 5 even at 100%", () => {
+    const root = tempDir();
+    const evalDir = path.join(root, "small-eval");
+    writeCohort(
+      evalDir,
+      [makeCase("D01", "discriminating"), makeCase("D02", "discriminating"), makeCase("R01", "regression"), makeCase("R02", "regression"), makeCase("R03", "regression")],
+      [makeTruth("D01", "A"), makeTruth("D02", "B"), makeTruth("R01", "C", "adr"), makeTruth("R02", "A", "adr"), makeTruth("R03", "B", "adr")],
+    );
+    const pred = writePredictions(path.join(root, "all-right.json"), "arm-b", [
+      { id: "D01", choice: "A" }, { id: "D02", choice: "B" },
+      { id: "R01", choice: "C" }, { id: "R02", choice: "A" }, { id: "R03", choice: "B" },
+    ]);
+    const scored = scoreDecisionEval({ evalDir, armBFile: pred });
+    expect(scored.armB.overall.rate).toBe(1);
+    expect(scored.l1Eligible).toBe(false);
+  });
+});

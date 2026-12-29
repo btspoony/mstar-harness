@@ -6,7 +6,7 @@ import { scanIssueOccurrencesLocal } from "@mstar-harness/engine/application/iss
 import { parsePlanboard, PLANBOARD_FILE } from "@mstar-harness/engine/collaboration";
 import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_PRIORITIES, AUDIT_RISKS, scanSecrets, scaffoldAuditReport, supplyChainChecks } from "@mstar-harness/engine/review-qc";
 import type { AuditFinding } from "@mstar-harness/engine/review-qc";
-import { checkCompassHealth, CompassHealthError, DriftMinerError, mineDriftCandidates, readPrFindings } from "@mstar-harness/engine/run";
+import { checkCompassHealth, CompassHealthError, DecisionEvalError, DriftMinerError, initDecisionEval, lintDecisionEval, mineDriftCandidates, readPrFindings, scoreDecisionEval } from "@mstar-harness/engine/run";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
 import type { CompassPlanboardSummary, DriftIssueOccurrence, DriftPrFinding } from "@mstar-harness/engine/run";
 import { resolveCliPath } from "../host-health.js";
@@ -14,7 +14,7 @@ import { refusalEnvelope, refusalMessageBody, refusalSuffix } from "../envelope.
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
-import { idFor, type DriftInput, type HealthInput, type Input, type ValidateInput, type Verb } from "./audit.js";
+import { idFor, type DecisionEvalInput, type DriftInput, type HealthInput, type Input, type ValidateInput, type Verb } from "./audit.js";
 
 /**
  * see skills/mstar-audit/SKILL.md
@@ -421,6 +421,184 @@ export async function executeAuditHealth(
       message: error instanceof Error ? error.message : String(error),
       details: facts.details ?? {},
       recovery: "Correct the reported compass or harness condition, then rerun mstar audit health.",
+    });
+  }
+}
+
+export async function executeAuditDecisionEval(
+  input: DecisionEvalInput,
+  context: InvocationContext,
+  commandId: string = "audit.decision-eval",
+): Promise<CommandEnvelope> {
+  const id = commandId;
+  const foreignFlags: string[] = [];
+  if (input.mode === "init") {
+    if (input.armB !== undefined) foreignFlags.push("--arm-b");
+    if (input.armA !== undefined) foreignFlags.push("--arm-a");
+  } else if (input.mode === "lint") {
+    if (input.fromOverrides !== undefined) foreignFlags.push("--from-overrides");
+    if (input.force !== undefined) foreignFlags.push("--force");
+    if (input.armB !== undefined) foreignFlags.push("--arm-b");
+    if (input.armA !== undefined) foreignFlags.push("--arm-a");
+  } else {
+    if (input.fromOverrides !== undefined) foreignFlags.push("--from-overrides");
+    if (input.force !== undefined) foreignFlags.push("--force");
+  }
+  if (foreignFlags.length > 0) {
+    return refusalEnvelope({
+      command: id,
+      status: "usage",
+      code: "command.invalid-input",
+      exitCode: 2,
+      message: `usage: audit decision-eval ${input.mode} does not accept ${foreignFlags.join(" / ")}`,
+      recovery: input.mode === "init"
+        ? "Remove score-only flags and rerun mstar audit decision-eval init --dir <abs>."
+        : input.mode === "lint"
+          ? "Remove mode-specific flags and rerun mstar audit decision-eval lint --dir <abs>."
+          : "Remove init-only flags and rerun mstar audit decision-eval score --dir <abs> --arm-b <file>.",
+    });
+  }
+  if (input.mode === "score" && (input.armB === undefined || input.armB.trim() === "")) {
+    return refusalEnvelope({
+      command: id,
+      status: "usage",
+      code: "command.invalid-input",
+      exitCode: 2,
+      message: "usage: --arm-b <file> is required for audit decision-eval score",
+      recovery: "Pass --arm-b <file> pointing to a closecall-predictions/v1 JSON file, then rerun mstar audit decision-eval score --arm-b <file>.",
+    });
+  }
+
+  const explicitHarnessInput = input.harness !== undefined && input.harness.trim() !== "" ? input.harness : undefined;
+  const unnamedInputs = launchDirectoryRefusal(id, context, {
+    fields: [
+      { field: "dir", subject: "the decision-eval directory", value: input.dir },
+      { field: "harness", subject: "the harness root", value: explicitHarnessInput, optional: true },
+      ...(input.mode === "score"
+        ? [
+            { field: "armB", subject: "the Arm B predictions file", value: input.armB },
+            { field: "armA", subject: "the Arm A predictions file", value: input.armA, optional: true },
+          ]
+        : []),
+    ],
+  });
+  if (unnamedInputs !== undefined) return unnamedInputs;
+
+  const explicitHarness = explicitHarnessInput !== undefined ? resolvePath(context.cwd, explicitHarnessInput) : undefined;
+  const harnessRoot = explicitHarness ?? context.controlRoot ?? path.join(context.cwd, ".mstar");
+  const evalDir = input.dir !== undefined
+    ? resolvePath(context.cwd, input.dir)
+    : path.join(harnessRoot, "evals", "decisions");
+
+  try {
+    if (input.mode === "init") {
+      const result = initDecisionEval({
+        evalDir,
+        ...(input.fromOverrides === true ? { fromOverrides: true, harnessRoot } : {}),
+        ...(input.force === true ? { force: true } : {}),
+      });
+      return ok(id, result);
+    }
+    if (input.mode === "lint") {
+      const result = lintDecisionEval({ evalDir });
+      if (result.ok) return ok(id, result);
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "audit.decision-eval.lint-failed",
+        exitCode: 1,
+        message: `${result.violations.length} decision-eval pre-flight violation(s) in ${evalDir}`,
+        details: { ...result },
+        recovery: "Fix the reported leakage, schema, ID parity, or length-skew violations in packets/ and sealed/, then rerun mstar audit decision-eval lint --dir <abs>.",
+      });
+    }
+    const result = scoreDecisionEval({
+      evalDir,
+      armBFile: resolvePath(context.cwd, input.armB!),
+      ...(input.armA !== undefined ? { armAFile: resolvePath(context.cwd, input.armA) } : {}),
+    });
+    return ok(id, result);
+  } catch (error) {
+    if (error instanceof DecisionEvalError) {
+      if (error.code === "audit.decision-eval.exists") {
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "audit.decision-eval.exists",
+          exitCode: 1,
+          message: error.message,
+          recovery: "Pass --force to overwrite existing scaffold files, or choose a fresh directory, then rerun mstar audit decision-eval init --dir <abs> --force.",
+        });
+      }
+      if (error.code === "audit.decision-eval.symlink-refused") {
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "audit.decision-eval.symlink-refused",
+          exitCode: 1,
+          message: error.message,
+          recovery: "Replace the symlinked path with a regular file or directory, then rerun mstar audit decision-eval lint --dir <abs>.",
+        });
+      }
+      if (error.code === "audit.decision-eval.harness-missing") {
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "audit.decision-eval.harness-missing",
+          exitCode: 1,
+          message: error.message,
+          recovery: "Pass --harness <abs> with an existing non-symlink harness root, then rerun mstar audit decision-eval init --from-overrides --harness <abs>.",
+        });
+      }
+      if (error.code === "audit.decision-eval.missing") {
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "audit.decision-eval.missing",
+          exitCode: 1,
+          message: error.message,
+          recovery: "Scaffold the cohort first with mstar audit decision-eval init --dir <abs>, then rerun your command.",
+        });
+      }
+      if (error.code === "audit.decision-eval.invalid-predictions") {
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "audit.decision-eval.invalid-predictions",
+          exitCode: 1,
+          message: error.message,
+          recovery: "Fix the closecall-predictions/v1 JSON to match sealed/ground-truth.json ids, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>.",
+        });
+      }
+      if (error.code === "audit.decision-eval.cohort-invalid") {
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "audit.decision-eval.cohort-invalid",
+          exitCode: 1,
+          message: error.message,
+          recovery: "Fix the cohort schema and ID parity violations reported by mstar audit decision-eval lint --dir <abs>, then rerun scoring.",
+        });
+      }
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: error.code,
+        exitCode: 1,
+        message: error.message,
+        recovery: "Correct the reported decision-eval file or directory condition, then rerun mstar audit decision-eval lint --dir <abs>.",
+      });
+    }
+    const facts = engineErrorFacts(error);
+    if (facts.code === undefined) return unexpectedThrowFailure(id, error, context);
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: facts.code,
+      exitCode: 1,
+      message: error instanceof Error ? error.message : String(error),
+      details: facts.details ?? {},
+      recovery: "Correct the reported decision-eval input or directory condition, then rerun mstar audit decision-eval lint --dir <abs>.",
     });
   }
 }

@@ -60,7 +60,7 @@ Author two `<= 80`-line, zero-CLI skills directly under `.agents/skills/` (stand
 - **`design-principles/SKILL.md`** (`kind: "design-principles"`): tie-breakers (**scope**, **tradeoff order**, **counter-example**) + `## Autonomy Tiers & Revocation (L0 / L1)` (`L0` stops, opt-in `L1` + Decision Log, single-override revocation).
 - **`project-goals/SKILL.md`** (`kind: "project-goals"`): mission, subsystem table with `Status` (`baseline|tracking|healthy|drifting`) / `Baseline -> Target`, guardrails, eval pointers, north stars.
 
-Frontmatter: `name`, `description`, `sync_commit`, `kind`, `covered_paths`. Validate: `mstar lint --type repo-skills` (warns above `80` lines).
+Frontmatter: `name`, `description`, `sync_commit`, `kind`, `covered_paths`. Check: `mstar lint --type repo-skills` (>80L warns), `mstar audit health`, `mstar audit decision-eval`.
 
 ### Maintenance triggers
 
