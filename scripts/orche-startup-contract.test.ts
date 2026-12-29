@@ -120,6 +120,17 @@ describe("orche anchor-prepare and bounded prototyper contract", () => {
     expect(prepareSkill).toContain("{NOTES_DIR}/YYYY-MM-DD/<slug>/{goal-contract.md, prototypes/}");
   });
 
+  test("mstar-prepare and mstar-verification cover standalone Direct Contract triggers", () => {
+    const prepareDescription = /^description:\s*"([^"]+)"/m.exec(prepareSkill)?.[1] ?? "";
+    const verificationSkill = readDoc("skills/mstar-verification/SKILL.md");
+    expect(prepareDescription).not.toMatch(/Excludes direct units/i);
+    expect(prepareDescription).toMatch(/non-trivial feature, change or fix/i);
+    expect(prepareDescription).toMatch(/standalone core Direct Contract/i);
+    expect(prepareSkill).toMatch(/Later comments refine scope but never silently drop/i);
+    expect(verificationSkill).toMatch(/after implementing a non-trivial change, before commit or PR/i);
+    expect(verificationSkill).toMatch(/Model locking never skips the verifier/i);
+  });
+
   test("anchor-prepare defines adaptive 3-stage flow, heuristic trigger, dual orchestration and revision loop", () => {
     expect(orcheCard).toContain("references/anchor-prepare.md");
     expect(orcheCard).toMatch(/wish -> \[anchor\/prototype\] -> handoff/);

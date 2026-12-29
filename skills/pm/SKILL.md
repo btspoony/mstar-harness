@@ -16,6 +16,8 @@ Primary Layer 0 `pm`; owns route selection, dispatch, gates and closure for one 
 - Exit: plan Done or delivery chain complete
 - Escalation: bounded no-plan work → `drt`; multi-plan iteration → `pm-iteration`
 **Direct Contract (default):** one PR / one write track — Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`.
+- **Before first product edit:** open `mstar-prepare` (`skill://mstar-prepare`) and lock a 1-page Goal Contract (itemize the original request + explicit Non-goals), Pre-impl Falsifiers and failing black-box tests.
+- **Before commit/PR after implementation:** open `mstar-verification` (`skill://mstar-verification`) and dispatch one bounded read-only `verifier` subagent on the host/session `default` model (pass the current/default model explicitly when locked; same-model locking never skips the verifier).
 
 **Coordination Ledger:** only for `N >= 2` writers, stacked iterations, or cross-session recovery; records ownership, interfaces, merge order, Steering Memos, and checkpoints — no L3 QC.
 

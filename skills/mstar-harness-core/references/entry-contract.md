@@ -6,12 +6,12 @@
 
 | Mode | Owner | Scope |
 |------|-------|-------|
-| `orchestration` | `orche` | Cross-session control: faces Owner, launches/patrols `pm`/`mgr`/`drt`, pre-handoff `prototyper` Anchor Bundle in `{NOTES_DIR}` (`orche/references/anchor-prepare.md`, zero tracked edits). No product branches, `store.db` plan rows, Done or merge execution (opt-in Owner-delegated PR Merge Sign-Off only). |
+| `orchestration` | `orche` | Faces Owner, launches/patrols `pm`/`mgr`/`drt`, pre-handoff `prototyper` Anchor Bundle in `{NOTES_DIR}` (`orche/references/anchor-prepare.md`, zero tracked edits). No product branches, `store.db` plan rows, Done or merge execution (opt-in Owner-delegated PR Merge Sign-Off only). |
 | `lead` | `pm` via `pm` / `pm-iteration` | Activated delivery lifecycle: Prepare, feature branches, SDD dispatch, evidence-backed acceptance, Strict Review-Once, PR delivery, Workflow Close Out, Done |
 | `middle-lead` | `mgr` | Persistent multi-`drt` non-delivery orchestration; no product edits, development rows, Done or merge |
 | `direct` | `drt` (one seat) | `drt` leaf runtime + direct single-seat unit entry, zero delegation, without an orchestrating lead (`read-only` / `writable` / `verification`) |
 
-`orche` never edits product branches, writes `store.db` plan rows, executes merges or approves Done (opt-in Owner-delegated PR Merge Sign-Off only, per **`mstar-dispatch-gates`** § Layer 0); it launches leads, co-launched `pm` + `mgr`, or at most three read-only `drt` seats without nested orchestration.
+`orche` never edits product branches, writes `store.db` plan rows, executes merges or approves Done (opt-in Owner-delegated PR Merge Sign-Off only, per **`mstar-dispatch-gates`** § Layer 0); it launches leads, co-launched `pm` + `mgr`, or up to three read-only `drt` seats (no nesting).
 
 
 ## Entry contract fields
@@ -27,18 +27,18 @@
 
 ### Boot chain
 
-- Lead (`pm`, `pm-iteration`): entry → `mstar-harness-core` → this reference → the owning skill (`skills/pm/SKILL.md` / `skills/pm-iteration/SKILL.md`) and `skills/pm/references/*` on demand; `pm-iteration` keeps `mstar-iteration` / active host refs on demand.
+- Lead (`pm`, `pm-iteration`): entry → `mstar-harness-core` → this reference → the owning skill (`skills/pm/SKILL.md` / `skills/pm-iteration/SKILL.md`) and `skills/pm/references/*` on demand; `pm-iteration` keeps `mstar-iteration` / host refs on demand.
 - Middle-lead (`mgr`): cold start loads only `skills/mgr/SKILL.md`; `mstar-dispatch-gates` + workload refs on demand (no `mstar-harness-core` cold load).
-- Orchestration (`orche`): unified Layer 0 thin-entry closure — cold start loads only `skills/orche/SKILL.md`; on-demand `references/*`, `mstar-dispatch-gates`, `mstar-collaboration`, `mstar-prepare`, and `mstar-delivery` only for PR sign-off verification (no standalone task-pack pseudo-zero-dependency; no core/roles/host cold load; escalate lifecycle/auth/role/host needs to the owning lead `pm`/`mgr`/Owner).
+- Orchestration (`orche`): Layer 0 thin-entry closure — cold start loads only `skills/orche/SKILL.md`; on-demand `references/*`, `mstar-dispatch-gates`, `mstar-collaboration`, `mstar-prepare`, and `mstar-delivery` only for PR sign-off verification (no task-pack pseudo-zero-dependency; no core/roles/host cold load; escalate lifecycle/auth/role/host needs to `pm`/`mgr`/Owner).
 - Direct (`drt`): unchanged dynamic leaf closure; explicit shell/Assignment binding or request shape selects the View; startup loads neither core, this ref, roles nor host.
 
 ### Standalone task-pack boot
 
-Registered `pack` rows (bounded direct packs; `orche`, `mgr`, `pm`, `pm-iteration` are non-pack Layer 0 entries): Registry SSOT → **`references/entry-inventory.md` § Entry inventory** (`pack` owns closure; `tracked exception` names dynamic closure in its `SKILL.md`). Load the owning task card (`skill=<name>`, matching dir name for skill-form packs) plus Closure assets; no core/role/host reference. Escalate lifecycle, authorization, role or host needs to `pm`, `pm-iteration`, `mgr` or Owner.
+Registered `pack` rows (bounded direct packs; `orche`, `mgr`, `pm`, `pm-iteration` are non-pack Layer 0 entries): Registry SSOT → **`references/entry-inventory.md` § Entry inventory** (`pack` owns closure; `tracked exception` names dynamic closure in its `SKILL.md`). Load the owning task card (`skill=<name>`, dir name for skill-form packs) plus Closure assets; no core/role/host reference. Escalate lifecycle/auth/role/host needs to `pm`/`pm-iteration`/`mgr`/Owner.
 
 ## Naming rule
 
-`amazing-*` direct read-only; `codebase-*` direct writable; `pm`, `pm-iteration`, `mgr`, `drt` Layer 0 skill entries (never slash commands); `orche` Layer 0 orchestration entry skill (not a standalone pack); `iteration-*` and `orche-with-wish` retired without alias; `grill-me` bundled auxiliary skill.
+`amazing-*` direct read-only; `codebase-*` direct writable; `pm`, `pm-iteration`, `mgr`, `drt` Layer 0 skill entries (never slash commands); `orche` Layer 0 orchestration entry (not a standalone pack); `iteration-*` and `orche-with-wish` retired without alias; `grill-me` bundled auxiliary skill.
 
 ## Entry inventory
 
@@ -46,7 +46,8 @@ Discovery list → **`references/entry-inventory.md` § Entry inventory**.
 
 ## Procedure and exit evidence
 
-Apply Direct Contract by default: Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` → `Review-Once`; no mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`. Coordination Ledger is only for `N >= 2` writers, stacked iterations, or recovery and records ownership, interfaces, merge order, Steering Memos, and checkpoints. Only activated leads write lifecycle rows, acceptance, delivery or Done.
+- Apply Direct Contract by default: before the first product edit open `mstar-prepare` (`skill://mstar-prepare`) for a Goal Contract + Pre-impl Falsifiers + failing black-box tests; before commit/PR open `mstar-verification` (`skill://mstar-verification`) and run one bounded read-only `verifier` on the `default` model (same-model locking never skips it) → `Review-Once`; no mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`.
+- Coordination Ledger is only for `N >= 2` writers, stacked iterations or recovery (ownership/interfaces/merge order/Steering Memos/checkpoints). Only activated leads write lifecycle rows, acceptance, delivery or Done.
 
 ## References
 

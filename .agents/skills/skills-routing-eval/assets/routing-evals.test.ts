@@ -20,6 +20,10 @@ describe("V7 routing semantics", () => {
     expect(text).toContain("Pre-impl Falsifiers");
     expect(text).toContain("Locked Failing Black-Box Tests");
     expect(text).toContain("one bounded read-only `verifier`");
+    expect(text).toContain("open `mstar-prepare`");
+    expect(text).toContain("open `mstar-verification`");
+    expect(text).toContain("one bounded read-only `verifier` on the host/session default model");
+    expect(text).toContain("same-model locking never skips the verifier");
     expect(text).toContain("zero mandatory `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md`");
   });
 
