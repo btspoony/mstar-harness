@@ -33,7 +33,7 @@ Task category、`@explore` 边界、可追踪清单与 Tracked Follow-up Gate �
 
 Global engineering invariants apply to all harness roles; implementation practice → **`mstar-coding-behavior`** for implementer roles (`fullstack-dev*`, `frontend-dev`, `ops-engineer`), and its review-side sections (§ Requirement-first simplicity, § Surgical diagnosis and review, the § Evidence keep/delete rule, comment necessity, `mstar-coding-behavior/references/evidence-selection.md`, `mstar-coding-behavior/references/test-reliability.md`) for the review and audit seats that judge it (`code-reviewer` — the audit executor, and any permitted unified `pr`-variant review seats); a Stage 1 `pr`-variant **collect** seat returns leads and produces no findings table, so it is not one of them.
 
-- Do not preserve backward compatibility. Remove obsolete paths instead of adding compatibility layers, fallbacks, or migrations.
+- Do not preserve backward compatibility for internal/unreleased code, shims, or retired CLI/engine contracts; delete obsolete paths instead of adding compatibility layers, fallbacks, or migrations. For already-persisted user data and historical session logs, preserve backward read compatibility by default unless explicitly retired.
 - Choose the simplest implementation that fully meets the current requirements. Avoid speculative abstractions, configuration, and indirection.
 - Grow the system in layers. Start from the smallest version that works end to end, and add each new capability on top of a product that already works. Never trade a working product for unfinished complexity.
 - Keep components modular and concerns clearly separated.

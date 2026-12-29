@@ -1,42 +1,39 @@
 # Evidence selection
 
-Choose the check that proves this change, not the check that proves the tree. The diff decides what must be exercised: the behavior a change can reach selects its check, and the same selection answers whether the result is enough to call the work done.
+Choose the check that proves this change, not the whole tree. The diff decides what must be exercised and whether the result suffices to claim done.
 
 ## Selection rule
 
-There is no universal local baseline. Start from the change type, name the smallest check whose failure would mean this change is wrong, and add a broader check only for a surface the diff actually reaches. A full suite stays the remote CI owner's job unless the change genuinely spans the repository or a reported failure is being diagnosed.
+No universal local baseline. Name the smallest check whose failure means this change is wrong; broaden only for surfaces the diff reaches. Full suites stay CI's job unless the change spans the repo or diagnoses a reported failure.
 
-A check that cannot fail for this regression is not evidence. Green from a check that never exercises the changed path says nothing about the change, and naming it as proof reports an unearned conclusion.
+A check that cannot fail for this regression is not evidence. Green from a path that never exercises the change proves nothing.
 
 ## Change type to smallest sufficient evidence
 
 | Change type | Smallest sufficient evidence | Trap |
 |---|---|---|
-| Executable behavior | pre-written black-box `contract-integration` or local `hermetic-e2e` (ephemeral port, temp state dir, seed fixtures) and static constraints; zero-mock pure-core `invariant-unit` only as an explicit exception | a white-box mock-heavy mirror test, or a file-wide filter whose selected case count nobody checked |
-| Bug | the reported reproduction, failing before the change and passing after | a nearby green test that never reproduced the report |
-| Package, script entry, manifest or build configuration | build the affected artifact and run the owning smoke against the built output | reading source-level checks as evidence for a surface whose generated declarations are missing, stale or partial |
-| Public export or build configuration change | rebuild, plus the freshness or hygiene check for any committed artifact that inlines that code | output from an earlier build accepted as this change's evidence |
-| Model-, CLI-, UI- or terminal-visible text | the owning snapshot or runnable scenario, qualified only when it asserts parsed fields, a refusal's structured code, exit status or rendered state a caller observes | a unit assertion about the source that produced the text; it does not show what a caller reads, and a snapshot comparing the literal transcript or a whole-file text is not that evidence |
-| Documentation or agent-instruction text | a scoped static check over exactly that text — presence or absence search, line budget, or the skill lint that reads it — reported as before/after counts | manufacturing a test to satisfy a template; static checks still do not establish runtime compliance |
-| Measurement or performance claim | before/after numbers from the same machine, dataset and command, with both conditions stated (see `mstar-perf` — `mstar-perf/references/benchmark-checklist.md`) | an after-only number, or two runs whose differing conditions go unstated |
-| Test, fixture or helper change | the tests that consume it, plus the reliability judgement below when the change owns a resource | treating a green consumer as proof that the fixture is isolated |
+| Executable behavior | pre-written black-box `contract-integration` or local `hermetic-e2e` (ephemeral port, temp state, seed fixtures) + static checks; zero-mock pure-core `invariant-unit` exception only | white-box mock-heavy mirror, or unchecked filter count |
+| Host/state → visible output | ≥1 real black-box contract exercising actual entry wiring + real store/state flow → observable rendered/projected UI/CLI/transcript output across (a) multi-event sequences, (b) negative no-op controls, (c) persistence/restore positive & negative controls | deleting entry wiring leaves tests green; single-event happy-path; single-call-site wrapper module/bag or test-only production overrides |
+| Bug | reported reproduction failing before, passing after | nearby green test missing the repro |
+| Package/script/manifest/build | rebuild artifact and run owning smoke on built output | source checks when generated outputs are stale/partial |
+| Public export/build config | rebuild + freshness/hygiene check for committed artifacts inlining it | reusing output from an earlier build |
+| Model/CLI/UI/terminal text | owning snapshot/scenario asserting parsed fields, refusal code, exit status or rendered state | source-shape assertion or whole-file literal text compare |
+| Docs/agent instructions | scoped static check (presence/absence, line budget, skill lint) with before/after counts | manufacturing tests; claiming static lint proves runtime compliance |
+| Perf/measurement | before/after numbers on same machine, dataset, command (`mstar-perf/references/benchmark-checklist.md`) | after-only or mismatched conditions |
+| Test/fixture/helper | consuming tests + reliability review when owning a resource | green consumer assumed to prove fixture isolation |
 
 ## Focus and coverage are separate decisions
 
-A test filter chooses which tests run; a coverage scope chooses which source those tests must prove. Where coverage is the evidence, name both — the owning tests and the affected source scope — and do not lower a threshold or narrow the scope to hide a file the change reaches.
+A test filter selects tests; coverage scope selects source those tests must prove. Name both when coverage is evidence; never lower thresholds or hide reachable files.
 
 ## Scope discipline
 
-Verify the owning surface, not a neighbouring one. Map the change to the code that owns the behavior, run that, and state the mapping; an adjacent suite earns its run only when the change alters a contract it shares.
-
-Name the artifacts the change produces, and treat any committed artifact that inlines the changed code as part of the changed surface: regenerating and checking it belongs to this change's evidence, not to a discovery in CI one round later.
-
-Batch local fixes and validate once the batch is coherent. Re-running the same check for each intermediate state yields partial results that are hard to attribute and adds no evidence.
+Verify the owning surface, map change to code owner, state mapping; run adjacent suites only when shared contracts change. Regenerate and check committed artifacts inlining changed code as part of this change. Batch local fixes before validating once so results attribute cleanly.
 
 ## Single-owner layer & anti-accretion
 
-Place each test in the one layer that owns the behavior (`engine`, `commands`, `cli`, or `hosts` — table in `references/direct/test-rebalance.md`). Duplicate cross-layer coverage, same-package twin files (`*-family.test.*`), and append-only pileups onto `>1500`-line test files without consolidating dilute signal and trip `.mstarc [testing]` hygiene checks (`twin_file`, `bloated_file_growth`, `accretion_ratio`).
+One test per owning layer (`engine`, `commands`, `cli`, `hosts` — `references/direct/test-rebalance.md`). Avoid duplicate cross-layer copies, twin files (`*-family.test.*`), and `>1500`-line pileups (triggers `.mstarc [testing]` `twin_file`, `bloated_file_growth`, `accretion_ratio`).
 
 ## Where the rest is owned
 
-- Concurrency, process, port, clock, temporary-root, global-state or teardown risk → `references/test-reliability.md` in this skill.
+- Concurrency, process, port, clock, temp root, global state, teardown → `references/test-reliability.md`.
