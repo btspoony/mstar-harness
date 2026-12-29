@@ -132,15 +132,18 @@ async function withLayoutRefusal(
     }
     if (error instanceof Error && (error.message.startsWith("compass.init-skill.symlink-refused:") || error.message.startsWith("design-md.init-skill.symlink-refused:"))) {
       const code = error.message.slice(0, error.message.indexOf(":"));
+      const recovery = code === "compass.init-skill.symlink-refused"
+        ? "Replace the symlinked .agents/skills entry with a regular directory or file under the repository root, then rerun mstar harness init --compass."
+        : commandId === "harness.init"
+          ? "Replace the symlinked .agents/skills entry with a regular directory or file under the repository root, then rerun mstar harness init."
+          : "Replace the symlinked .agents/skills entry with a regular directory or file under the repository root, then rerun mstar design-md init-skill.";
       return refusalEnvelope({
         command: commandId,
         status: "refused",
         code,
         exitCode: 1,
         message: error.message,
-        recovery: code === "compass.init-skill.symlink-refused"
-          ? "Replace the symlinked .agents/skills entry with a regular directory or file under the repository root, then rerun mstar harness init --compass."
-          : "Replace the symlinked .agents/skills entry with a regular directory or file under the repository root, then rerun mstar design-md init-skill.",
+        recovery,
       });
     }
     throw error;

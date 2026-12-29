@@ -55,7 +55,7 @@ For each primary module / package identified in 1.1:
 
 ## Phase 2: Distill `design-principles` and `project-goals` skills
 
-Produce two `<= 80`-line, zero-CLI repo-local skills under `.agents/skills/` (or seed via opt-in `mstar harness init --compass`):
+Author two `<= 80`-line, zero-CLI skills directly under `.agents/skills/` (standalone; `mstar harness init --compass` is Phase 6 opt-in only, and placeholders must be replaced):
 
 - **`design-principles/SKILL.md`** (`kind: "design-principles"`): tie-breakers in priority order (**scope**, **tradeoff order**, **counter-example**).
 - **`project-goals/SKILL.md`** (`kind: "project-goals"`): mission, subsystem goals/guardrails/eval pointers, north stars.
@@ -66,7 +66,7 @@ Frontmatter: `name`, `description`, `sync_commit`, `kind`, `covered_paths`. Vali
 
 Re-review after major architecture shifts, `covered_paths` drift past `sync_commit`, or quarterly. Replace superseded rules.
 
-By state: **absent** → draft from survey + owner review (or `mstar harness init --compass`); **stale/partial** → update drifted items and bump `sync_commit`; **current** → skip.
+By state: **absent** → draft from survey + owner review; **stale/partial** → update drifted items and bump `sync_commit`; **current** → skip.
 
 ## Phase 3: Seed CONCEPTS.md
 
