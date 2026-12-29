@@ -35,7 +35,7 @@ import {
   resolveDispatchCaller,
   validateAssignmentFields,
   validateControlWriteAssignment,
-} from "../src/domains/workflow/dispatch.js";
+} from "../src/domains/run/dispatch.js";
 import { CANONICAL_ROLE_IDS, REVIEW_SEAT_ROLES } from "../src/kernel/contracts.js";
 import { DocumentFrontmatterError, parseDocumentFrontmatterEntries } from "../src/kernel/document-frontmatter.js";
 import { validateDocumentFrontmatter } from "../src/kernel/document-schema.js";

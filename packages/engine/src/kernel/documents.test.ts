@@ -21,7 +21,7 @@ import {
   type DocumentFailure,
   type DocumentRef,
 } from "./documents.js";
-import type { StoreContext } from "./store-db.js";
+import type { StoreContext } from "./sqlite-runtime.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-documents-"));
 

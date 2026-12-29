@@ -3,7 +3,8 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import path from "node:path";
 import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir } from "@mstar-harness/engine/kernel";
+import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir, resolvePlanDir } from "@mstar-harness/engine/kernel";
+import { SddScriptError } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, classifySkillLint, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, LOCKED_PATHS_FILE, normalizeRepoPath, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, lintStrategySections, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines, TestHygieneFileInput } from "@mstar-harness/engine/lint";
@@ -12,8 +13,8 @@ import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIO
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
 import type { DirectMode, PresetDecision, UnitIntent } from "@mstar-harness/engine/lint";
 import { validateFindingDoc } from "@mstar-harness/engine/review-qc";
-import { antiRecursionPrecheck, assertDefaultBranchProtected, assignmentRunLimits, activeLifecyclePlanId, declaredAssignmentBranches, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, normalizeAssignmentRole, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, SddScriptError, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment, planDeclaredHeaders, PlanPathError, declaresWriteIntent } from "@mstar-harness/engine/workflow";
-import type { AssignmentSourceResult, ActiveLifecycleBranch, ExecutionState } from "@mstar-harness/engine/workflow";
+import { antiRecursionPrecheck, assertDefaultBranchProtected, assignmentRunLimits, declaredAssignmentBranches, workflowEntryPreDispatchCheck, assertControlClean, deliveryTreeCheck, hasHarnessRoot, l1PreDispatchCheck, l2PreDispatchCheck, legacyAssignmentShape, legacyFormatViolation, normalizeAssignmentRole, probeCheckoutRoot, parseAssignmentBranchForms, parseAssignmentFields, parseBranchPolicyDirectOnBranch, readAssignmentSource, validateAssignmentFields, validateControlWriteAssignment, planDeclaredHeaders, PlanPathError, declaresWriteIntent, readRunLedger } from "@mstar-harness/engine/run";
+import type { AssignmentSourceResult } from "@mstar-harness/engine/run";
 import { refusalEnvelope } from "../envelope.js";
 import { resolveCliPath } from "../host-health.js";
 import { launchDirectoryRefusal, type LaunchDirectoryField } from "./launch-workspace.js";
@@ -24,7 +25,7 @@ import { verbs, type Input, type Violation } from "./validation.js";
 
 /**
  * A deliberate expected-input condition (missing report/assignment/lint target/
- * design/knowledge/skill file, invalid workflow id): it keeps the family's
+ * design/knowledge/skill file, invalid run id): it keeps the family's
  * refusal contract and is never the classifier's `command.internal`.
  * see packages/commands/src/families/family-refusal.ts (unexpectedThrowFailure)
  */
@@ -37,7 +38,11 @@ function refusal(id: string, code: string, message: string, details?: Record<str
 function failed(id: string, error: unknown): CommandEnvelope<never> {
   const message = error instanceof Error ? error.message : String(error);
   if (error instanceof SddScriptError && error.exitCode === 2) return refusalEnvelope({ command: id, status: "usage", code: "usage", exitCode: 2, message });
-  const code = error !== null && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : `${id}.refused`;
+  let code = `${id}.refused`;
+  if (error !== null && typeof error === "object" && "code" in error) {
+    const value = error.code;
+    if (typeof value === "string") code = value;
+  }
   return refusalEnvelope({ command: id, status: "refused", code, exitCode: 1, message, recovery: "Read this command's contract with mstar schema --command <id>, then rerun the command after correcting the reported problem." });
 }
 function required(value: string | undefined, message: string): string { if (value === undefined || value.trim() === "") throw new SddScriptError(message, 2); return value; }
@@ -50,7 +55,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const RECORDED_MAIN_BRANCH_RECOVERY = "Declare `main_worktree_branch: <branch>` in each registered plan header, then rerun `mstar worktree verify --workflow <workflow-id> --entry` or L1 `mstar worktree verify <plan-id> --workflow <workflow-id>`";
+const RECORDED_MAIN_BRANCH_RECOVERY = "Declare `main_worktree_branch: <branch>` in the plan header, then rerun `mstar worktree verify <plan-id> --main-branch <branch>`.";
 
 type RecordedMainBranchResolution =
   | { ok: true; branch: string }
@@ -177,23 +182,6 @@ function annotate(envelope: CommandEnvelope, write: ((line: string) => void) | u
   }
   if (skipped > 0) write(`annotations skipped: ${skipped} (subject not a file)`);
   return envelope;
-}
-function activeGraphLifecycleBranches(graph: ExecutionState): ActiveLifecycleBranch[] {
-  const branches = new Map<string, ActiveLifecycleBranch>();
-  for (const workflow of graph.workflows) {
-    const workflowId = workflow.state.id;
-    for (const view of workflow.plans) {
-      const metadata = view.plan.metadata;
-      if (!isPlainRecord(metadata)) continue;
-      const planId = activeLifecyclePlanId(view.plan);
-      const add = (branch: unknown) => {
-        if (typeof branch === "string" && branch.trim() !== "") branches.set(`${workflowId}\0${planId ?? ""}\0${branch}`, { branch, workflowId, planId });
-      };
-      if (Array.isArray(metadata.track_branches)) for (const branch of metadata.track_branches) add(branch);
-      add(metadata.working_branch);
-    }
-  }
-  return [...branches.values()];
 }
 /**
  * see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md
@@ -1241,14 +1229,14 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (modes.length > 1) {
             throw new SddScriptError(`usage: worktree verify accepts one mode; ${modes.join(" / ")} were combined. Pass --delivery-check, --control-clean, --l2, --entry, or the default L1 check.`, 2);
           }
-          if (input.l2 === true && (input.workflow !== undefined || input.plan !== undefined || input.planId !== undefined || input.mainBranch !== undefined)) {
-            throw new SddScriptError("usage: worktree verify --l2 --tracks <json> accepts only tracks; --workflow, the plan selector and --main-branch belong to the entry/L1 modes", 2);
+          if (input.l2 === true && (input.run !== undefined || input.plan !== undefined || input.planId !== undefined || input.mainBranch !== undefined)) {
+            throw new SddScriptError("usage: worktree verify --l2 --tracks <json> accepts only tracks; --run, the plan selector and --main-branch belong to the entry/L1 modes", 2);
           }
           if (input.entry === true && (input.plan !== undefined || input.planId !== undefined)) {
-            throw new SddScriptError("usage: worktree verify --entry --workflow <id> accepts no plan selector; plan selection belongs to the L1 mode", 2);
+            throw new SddScriptError("usage: worktree verify --entry --run <id> accepts no plan selector; plan selection belongs to the L1 mode", 2);
           }
           if (input.entry === true && input.mainBranch !== undefined) {
-            throw new SddScriptError("usage: worktree verify --entry --workflow <id> accepts no --main-branch; the override belongs to the L1 mode", 2);
+            throw new SddScriptError("usage: worktree verify --entry --run <id> accepts no --main-branch; the override belongs to the L1 mode", 2);
           }
           if (input.l2 !== true && input.tracks !== undefined) {
             throw new SddScriptError("usage: worktree verify --tracks <json> is only valid with --l2; the entry, control-clean, delivery-check and default L1 modes refuse it", 2);
@@ -1258,7 +1246,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const conflicting = [
             input.plan === undefined ? undefined : "--plan",
             input.planId === undefined ? undefined : "the <plan-id> argument",
-            input.workflow === undefined ? undefined : "--workflow",
+            input.run === undefined ? undefined : "--run",
             input.mainBranch === undefined ? undefined : "--main-branch",
             input.entry === undefined ? undefined : "--entry",
             input.l2 === undefined ? undefined : "--l2",
@@ -1287,7 +1275,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const conflicting = [
             input.plan === undefined ? undefined : "--plan",
             input.planId === undefined ? undefined : "the <plan-id> argument",
-            input.workflow === undefined ? undefined : "--workflow",
+            input.run === undefined ? undefined : "--run",
             input.l2 === undefined ? undefined : "--l2",
             input.tracks === undefined ? undefined : "--tracks",
             input.entry === undefined ? undefined : "--entry",
@@ -1328,74 +1316,57 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           return gate.ok ? ok(id, gateData(gate)) : rejected(id, gate, "worktree.l2.invalid");
         }
         const plan = input.plan ?? input.planId;
-        if (!input.entry && !plan) throw new SddScriptError(`usage: ${verbUsage} <plan-id> --workflow <id> [--harness <path>] [--main-branch <branch>] (or --plan <plan-id>)`, 2);
-        const workflow = required(input.workflow, `usage: ${verbUsage} <plan-id> --workflow <id> [--harness <path>] [--main-branch <branch>] (or --plan <plan-id>)`);
-        if (workflow === "." || workflow === ".." || workflow.includes("/") || workflow.includes("\\")) throw new ValidationInputError(`invalid workflow id ${JSON.stringify(workflow)}`);
+        const runId = input.run;
+        if (!input.entry && !plan) throw new SddScriptError(`usage: ${verbUsage} <plan-id> [--run <id>] [--harness <path>] [--main-branch <branch>]`, 2);
+        if (runId !== undefined && (runId === "." || runId === ".." || runId.includes("/") || runId.includes("\\"))) throw new ValidationInputError(`invalid run id ${JSON.stringify(runId)}`);
         const harness = resolveProcessHarnessDir(context.cwd, input.harness) ?? context.controlRoot;
         if (!harness) throw new ValidationInputError("harness directory not found");
-        // see docs/knowledge/architecture-patterns/mcp-pinned-workspace-propagation.md — The pre-activation snapshot arm is retired (issue #428): the ACTIVE
-        // execution authority is the only source, so a control root without one
-        // refuses out of `readExecutionState` instead of reading leftover JSON.
-        const { readExecutionState } = await import("@mstar-harness/engine/workflow");
-        const graph = (await readExecutionState({ harnessDir: harness })).data;
-        const registered = graph.workflows.find(({ state }) => state.id === workflow);
-        if (!registered) return refusal(id, "worktree.l1.workflow-not-found", `workflow "${workflow}" not found in the active execution authority graph`, { workflowId: workflow, authorityGraph: harness }, `Rerun with a valid workflow id, keeping your original --harness <path> and any --main-branch override for the same mode, then use mstar ${verbUsage}.`);
-        const deliveryWorktreePath = typeof registered.state.delivery_worktree_path === "string" ? registered.state.delivery_worktree_path : undefined;
-        const deliveryHeadRef = typeof registered.state.delivery?.head_ref === "string" ? registered.state.delivery.head_ref : undefined;
+        const ledger = runId === undefined ? null : readRunLedger(harness, runId);
+        const planFileFor = (planId: string): string => path.join(resolvePlanDir(harness), `${planId}.md`);
         if (input.entry) {
-          const recordedMain = resolveRecordedMainBranch(
-            registered.plans.map(({ plan }) => ({ planId: String(plan.id), file: typeof plan.file === "string" ? plan.file : "" })),
-          );
-          if (!recordedMain.ok) return refusal(id, recordedMain.code, recordedMain.message, { workflowId: workflow, ...recordedMain.details }, RECORDED_MAIN_BRANCH_RECOVERY);
+          const entryRunId = required(runId, `usage: ${verbUsage} --entry --run <id> [--harness <path>]`);
+          const runLedger = ledger ?? readRunLedger(harness, entryRunId);
+          const planId = runLedger.plan ?? runLedger.tracks[0]?.id ?? entryRunId;
+          const planFile = planFileFor(planId);
+          let headers: Map<string, string> | undefined;
+          try {
+            if (existsSync(planFile)) headers = planDeclaredHeaders(planFile);
+          } catch (error) {
+            return refusal(id, "worktree.main.declaration-malformed", `plan "${planId}" header ${planFile} has a malformed main_worktree_branch declaration: ${error instanceof Error ? error.message : String(error)}`, { runId: entryRunId, planId }, RECORDED_MAIN_BRANCH_RECOVERY);
+          }
+          const expectedMainBranch = headers?.get("main_worktree_branch") ?? "";
+          const trackBranch = runLedger.tracks[0]?.branch;
           const gate = workflowEntryPreDispatchCheck({
-            workflowType: registered.state.type,
-            workflowId: workflow,
-            branch: registered.state.branch ?? {},
-            expectedMainBranch: recordedMain.branch,
-            deliveryWorktreePath,
-            deliveryHeadRef,
+            workflowType: "plan",
+            workflowId: entryRunId,
+            branch: { base: runLedger.base, target: runLedger.target, ...(trackBranch === null || trackBranch === undefined ? {} : { work: trackBranch }) },
+            expectedMainBranch,
             mainWorktree: readMainWorktree(context.cwd),
-            lifecycleBranches: activeGraphLifecycleBranches(graph),
-            integrationLease: registered.integrationLease ?? undefined,
+            lifecycleBranches: [],
           });
-          return gate.ok ? ok(id, gate) : refusal(id, gate.violations[0]?.code ?? "worktree.entry.invalid", gate.violations[0]?.message ?? "workflow-entry checks failed", { ...gate, workflowId: workflow }, `Correct every engine-enforced workflow-entry violation listed in details, then rerun mstar ${verbUsage} --workflow <id> --entry. This does not replace the full pre-dispatch checklist.`);
+          return gate.ok ? ok(id, gate) : refusal(id, gate.violations[0]?.code ?? "worktree.entry.invalid", gate.violations[0]?.message ?? "run-entry checks failed", { ...gate, runId: entryRunId }, `Correct every engine-enforced run-entry violation listed in details, then rerun mstar worktree verify <plan-id> --run=<id>. This does not replace the full pre-dispatch checklist.`);
         }
-        const planView = plan === undefined
-          ? registered.plans.length === 1 ? registered.plans[0] : undefined
-          : registered.plans.find((candidate) => candidate.plan.id === plan);
-        if (!planView) return refusal(id, "worktree.l1.plan-not-found", `plan "${plan}" not found in active execution authority graph workflow "${workflow}"`, { workflowId: workflow, planId: plan, authorityGraph: harness }, `Correct the plan id, keeping your original mode and any --main-branch override, then rerun with mstar ${verbUsage}.`);
-        const selectedPlanId = planView.plan.id;
-        if (typeof selectedPlanId !== "string") return refusal(id, "worktree.l1.plan-not-found", `the selected plan row in workflow "${workflow}" has no string id`, { workflowId: workflow, authorityGraph: harness }, `Correct the plan row's id, keeping your original mode and any --main-branch override, then rerun with mstar ${verbUsage}.`);
-        const recordedMain = input.mainBranch === undefined
-          ? resolveRecordedMainBranch([{ planId: selectedPlanId, file: typeof planView.plan.file === "string" ? planView.plan.file : "" }])
-          : undefined;
-        if (recordedMain !== undefined && !recordedMain.ok) return refusal(id, recordedMain.code, recordedMain.message, { workflowId: workflow, ...recordedMain.details }, RECORDED_MAIN_BRANCH_RECOVERY);
-        const main = await awaitSpawn(context, ["git", "worktree", "list", "--porcelain"]);
-        if (!main.ok) return refusal(id, "worktree.probe.unavailable", main.stderr || "main worktree probe failed", undefined, `Rerun your original scoped call (same mode, plan and any --main-branch override) after the main worktree and branch probes succeed, with mstar ${verbUsage}.`);
-        const primary = main.stdout.split(/\r?\n/).find((line) => line.startsWith("worktree "))?.slice("worktree ".length);
-        if (!primary) return refusal(id, "worktree.probe.unavailable", "main worktree probe returned no worktree", undefined, `Rerun your original scoped call (same mode, plan and any --main-branch override) after the main worktree and branch probes succeed, with mstar ${verbUsage}.`);
-        const mainBranch = await awaitSpawn(context, ["git", "branch", "--show-current"], primary);
-        if (!mainBranch.ok) return refusal(id, "worktree.probe.unavailable", mainBranch.stderr || "branch probe failed", undefined, `Rerun your original scoped call (same mode, plan and any --main-branch override) after the main worktree and branch probes succeed, with mstar ${verbUsage}.`);
-        const lifecycleBranches = activeGraphLifecycleBranches(graph);
-        const metadata = isPlainRecord(planView.plan.metadata) ? planView.plan.metadata : {};
+        if (plan === undefined) throw new SddScriptError(`usage: ${verbUsage} <plan-id> [--run <id>]`, 2);
+        const planFile = planFileFor(plan);
+        if (!existsSync(planFile)) return refusal(id, "worktree.l1.plan-not-found", `plan "${plan}" not found at ${planFile}`, { runId: runId ?? null, planId: plan }, `Correct the plan id, keeping your original mode and any --main-branch override, then rerun with mstar ${verbUsage}.`);
+        let recordedMain: RecordedMainBranchResolution | undefined;
+        if (input.mainBranch === undefined) {
+          recordedMain = resolveRecordedMainBranch([{ planId: plan, file: planFile }]);
+          if (!recordedMain.ok) return refusal(id, recordedMain.code, recordedMain.message, { runId: runId ?? null, ...recordedMain.details }, RECORDED_MAIN_BRANCH_RECOVERY);
+        }
+        const track = ledger?.tracks.find((candidate) => candidate.id === plan) ?? ledger?.tracks[0];
         const gate = l1PreDispatchCheck({
-          workflowType: registered.state.type,
-          deliveryWorktreePath: deliveryWorktreePath ?? "",
-          deliveryHeadRef,
-          mainWorktree: { root: primary, branch: mainBranch.stdout.trim() },
+          workflowType: "plan",
+          deliveryWorktreePath: "",
+          mainWorktree: readMainWorktree(context.cwd),
           expectedMainBranch: input.mainBranch ?? (recordedMain !== undefined && recordedMain.ok ? recordedMain.branch : ""),
-          lifecycleBranches,
-          rowWorktreePath: typeof metadata.worktree_path === "string" ? metadata.worktree_path : "",
-          rowWorkingBranch: typeof metadata.working_branch === "string" ? metadata.working_branch : "",
-          planId: selectedPlanId,
+          lifecycleBranches: [],
+          rowWorktreePath: track?.worktree ?? "",
+          rowWorkingBranch: track?.branch ?? "",
+          planId: plan,
+          ...(runId === undefined ? {} : { workflowId: runId }),
         });
-        const lease = registered.integrationLease === null ? { claimed: false as const } : { claimed: true as const, lease: registered.integrationLease };
-        if (lease.claimed) {
-          const leaseGate = validateIntegrationMergeLease(lease.lease);
-          gate.violations.push(...leaseGate.violations);
-          gate.ok = gate.violations.length === 0;
-        }
-        const gateResult = { ...gateData(gate), lease };
+        const gateResult = gateData(gate);
         return gate.ok ? ok(id, gateResult) : refusal(id, gate.violations[0]?.code ?? "worktree.l1.invalid", gate.violations[0]?.message ?? "L1 worktree verification failed", gateResult, `Correct each violation listed in the details as its fix directs, then rerun your original scoped call (same mode, plan and any --main-branch override) with mstar ${verbUsage}.`);
       }
       case "lint": {

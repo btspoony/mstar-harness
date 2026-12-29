@@ -9,7 +9,7 @@ import {
   inspectVerification,
   recordVerification,
   resolveSteeringMemo,
-} from "../src/domains/workflow/verification.js";
+} from "../src/domains/run/verification.js";
 
 const TEMP_DIRS: string[] = [];
 let savedProcessLang: string | undefined;

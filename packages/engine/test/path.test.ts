@@ -57,7 +57,7 @@ import type { ReviewRunLevel } from "../src/kernel/path.js";
 import { readJson } from "../src/kernel/core.js";
 import { analyzeEngineDeps } from "../../../scripts/lint-engine-deps.js";
 import { HarnessLayoutKeyRetiredError, parseMstarc } from "../src/kernel/mstarc.js";
-import { initializeStore } from "../src/kernel/store-db.js";
+import { initializeStore } from "../src/kernel/sqlite-runtime.js";
 import { resolveProcessHarnessDir } from "../src/kernel/path.js";
 import { scaffoldHarness } from "../src/application/scaffold.js";
 import {

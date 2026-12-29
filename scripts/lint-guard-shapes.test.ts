@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { main, registryScanPlan, scanSource } from "./lint-guard-shapes";
 
-const GUARD = "packages/engine/src/domains/workflow/delivery-check.ts";
+const GUARD = "packages/engine/src/domains/run/delivery-check.ts";
 
 describe("same-source comparison", () => {
   test("rejects a value compared with itself through one local declaration", () => {
@@ -172,7 +172,7 @@ describe("registry-driven scan set", () => {
   test("scans one entry per guarded source with its registered symbols", () => {
     expect(registryScanPlan()).toEqual([
       { file: "packages/commands/src/families/process.ts", symbols: ["rollbackIdentityBlocker"] },
-      { file: "packages/engine/src/domains/workflow/delivery-check.ts", symbols: ["retentionDecision", "captureCheckoutBaseline", "checkoutRetentionBlocker"] },
+      { file: "packages/engine/src/domains/run/delivery-check.ts", symbols: ["retentionDecision", "captureCheckoutBaseline", "checkoutRetentionBlocker"] },
     ]);
   });
 
@@ -213,7 +213,7 @@ describe("lint entry point", () => {
     const selfComparison = "function rollbackIdentityBlocker(a: { head: string }) {\n  return a.head !== a.head;\n}";
     const { exitCode, output } = await run({
       "packages/commands/src/families/process.ts": selfComparison,
-      "packages/engine/src/domains/workflow/delivery-check.ts": "function retentionDecision() { return undefined; }\nfunction captureCheckoutBaseline() { return undefined; }\nfunction checkoutRetentionBlocker() { return undefined; }",
+      "packages/engine/src/domains/run/delivery-check.ts": "function retentionDecision() { return undefined; }\nfunction captureCheckoutBaseline() { return undefined; }\nfunction checkoutRetentionBlocker() { return undefined; }",
     });
     expect(exitCode).toBe(1);
     const report = JSON.parse(output) as { diagnostics: { file: string; line: number; shape: string; reason: string }[] };
@@ -227,7 +227,7 @@ describe("lint entry point", () => {
     const delivery = "function retentionDecision() { return undefined; }\nfunction captureCheckoutBaseline() { return undefined; }\nfunction checkoutRetentionBlocker() { return undefined; }";
     const { exitCode, output } = await run({
       "packages/commands/src/families/process.ts": clean,
-      "packages/engine/src/domains/workflow/delivery-check.ts": delivery,
+      "packages/engine/src/domains/run/delivery-check.ts": delivery,
     });
     expect(exitCode).toBe(0);
     expect((JSON.parse(output) as { diagnostics: unknown[] }).diagnostics).toEqual([]);
@@ -236,7 +236,7 @@ describe("lint entry point", () => {
   test("a registered symbol the source no longer declares refuses with recovery instead of scanning nothing", async () => {
     const { exitCode, output } = await run({
       "packages/commands/src/families/process.ts": "function renamedGuard() { return undefined; }",
-      "packages/engine/src/domains/workflow/delivery-check.ts": "function retentionDecision() { return undefined; }\nfunction captureCheckoutBaseline() { return undefined; }\nfunction checkoutRetentionBlocker() { return undefined; }",
+      "packages/engine/src/domains/run/delivery-check.ts": "function retentionDecision() { return undefined; }\nfunction captureCheckoutBaseline() { return undefined; }\nfunction checkoutRetentionBlocker() { return undefined; }",
     });
     expect(exitCode).toBe(2);
     const report = JSON.parse(output) as { coverage: { code: string; id: string; recovery: string }[]; diagnostics: unknown[] };

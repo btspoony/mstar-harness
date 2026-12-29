@@ -10,7 +10,7 @@ import {
   initVerification,
   inspectVerification,
   recordVerification,
-} from "../src/domains/workflow/verification.js";
+} from "../src/domains/run/verification.js";
 import { appendOwnerDecision } from "../src/domains/view/decisions.js";
 
 const TEMP_DIRS: string[] = [];

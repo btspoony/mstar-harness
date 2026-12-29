@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deliveryTreeCheck, type DeliveryTreeInput } from "../src/domains/workflow/delivery-check.js";
+import { deliveryTreeCheck, type DeliveryTreeInput } from "../src/domains/run/delivery-check.js";
 
 function git(args: string[], cwd: string): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

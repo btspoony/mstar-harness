@@ -8,7 +8,7 @@ import { resolveCollaborationLocation } from "../kernel/collaboration-identity.j
 import { initializeCollaborationStore, writeCollaborationBinding } from "../kernel/collaboration-store.js";
 import { assignIssueMilestone, closeIssue, getIssue, IssueError, listIssues, captureIssue } from "./issue-use-cases.js";
 import { addMilestone, removeMilestone, readMilestonesOn as readMilestonesOnDb, updateMilestone } from "./issue-use-cases.js";
-import type { StoreContext, StoreDb } from "../kernel/store-db.js";
+import type { StoreContext, StoreDb } from "../kernel/contracts.js";
 
 const root = mkdtempSync(join(nodeOs.tmpdir(), "tmp-issue-milestone-"));
 const HOME = join(root, "home");

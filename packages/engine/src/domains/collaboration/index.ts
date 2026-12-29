@@ -4,3 +4,6 @@ export * from "./collaboration-remote-read.js";
 export * from "./collaboration-findings.js";
 export * from "./repository-binding.js";
 export * from "./planboard.js";
+export * from "./collaboration-read.js";
+export * from "./collaboration-authority.js";
+export * from "./collaboration-view.js";

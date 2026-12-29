@@ -8,7 +8,7 @@ import {
   RETURN_SHAPE_LABELS,
   REVIEW_SEAT_ROLES,
 } from "../packages/engine/src/kernel/index.ts";
-import { parseAssignmentFields } from "../packages/engine/src/domains/workflow/index.ts";
+import { parseAssignmentFields } from "../packages/engine/src/domains/run/index.ts";
 import {
   DOCS,
   REMOVED_CARRIERS,

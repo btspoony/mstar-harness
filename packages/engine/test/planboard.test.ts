@@ -23,7 +23,7 @@ import {
   parsePlanboard,
   type PlanboardFinding,
 } from "../src/domains/collaboration/planboard.js";
-import type { StoreContext } from "../src/kernel/store-db.js";
+import type { StoreContext } from "../src/kernel/sqlite-runtime.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-planboard-test-"));
 const HOME = join(ROOT, "home");

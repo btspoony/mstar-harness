@@ -2,27 +2,19 @@ import { commandEnvelopeSchema } from "./envelope.js";
 import type { CommandDefinition, CommandEnvelope, InvocationContext } from "./types.js";
 import { CommandDefinitionError, admitCommandInput, payloadComposedSchema, validateCommandDefinitions } from "./admission.js";
 import { getStatusCommandDefinitions } from "./families/status.js";
-import { getPersistCommandDefinitions } from "./families/persist.js";
-import { getPlanCommandDefinitions } from "./families/plan.js";
-import { getExecutionEntryCommandDefinitions } from "./families/execution-entries.js";
 import { SESSION_SELECTOR_VERBS } from "./families/navigation.js";
-import { getSessionCommandDefinitions } from "./families/session.js";
-import { getIterationCommandDefinitions } from "./families/iteration.js";
 import { getRunCommandDefinitions } from "./families/run.js";
 import { getPlanboardCommandDefinitions } from "./families/planboard.js";
-import { getWorkflowCommandDefinitions } from "./families/workflow.js";
 import { getStoreCommandDefinitions } from "./families/store.js";
 import { getIssueCommandDefinitions } from "./families/issue.js";
 import { getMilestoneCommandDefinitions } from "./families/milestone.js";
 import { getIssueSyncCommandDefinitions } from "./families/issue-sync.js";
-import { getSddCommandDefinitions } from "./families/sdd.js";
 import { getVerifyCommandDefinitions } from "./families/verify.js";
 import { getValidationCommandDefinitions } from "./families/validation.js";
 import { getAuditCommandDefinitions } from "./families/audit.js";
 import { getReviewCommandDefinitions } from "./families/review.js";
 import { getPrCommandDefinitions } from "./families/pr.js";
 import { getProcessCommandDefinitions } from "./families/process.js";
-import { getExecutionLedgerCommandDefinitions } from "./families/execution-ledgers.js";
 import { getViewCommandDefinitions } from "./families/view.js";
 import { getArtifactCommandDefinitions } from "./families/artifact.js";
 import { getSkillDraftCommandDefinitions } from "./families/skill-draft.js";
@@ -51,20 +43,12 @@ export { commandEnvelopeSchema };
 
 const catalogWithoutSchema: CommandDefinition[] = [
   ...getStatusCommandDefinitions(),
-  ...getPersistCommandDefinitions(),
-  ...getPlanCommandDefinitions(),
-  ...getExecutionEntryCommandDefinitions(),
-  ...getSessionCommandDefinitions(),
-  ...getIterationCommandDefinitions(),
   ...getRunCommandDefinitions(),
   ...getPlanboardCommandDefinitions(),
-  ...getWorkflowCommandDefinitions(),
   ...getIssueCommandDefinitions(),
   ...getMilestoneCommandDefinitions(),
   ...getIssueSyncCommandDefinitions(),
   ...getStoreCommandDefinitions(),
-  ...getExecutionLedgerCommandDefinitions(),
-  ...getSddCommandDefinitions(),
   ...getVerifyCommandDefinitions(),
   ...getAuditCommandDefinitions(),
   ...getValidationCommandDefinitions(),

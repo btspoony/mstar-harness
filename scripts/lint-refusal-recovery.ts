@@ -29,8 +29,8 @@ const REPO_ROOT = resolve(import.meta.dir, "..");
  * source code that is not registered fails the gate; there is no manual list.
  */
 const DECLARED_SOURCE_PATTERNS: readonly Readonly<{ file: string; pattern: RegExp }>[] = [
-  { file: "packages/engine/src/domains/workflow/cleanup.ts", pattern: /"(cleanup\.refuse\.[a-z-]+)"/g },
-  { file: "packages/engine/src/domains/workflow/delivery-check.ts", pattern: /"(worktree\.delivery\.[a-z-]+)"/g },
+  { file: "packages/engine/src/domains/run/cleanup.ts", pattern: /"(cleanup\.refuse\.[a-z-]+)"/g },
+  { file: "packages/engine/src/domains/run/delivery-check.ts", pattern: /"(worktree\.delivery\.[a-z-]+)"/g },
 ];
 
 export type RecoveryFinding = Readonly<{

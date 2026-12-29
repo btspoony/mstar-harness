@@ -17,7 +17,7 @@
  * - Terminal invariants: terminal set = `completed|failed|stopped` ⇒
  *   `ended_at` is present and `integration_merge_lease` is absent.
  * - Integration-mutex shape delegation: `validateIntegrationMergeLease`
- *   (`packages/engine/src/domains/workflow/workflow.ts`).
+ *   (`packages/engine/src/domains/run/workflow.ts`).
  * - `WORKFLOW_SNAPSHOT_FILE = "snapshot.json"` names the legacy document.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -32,9 +32,9 @@ import {
   deliveryEvidenceViolations,
   derivePlanRegistration,
   validateWorkflowSnapshot,
-} from "../src/domains/workflow/workflow.js";
-import { PlanPathError } from "../src/domains/workflow/plan-path.js";
-import { createFsStore, setArtifactStore } from "../src/domains/workflow/store.js";
+} from "../src/domains/run/workflow.js";
+import { PlanPathError } from "../src/domains/run/plan-path.js";
+import { createFsStore, setArtifactStore } from "../src/domains/run/store.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 function tmpRoot(prefix: string): string {
@@ -323,7 +323,7 @@ describe("consultDeliveryEvidence — pure delivery rules", () => {
     expect(unregistered[0]?.fix).not.toContain("workflow resume --status");
     expect(unregistered[0]?.code).not.toContain("PHASE6_");
 
-    // see packages/engine/src/domains/workflow/workflow.ts (deliveryCompoundWarnings)
+    // see packages/engine/src/domains/run/workflow.ts (deliveryCompoundWarnings)
     const withoutCompound = validSnapshot({
       ...complete,
       delivery: {},

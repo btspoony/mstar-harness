@@ -12,20 +12,20 @@ import {
   validateCompassFrontmatter,
   type CompassDoc,
   type SnapshotDoc,
-} from "../src/domains/workflow/iteration.js";
+} from "../src/domains/run/iteration.js";
 import { readDeclaredNodeFloor, readJson } from "../src/kernel/core.js";
-import { ACTIVATION_PROTOCOL_VERSION, ensureCollaborationAuthority, type ActivationAttestation } from "../src/application/store-activation.js";
-import { initializeStore, openStore, type StoreContext } from "../src/kernel/store-db.js";
+import { ACTIVATION_PROTOCOL_VERSION, ensureCollaborationAuthority, type ActivationAttestation } from "../src/domains/collaboration/collaboration-authority.js";
+import { initializeStore, openStore, type StoreContext } from "../src/kernel/sqlite-runtime.js";
 import {
   bindExecutionSession,
   createExecutionWorkflow,
   executionToken,
   readExecutionState,
   type ExecutionToken,
-} from "../src/domains/workflow/execution-store.js";
-import { executionContextFor } from "../src/domains/workflow/execution-session.js";
+} from "../src/domains/run/execution-store.js";
+import { executionContextFor } from "../src/domains/run/execution-session.js";
 import { mutateExecutionWorkflow, recoverExecutionCoordinator } from "../src/application/execution-workflow.js";
-import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
+import type { WorkflowSnapshot } from "../src/domains/run/workflow.js";
 
 const REAL_STATUS_PATH = join(import.meta.dir, "fixtures", "status.real-shape.json");
 

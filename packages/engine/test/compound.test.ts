@@ -15,8 +15,8 @@ import {
   validateSchemaYaml,
 } from "../src/domains/lint/compound.js";
 import { resolveKnowledgeDir } from "../src/kernel/path.js";
-import { createFsStore } from "../src/domains/workflow/store.js";
-import { initializeStore, type StoreContext } from "../src/kernel/store-db.js";
+import { createFsStore } from "../src/domains/run/store.js";
+import { initializeStore, type StoreContext } from "../src/kernel/sqlite-runtime.js";
 
 const codesOf = (g: { violations: { code: string }[] }) => g.violations.map((v) => v.code);
 

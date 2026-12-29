@@ -1,10 +1,9 @@
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { backupRepositoryStores, ensureCollaborationAuthority, restoreCollaborationBackup } from "@mstar-harness/engine/application";
-import type { RepositoryBackupReceipt } from "@mstar-harness/engine/application";
-import { bindRemoteAuthority, ingestRemoteObservation, readRemoteStatus, bindRepositoryBinding, readRepositoryBinding } from "@mstar-harness/engine/collaboration";
-import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, clearSelectorObservation, initializeStore, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
+import { backupRepositoryStores, ensureCollaborationAuthority, restoreCollaborationBackup, bindRemoteAuthority, ingestRemoteObservation, readRemoteStatus, bindRepositoryBinding, readRepositoryBinding } from "@mstar-harness/engine/collaboration";
+import type { RepositoryBackupReceipt } from "@mstar-harness/engine/collaboration";
+import { classifyUnexpectedCommandError, StoreError, assertCollaborationUpgradeReady, clearSelectorObservation, resolveProcessHarnessDir, adoptCollaborationBinding, upgradeExistingCollaborationStore, resolveCollaborationLocation } from "@mstar-harness/engine/kernel";
 import type { ActivationAttestation, StoreContext } from "@mstar-harness/engine/kernel";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
 import { z } from "zod";
@@ -39,7 +38,7 @@ const inputSchema = z.object({
   reason: z.string().optional(),
 });
 type StoreInput = z.infer<typeof inputSchema>;
-const verbs = ["init", "upgrade", "backup"] as const;
+const verbs = ["upgrade", "backup"] as const;
 const collaborationVerbs = ["restore", "adopt", "bind", "show", "withdraw"] as const;
 const remoteVerbs = ["status", "bind", "observe"] as const;
 
@@ -300,27 +299,6 @@ async function execute(id: string, input: StoreInput, invocation: InvocationCont
   try {
     const context = contextOf(input, invocation);
     switch (id) {
-      case "store.init": {
-        const fact = findLegacyWorkspaceFact(context.harnessDir);
-        if (fact !== null) throw new StoreError("store.already-exists", `${fact}. Nothing was created.`);
-        const collaboration = await ensureCollaborationAuthority(context);
-        const handle = await initializeStore(context);
-        try {
-          return ok(id, {
-            storeId: handle.storeId,
-            epoch: handle.epoch,
-            schemaVersion: handle.schemaVersion,
-            authorityState: "active",
-            collaboration: {
-              repoKey: collaboration.repoKey,
-              mode: collaboration.mode,
-              storeId: collaboration.storeId,
-              epoch: collaboration.epoch,
-              state: collaboration.state,
-            },
-          });
-        } finally { handle.close(); }
-      }
       case "store.upgrade": {
         // The collaboration schema ladder only: execution state is disposable
         // and is never upgraded or imported.
@@ -629,7 +607,6 @@ function remoteDefinition(verb: (typeof remoteVerbs)[number]): CommandDefinition
 function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
   const verb = id.slice("store.".length) as (typeof verbs)[number];
   const optionsByVerb: Record<(typeof verbs)[number], (keyof StoreInput)[]> = {
-    init: ["harness"],
     upgrade: ["harness", "operator"],
     backup: ["harness", "out"],
   };
@@ -651,15 +628,12 @@ function cliDefinition(id: string): CommandDefinition<StoreInput, unknown> {
     input: inputSchema.pick(shape),
     output: commandEnvelopeSchema,
     effects: ({
-      init: ["read", "write"],
       upgrade: ["read", "write"],
       backup: ["read", "write"],
     } satisfies Record<(typeof verbs)[number], readonly CommandEffect[]>)[verb],
     description: `${verb === "upgrade"
-      ? "Advance this checkout's collaboration lane: refuse a lane that is not ACTIVE or is newer than this build, run the admitted collaboration schema ladder, then create the collaboration authority when this scope has none and report the receipt. Execution state is never imported or upgraded."
-      : verb === "init"
-        ? "Initialize this checkout's execution store create-only with fresh identifiers. A remote checkout initializes execution ONLY, after the reviewed remote bind created and verified its cache under the checked selector generation; it never restores, copies or republishes a prior execution lane. File-era inputs are not read or retired here: use the 5.x release line bridge described in docs/migration-6.0.md before upgrading."
-          : `Store ${verb} operation.`} The canonical control root is a supported project harness.`,
+      ? "Advance this checkout's collaboration lane: refuse a lane that is not ACTIVE or is newer than this build, run the admitted collaboration schema ladder, then create the collaboration authority when this scope has none and report the receipt."
+      : `Store ${verb} operation.`} The canonical control root is a supported project harness.`,
     execute: (input, invocation) => execute(id, input, invocation),
   };
 }

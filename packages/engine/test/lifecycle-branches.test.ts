@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { collectActiveLifecycleBranches } from "../src/domains/workflow/lifecycle-branches.js";
+import { collectActiveLifecycleBranches } from "../src/domains/run/lifecycle-branches.js";
 
 test("ownership includes retained tracks and excludes base/target anchors", () => {
   expect(collectActiveLifecycleBranches([

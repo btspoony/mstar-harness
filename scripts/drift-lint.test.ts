@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index.ts";
-import { VERIFICATION_CADENCES, VERIFICATION_VERDICTS } from "../packages/engine/src/domains/workflow/verification.ts";
+import { VERIFICATION_CADENCES, VERIFICATION_VERDICTS } from "../packages/engine/src/domains/run/verification.ts";
 import { CANONICAL_ROLE_IDS, DISPATCH_MATRIX } from "../packages/engine/src/kernel/contracts.ts";
 import { checkAdrTree, summarizeAdrCheck } from "./adr-check.ts";
 import {
@@ -632,7 +632,7 @@ describe("drift-lint executable — use-cli scan wiring (Task 3 fix round)", () 
     "README bilingual pairing guard: no git range in CI (merge-base failed or origin/main missing) — the drift-lint job must checkout with fetch-depth: 0 so the pairing check can run (PR runs are the enforcement surface)";
   const REQUIRED_INPUTS = [
     "packages/engine/src/kernel/index.ts",
-    "packages/engine/src/domains/workflow/index.ts",
+    "packages/engine/src/domains/run/index.ts",
     "packages/engine/src/domains/issue/index.ts",
     "packages/engine/src/domains/collaboration/index.ts",
     "packages/engine/src/domains/review-qc/index.ts",
@@ -2651,7 +2651,7 @@ describe("checkVerifyVerdictsParity — Guard 17 VERIFICATION_VERDICTS parity", 
       expect(result.failures).toHaveLength(2);
       expect(result.failures[0]).toContain(partial);
       expect(result.failures[0]).toContain(`"${omitted}"`);
-      expect(result.failures[0]).toContain("packages/engine/src/domains/workflow/verification.ts");
+      expect(result.failures[0]).toContain("packages/engine/src/domains/run/verification.ts");
       expect(result.failures[1]).toContain(missingFile);
       expect(result.failures[1]).toContain("missing or unreadable");
     });

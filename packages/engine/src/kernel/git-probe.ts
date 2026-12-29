@@ -231,7 +231,7 @@ function gitUnavailable(cwd: string, args: readonly string[], error: unknown): C
         : String(error);
   return new CoordinationError(
     "coordination.git-unavailable",
-    "Git state cannot be read. Inspect workflow registration with mstar status validate. Git availability requires a readable checkout.",
+    "Git state cannot be read. Inspect workflow registration with mstar status snapshot. Git availability requires a readable checkout.",
     { path: cwd, command: `git ${args.join(" ")}`, cause },
   );
 }

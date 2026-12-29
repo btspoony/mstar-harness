@@ -11,10 +11,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, isAbsolute, join, relative } from "node:path";
-import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
-import { createExecutionWorkflow, readExecutionState } from "../src/domains/workflow/execution-store.js";
-import { initializeStore, type StoreContext } from "../src/kernel/store-db.js";
-import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
+import { ensureCollaborationAuthority } from "../src/domains/collaboration/collaboration-authority.js";
+import { createExecutionWorkflow, readExecutionState } from "../src/domains/run/execution-store.js";
+import { initializeStore, type StoreContext } from "../src/kernel/sqlite-runtime.js";
+import type { WorkflowSnapshot } from "../src/domains/run/workflow.js";
 import {
   SddScriptError,
   assertBaseSha,
@@ -29,7 +29,7 @@ import {
   taskReportExists,
   type ImplementerSessionLedger,
   type SddExecutionContext,
-} from "../src/domains/workflow/sdd.js";
+} from "../src/domains/run/sdd.js";
 import { DocumentFrontmatterError, extractFrontmatterAndBody, parseDocumentFrontmatterEntries } from "../src/kernel/document-frontmatter.js";
 import { validateDocumentFrontmatter } from "../src/kernel/document-schema.js";
 import { planQualityBar } from "../src/kernel/plan-quality.js";

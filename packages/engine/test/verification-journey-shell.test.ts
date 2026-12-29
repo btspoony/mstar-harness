@@ -6,7 +6,7 @@ import {
   buildHermeticJourneyEnv,
   recordVerificationJourney,
   resolveJourneyShell,
-} from "../src/domains/workflow/verification-journey.js";
+} from "../src/domains/run/verification-journey.js";
 
 const TEMP_DIRS: string[] = [];
 let savedProcessLang: string | undefined;

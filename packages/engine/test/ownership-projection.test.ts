@@ -8,8 +8,8 @@ import {
   readExecutionState,
   type ExecutionCaller,
   type ExecutionContext,
-} from "../src/domains/workflow/execution-store.js";
-import { initializeStore, type StoreContext } from "../src/kernel/store-db.js";
+} from "../src/domains/run/execution-store.js";
+import { initializeStore, type StoreContext } from "../src/kernel/sqlite-runtime.js";
 
 const root = mkdtempSync(join(tmpdir(), "mstar-active-ownership-projection-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));

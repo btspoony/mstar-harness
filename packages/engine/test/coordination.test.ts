@@ -23,12 +23,12 @@ import { join } from "node:path";
 import {
   resolveIntentRoot,
   resolveProcessHarnessDir,
-} from "../src/domains/workflow/coordination.js";
-import { commitExecutionRegistration } from "../src/domains/workflow/execution-registration.js";
-import { readExecutionAuthority } from "../src/domains/workflow/execution-read.js";
-import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
-import { initializeStore, openStore } from "../src/kernel/store-db.js";
-import { createFsStore, setArtifactStore } from "../src/domains/workflow/store.js";
+} from "../src/domains/run/coordination.js";
+import { commitExecutionRegistration } from "../src/domains/run/execution-registration.js";
+import { readExecutionAuthority } from "../src/domains/run/execution-read.js";
+import { ensureCollaborationAuthority } from "../src/domains/collaboration/collaboration-authority.js";
+import { initializeStore, openStore } from "../src/kernel/sqlite-runtime.js";
+import { createFsStore, setArtifactStore } from "../src/domains/run/store.js";
 import {
   WORKFLOW_ID, PEER_PLAN_ID, FIXTURE_COORDINATOR_ID,
   git, writeText, writeJson, readJson, makeFixture, errorCodeOf, failureCode, failureOf,

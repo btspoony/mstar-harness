@@ -21,10 +21,10 @@ import {
   readExecutionState,
   type ExecutionCaller,
   type ExecutionContext,
-} from "../src/domains/workflow/execution-store.js";
-import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
-import { initializeStore, type StoreContext } from "../src/kernel/store-db.js";
-import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
+} from "../src/domains/run/execution-store.js";
+import { ensureCollaborationAuthority } from "../src/domains/collaboration/collaboration-authority.js";
+import { initializeStore, type StoreContext } from "../src/kernel/sqlite-runtime.js";
+import type { WorkflowSnapshot } from "../src/domains/run/workflow.js";
 import {
   FIXTURE_COORDINATOR_ID,
   PLAN_ID,

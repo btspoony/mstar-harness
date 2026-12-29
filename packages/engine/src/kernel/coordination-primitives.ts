@@ -109,7 +109,7 @@ export function readArtifactBytes(filePath: string): ArtifactBytes | undefined {
   } catch (error) {
     throw new CoordinationError(
       "coordination.store",
-      "Coordination document contains invalid JSON. Inspect the reported path and parse cause with mstar status validate.",
+      "Coordination document contains invalid JSON. Inspect the reported path and parse cause with mstar status snapshot.",
       {
         path: filePath,
         cause: (error as Error).message,
@@ -181,7 +181,7 @@ export function assertProtectedWriteAuthorized(
   if (isWriteAuthorized(canonical, operation)) return;
   throw new CoordinationError(
     "coordination.direct-write-refused",
-    "Raw writes are refused for protected coordination documents. Use the operation that owns the artifact; inspect registered state with mstar status validate.",
+    "Raw writes are refused for protected coordination documents. Use the operation that owns the artifact; inspect registered state with mstar status snapshot.",
     { path: canonical, operation, kind },
   );
 }
@@ -192,7 +192,7 @@ export function assertExactKeys(value: Record<string, unknown>, allowed: readonl
   if (extra.length > 0) {
     throw new CoordinationError(
       "coordination.forbidden-field",
-      "Payload contains unexpected keys. See the allowed and unexpected key lists; inspect registered state with mstar status validate.",
+      "Payload contains unexpected keys. See the allowed and unexpected key lists; inspect registered state with mstar status snapshot.",
       { what, unexpected: extra, allowed: [...allowed] },
     );
   }
@@ -217,7 +217,7 @@ export type PlanPrepareConfig = {
   acceptanceGate?: AcceptanceGate;
   findingsCleanup?: FindingsCleanupMode;
   /**
-   * see packages/engine/src/domains/workflow/cleanup.ts (CleanupOperationClaims) - add or remove one
+   * see packages/engine/src/domains/run/cleanup.ts (CleanupOperationClaims) - add or remove one
    * `metadata.cleanup_protective_worktree_paths` membership. This is the supported writer and clear path for the
    * cleanup keep claim, so it is admitted on a `Done` row, where the ordinary config members refuse. It is the only
    * config member a closed lifecycle never receives, which is why a closed workflow's claim is not a cleanup refusal.

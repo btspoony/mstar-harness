@@ -3,10 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { scaffoldHarness } from "@mstar-harness/engine/application";
-import { CANONICAL_ROLE_IDS, CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, HOST_IDS, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveWorkflowDir, TOOL_SIGNALS, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
+import { CANONICAL_ROLE_IDS, CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, HOST_IDS, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveRunsDir, TOOL_SIGNALS, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
 import type { CollaborationLocation, HostId, ProcessLanguage, StoreContext, ToolSignal } from "@mstar-harness/engine/kernel";
-import { checkPathOwnership, isResultPath, nearestExistingDir, pathOwnershipWarning, probeCheckoutRoot, probePathOwnership, setArtifactStore, createFsStore } from "@mstar-harness/engine/workflow";
-import type { PathOwnershipFinding, PathOwnershipTarget, PathOwnershipWarning } from "@mstar-harness/engine/workflow";
+import { checkPathOwnership, isResultPath, nearestExistingDir, pathOwnershipWarning, probeCheckoutRoot, probePathOwnership, setArtifactStore, createFsStore } from "@mstar-harness/engine/run";
+import type { PathOwnershipFinding, PathOwnershipTarget, PathOwnershipWarning } from "@mstar-harness/engine/run";
 import { z } from "zod";
 import { refusalEnvelope } from "../envelope.js";
 import { commandEnvelopeSchema } from "../envelope.js";
@@ -469,8 +469,8 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
   // as the process root is the confusion this command exists to remove.
   if (unavailable !== undefined) {
     return refusalEnvelope({ command: commandId, status: "refused", code: unavailable.code, exitCode: 1, message: `the checkout cannot read its control root`, details: {
-      startDir, harnessDir: null, specsDir: null, workflowDir: null, notesDir: null, reviewDir: null, ...control, local: { harnessDir },
-    } , recovery: "From the main worktree: run mstar status validate; or run mstar harness paths and use its controlHarnessDir."});
+      startDir, harnessDir: null, specsDir: null, runsDir: null, notesDir: null, reviewDir: null, ...control, local: { harnessDir },
+    } , recovery: "From the main worktree: run mstar status snapshot; or run mstar harness paths and use its controlHarnessDir."});
   }
   if (linkedWorktree && controlRoot !== null) {
   // see packages/engine/src/kernel/path.ts
@@ -479,7 +479,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
     // the process documents live at the control harness.
     if (controlHarnessDir === null) {
       return refusalEnvelope({ command: commandId, status: "refused", code: "path.harness-not-found", exitCode: 1, message: `no control harness dir found for the linked checkout ${startDir} (control root ${controlRoot})`, details: {
-        startDir, harnessDir: null, specsDir: null, workflowDir: null, notesDir: null, reviewDir: null, ...control, local: { harnessDir },
+        startDir, harnessDir: null, specsDir: null, runsDir: null, notesDir: null, reviewDir: null, ...control, local: { harnessDir },
       } , recovery: "From the main worktree: run mstar harness init; or run mstar harness paths and use its controlHarnessDir."});
     }
   // see docs/specs/architecture/collaboration-authority.md
@@ -499,7 +499,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
       specsDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "specsDir"),
       knowledgeDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "knowledgeDir"),
       adrDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "adrDir"),
-      workflowDir: resolveWorkflowDir(controlRoot),
+      runsDir: resolveRunsDir(controlRoot),
       notesDir: resolveNotesDir(controlRoot),
       reviewDir: resolveReviewDir(controlRoot),
       collaboration: collaborationDiagnostic({ harnessDir: controlHarnessDir, checkoutRoot: controlRoot }),
@@ -510,7 +510,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
         specsDir: harnessDir === null ? null : resolveSpecsDir(harnessDir, { create: false, repoRoot }),
         knowledgeDir: harnessDir === null ? null : resolveKnowledgeDir(harnessDir, { create: false, repoRoot }),
         adrDir: harnessDir === null ? null : resolveAdrDir(harnessDir, { create: false, repoRoot }),
-        workflowDir: harnessDir === null ? null : resolveWorkflowDir(startDir),
+        runsDir: harnessDir === null ? null : resolveRunsDir(startDir),
         notesDir: harnessDir === null ? null : resolveNotesDir(startDir),
         reviewDir: harnessDir === null ? null : resolveReviewDir(startDir),
       },
@@ -518,7 +518,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
   }
   if (harnessDir === null) {
     return refusalEnvelope({ command: commandId, status: "refused", code: "path.harness-not-found", exitCode: 1, message: `no harness dir found from ${startDir}${controlRoot === null ? "" : ` (control root ${controlRoot})`}`, details: {
-      startDir, harnessDir: null, specsDir: null, workflowDir: null, notesDir: null, reviewDir: null, ...control,
+      startDir, harnessDir: null, specsDir: null, runsDir: null, notesDir: null, reviewDir: null, ...control,
     } , recovery: "Set the starting path to a directory inside an existing harness. Run mstar harness paths."});
   }
   return ok(commandId, {
@@ -527,7 +527,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
     specsDir: resolveSpecsDir(harnessDir, { create: false, repoRoot }),
     knowledgeDir: resolveKnowledgeDir(harnessDir, { create: false, repoRoot }),
     adrDir: resolveAdrDir(harnessDir, { create: false, repoRoot }),
-    workflowDir: resolveWorkflowDir(startDir),
+    runsDir: resolveRunsDir(startDir),
     notesDir: resolveNotesDir(startDir),
     reviewDir: resolveReviewDir(startDir),
     collaboration: collaborationDiagnostic({ harnessDir, checkoutRoot: controlRoot ?? startDir }),
@@ -588,7 +588,7 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
   if (unavailable !== undefined) {
     return refusalEnvelope({ command: commandId, status: "refused", code: unavailable.code, exitCode: 1, message: `the checkout cannot read its control root`, details: {
       startDir, ...control, checked: [],
-    } , recovery: "From the main worktree: run mstar status validate; or run mstar harness paths and use its controlHarnessDir."});
+    } , recovery: "From the main worktree: run mstar status snapshot; or run mstar harness paths and use its controlHarnessDir."});
   }
   // see docs/specs/architecture/collaboration-authority.md
   // The two domains have different owners. Ignored harness files live in
@@ -622,13 +622,12 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
     // The per-plan join makes `dirname` the SDD base, declaration included.
     { path: path.dirname(resolveSddDir(processHarness, "path-check")) },
     { path: resolveIterationDir(processHarness) },
-    { path: resolveWorkflowDir(processHarness, { harnessDir: processHarness }) },
+    { path: resolveRunsDir(processHarness, { harnessDir: processHarness }) },
     { path: notesDir, kind: "directory" as const },
     { path: resolveReviewDir(processHarness, { harnessDir: processHarness }) },
   ].map((target) => ({ ...target, kind: "directory" as const }));
   // see docs/specs/architecture/store-authority.md
   // The execution store is a file at the harness root.
-  targets.push({ path: path.join(processHarness, "store.db"), kind: "file" });
   const check = checkPathOwnership(targets, controlRoot, callerCheckoutRoot);
   const notesProbe = probePathOwnership({ path: notesDir, kind: "directory" }, controlRoot, callerCheckoutRoot);
   const notesFindings: PathCheckFinding[] =

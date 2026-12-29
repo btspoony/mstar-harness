@@ -84,16 +84,7 @@ export function withNavigation<T extends CommandEnvelope>(
  * can parse it; `definitions.ts` refuses to load when this set and the catalog
  * disagree in either direction.
  */
-export const SESSION_SELECTOR_VERBS: Readonly<Record<string, true>> = {
-  "status validate": true,
-  "plan prepare": true, "plan progress": true,
-  "plan issue-add": true, "plan issue-close": true,
-  "plan run": true, "plan done": true,
-  "workflow resume": true, "workflow close": true, "workflow cleanup": true,
-  "workflow evidence": true, "workflow config": true, "workflow delivery-snapshot": true,
-  "session run": true, "iteration run": true,
-  "worktree register": true, "workflow note": true,
-};
+export const SESSION_SELECTOR_VERBS: Readonly<Record<string, true>> = {};
 
 // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): a flag-supplied identity does not survive into the next process.
 export function scopedArgv(argv: readonly string[], scope: NavigationScope): string[] {

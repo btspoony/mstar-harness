@@ -366,12 +366,12 @@ function resolveHarnessSubdir(
   return declared !== null ? declared : join(resolve(harness), fallback);
 }
 
-/** Resolve `{WORKFLOW_DIR}` — default `{HARNESS_DIR}/workflows/`. */
-export function resolveWorkflowDir(
+/** Resolve `{RUNS_DIR}` — default `{HARNESS_DIR}/runs/`. */
+export function resolveRunsDir(
   startDir: string = process.cwd(),
   opts: ResolveHarnessDirOptions = {},
 ): string {
-  return resolveHarnessSubdir(startDir, opts, "workflowDir", "workflows");
+  return resolveHarnessSubdir(startDir, opts, "runsDir", "runs");
 }
 
 /** Resolve `{NOTES_DIR}` — default `{HARNESS_DIR}/notes/` without creating it. */
@@ -392,7 +392,7 @@ export function resolveReviewDir(
 
 /** Assignment source home descriptor. */
 export type AssignmentSourceHome = {
-  name: "sdd" | "iteration" | "workflow" | "harness";
+  name: "sdd" | "iteration" | "run" | "harness";
   root: string;
   write: boolean;
 };
@@ -402,17 +402,17 @@ export function resolveAssignmentDir(opts: {
   harnessDir: string;
   planId?: string;
   iterationId?: string;
-  workflowId?: string;
+  runId?: string;
 }): string | null {
   let dir: string | null = null;
   if (opts.planId !== undefined) dir = join(resolveSddDir(opts.harnessDir, opts.planId), "assignments");
   else if (opts.iterationId !== undefined) {
     assertSafePathComponent(opts.iterationId, "iterationId");
     dir = join(resolveIterationDir(opts.harnessDir), opts.iterationId, "assignments");
-  } else if (opts.workflowId !== undefined) {
-    assertSafePathComponent(opts.workflowId, "workflowId");
+  } else if (opts.runId !== undefined) {
+    assertSafePathComponent(opts.runId, "runId");
     // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
-    dir = join(resolveWorkflowDir(opts.harnessDir, { harnessDir: opts.harnessDir }), opts.workflowId, "assignments");
+    dir = join(resolveRunsDir(opts.harnessDir, { harnessDir: opts.harnessDir }), opts.runId, "assignments");
   }
   if (dir === null) return null;
   const flatHome = join(resolve(opts.harnessDir), "assignments");
@@ -434,7 +434,7 @@ function assignmentWriteBases(harnessDir: string): Array<{ name: AssignmentSourc
   return [
     { name: "sdd", root: declared("sddDir", "sdd") },
     { name: "iteration", root: declared("iterationDir", "iterations") },
-    { name: "workflow", root: declared("workflowDir", "workflows") },
+    { name: "run", root: declared("runsDir", "runs") },
   ];
 }
 

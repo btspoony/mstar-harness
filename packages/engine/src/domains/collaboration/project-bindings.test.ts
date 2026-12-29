@@ -11,7 +11,7 @@ import {
   withCollaborationWrite,
   writeCollaborationBinding,
 } from "../../kernel/collaboration-store.js";
-import { initializeStore, type StoreContext } from "../../kernel/store-db.js";
+import type { StoreContext } from "../../kernel/contracts.js";
 import {
   BindingError,
   REPOSITORY_BINDING_ID,
@@ -77,7 +77,6 @@ function activate(context: StoreContext): void {
 
 async function workspace(name: string, active = true): Promise<StoreContext> {
   const { context } = checkout(name);
-  (await initializeStore(context)).close();
   await initializeCollaborationStore(resolveCollaborationLocation(context));
   if (active) activate(context);
   return context;

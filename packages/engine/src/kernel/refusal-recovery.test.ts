@@ -110,7 +110,7 @@ describe("the refusal recovery registry", () => {
     // violation code delivery-check.ts raises must be registered (derived, never
     // pinned), and the platform-unsupported terminal outcome carries a typed
     // terminal action rather than a fake rerun.
-    const source = readFileSync(join(REPO_ROOT, "packages/engine/src/domains/workflow/delivery-check.ts"), "utf8");
+    const source = readFileSync(join(REPO_ROOT, "packages/engine/src/domains/run/delivery-check.ts"), "utf8");
     const raised = new Set([...source.matchAll(/"(worktree\.delivery\.[a-z-]+)"/g)].map((match) => match[1]!));
     const registered = REFUSAL_RECOVERIES.filter((one) => one.family === "delivery-check").map((one) => one.code);
     expect(raised.size).toBeGreaterThan(0);
@@ -124,7 +124,7 @@ describe("the refusal recovery registry", () => {
       REFUSAL_RECOVERIES.find((one) => one.code === code)?.recoveries
         .flatMap((step) => (step.producingContext.kind === "lifecycle-state" ? [step.producingContext.state] : []))
         .sort() ?? [];
-    // see packages/engine/src/domains/workflow/cleanup.ts (REASON)
+    // see packages/engine/src/domains/run/cleanup.ts (REASON)
     // The planner refuses a protective claim only for a REVISABLE holder, so a
     // failed, stopped or completed lifecycle's protection is not a refusal.
     expect(statesOf("cleanup.refuse.protective-path")).toEqual(["paused", "running"]);

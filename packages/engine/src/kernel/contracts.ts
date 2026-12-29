@@ -3076,3 +3076,6 @@ export type CollaborationEffectReceipt = Readonly<{
   committedAt: string;
   facts: string;
 }>;
+
+/** Selected authority generation carried by host state writes. */
+export type DshSelectedGeneration = { storeId: string; epoch: number };

@@ -4,8 +4,8 @@ import { EventEmitter } from "node:events";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { deliveryTreeCheck, deliveryTreeCheckWithPlatform, retentionDecision, type CheckoutBaseline, type CheckoutPath, type DeliveryTreeInput, type RetentionFacts } from "../src/domains/workflow/delivery-check.js";
-import { runWithDeliveryCommandBoundary, type DeliveryCommandBoundary, type DeliveryCommandSpawn } from "../src/domains/workflow/delivery-command-boundary.js";
+import { deliveryTreeCheck, deliveryTreeCheckWithPlatform, retentionDecision, type CheckoutBaseline, type CheckoutPath, type DeliveryTreeInput, type RetentionFacts } from "../src/domains/run/delivery-check.js";
+import { runWithDeliveryCommandBoundary, type DeliveryCommandBoundary, type DeliveryCommandSpawn } from "../src/domains/run/delivery-command-boundary.js";
 import type { GateResult } from "../src/kernel/core.js";
 
 const GIT_IDENTITY = "-c user.email=fixture@example.invalid -c user.name=fixture";
@@ -41,19 +41,19 @@ function worktreeCount(repo: string): number {
   return git(["worktree", "list", "--porcelain"], repo).split("\n").filter((line) => line.startsWith("worktree ")).length;
 }
 
-// see packages/engine/src/domains/workflow/delivery-check.ts (checkoutRetentionBlocker)
+// see packages/engine/src/domains/run/delivery-check.ts (checkoutRetentionBlocker)
 function forceCleanup(repo: string, checkout: string): void {
   const parent = dirname(checkout);
   try {
     try { execFileSync("git", ["-C", repo, "worktree", "unlock", checkout], { stdio: ["ignore", "ignore", "ignore"] }); } catch {}
     execFileSync("git", ["-C", repo, "worktree", "remove", "--force", checkout]);
   } finally {
-    // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+    // see packages/engine/src/domains/run/delivery-check.ts (deliveryTreeCheck)
     rmSync(parent, { recursive: true, force: true });
   }
 }
 
-// see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+// see packages/engine/src/domains/run/delivery-check.ts (deliveryTreeCheck)
 function recordCheckoutOnAdd(root: string): string {
   return `if [ "$3" = "worktree" ] && [ "$4" = "add" ]; then printf '%s' "$6" > ${JSON.stringify(join(root, "checkout-path"))}; fi\n`;
 }
@@ -97,7 +97,7 @@ function fakeGit(root: string, body: string): string {
   return wrapper;
 }
 
-// see packages/engine/src/domains/workflow/delivery-check.ts (captureCheckoutBaseline)
+// see packages/engine/src/domains/run/delivery-check.ts (captureCheckoutBaseline)
 function fakeGitAfterAdd(root: string, name: string, body: string): string {
   const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
   const wrapper = join(root, name);
@@ -511,7 +511,7 @@ describe("deliveryTreeCheck", () => {
       expect(readFileSync(join(checkout, "kept.txt"), "utf8")).toContain("keep");
       expect(worktreeCount(repo)).toBe(2);
       expect(existsSync(marker)).toBe(false);
-      // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+      // see packages/engine/src/domains/run/delivery-check.ts (deliveryTreeCheck)
       const inspectStatus = cleanup.fix.indexOf("status --porcelain");
       const inspectCommits = cleanup.fix.indexOf("HEAD --not --branches --tags --remotes");
       const durableRef = cleanup.fix.indexOf("switch -c <name>");
@@ -536,7 +536,7 @@ describe("deliveryTreeCheck", () => {
       const result = await deliveryTreeCheck(input(repo, "echo unique > unique.txt && git add unique.txt && git commit -q -m unique"), { gitPath: listFailGit(root) });
       const checkout = assertPreserved(repo, result);
       track(checkout);
-      // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+      // see packages/engine/src/domains/run/delivery-check.ts (deliveryTreeCheck)
       const inspect = /git -C '[^']+' log --oneline HEAD --not --branches --tags --remotes/.exec(result.violations[0]!.fix)?.[0];
       expect(inspect).toBeDefined();
       expect(execFileSync("sh", ["-c", inspect!], { encoding: "utf8" })).toContain("unique");
@@ -552,7 +552,7 @@ describe("deliveryTreeCheck", () => {
         const checkout = assertPreserved(repo, result);
         track(checkout);
         const fix = result.violations[0]!.fix;
-        // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+        // see packages/engine/src/domains/run/delivery-check.ts (deliveryTreeCheck)
         const switchToBranch = /git -C '[^']+' switch -c <name>/.exec(fix)?.[0];
         const stage = /git -C '[^']+' add -A/.exec(fix)?.[0];
         const commitWork = /git -C '[^']+' commit -m '<message>'/.exec(fix)?.[0];
@@ -581,7 +581,7 @@ describe("deliveryTreeCheck", () => {
       const checkout = assertPreserved(repo, result);
       track(checkout);
       const fix = result.violations[0]!.fix;
-      // see packages/engine/src/domains/workflow/delivery-check.ts (deliveryTreeCheck)
+      // see packages/engine/src/domains/run/delivery-check.ts (deliveryTreeCheck)
       expect(git(["-C", checkout, "status", "--porcelain"])).toBe("");
       const inspect = /git -C '[^']+' status --porcelain --ignored/.exec(fix)?.[0];
       expect(inspect).toBeDefined();
@@ -780,7 +780,7 @@ describe("deliveryTreeCheck", () => {
   }, { timeout: 30_000 });
 });
 
-// see packages/engine/src/domains/workflow/delivery-check.ts (retentionDecision)
+// see packages/engine/src/domains/run/delivery-check.ts (retentionDecision)
 describe("retention decision counterfactuals", () => {
   const clean: CheckoutBaseline = { entries: new Map(), detail: "" };
   const facts = (overrides: Partial<RetentionFacts> = {}): RetentionFacts => ({
@@ -823,7 +823,7 @@ describe("retention decision counterfactuals", () => {
   });
 });
 
-// see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability)
+// see packages/engine/src/domains/run/delivery-check.ts (postCleanReachability)
 describe("delivery cleanup budget", () => {
   const withProbeTimeout = async <T>(ms: string, run: () => Promise<T>): Promise<T> => {
     const previous = process.env.MSTAR_GIT_PROBE_TIMEOUT_MS;
@@ -878,7 +878,7 @@ describe("delivery cleanup budget", () => {
   });
 });
 
-// see packages/engine/src/domains/workflow/delivery-check.ts (postCleanReachability)
+// see packages/engine/src/domains/run/delivery-check.ts (postCleanReachability)
 describe("post-clean unreachable commits", () => {
   test.each([
     ["a commit the run made and reset away retains the checkout", `git ${GIT_IDENTITY} commit --allow-empty -q -m hidden && git reset --hard -q HEAD~1`],
@@ -905,7 +905,7 @@ describe("post-clean unreachable commits", () => {
   });
 });
 
-// see packages/engine/src/domains/workflow/delivery-check.ts (runDeliveryTreeCheck)
+// see packages/engine/src/domains/run/delivery-check.ts (runDeliveryTreeCheck)
 describe("command failure after successful cleanup", () => {
   test("a nonzero testCommand remains worktree.delivery.failed with the checkout removed", async () => {
     await withRepo("delivery-tree-red-command-", async ({ repo }) => {
@@ -919,7 +919,7 @@ describe("command failure after successful cleanup", () => {
   });
 });
 
-// see packages/engine/src/domains/workflow/delivery-check.ts (readHeadReflog)
+// see packages/engine/src/domains/run/delivery-check.ts (readHeadReflog)
 describe("checkout reflog evidence", () => {
   test("a sibling worktree's dangling commit created during the probe does not retain this clean checkout", async () => {
     await withRepo("delivery-tree-sibling-dangling-", async ({ root, repo }) => {

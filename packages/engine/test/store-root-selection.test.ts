@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listDocuments } from "../src/kernel/documents.js";
-import { resolveProcessHarnessDir } from "../src/domains/workflow/coordination.js";
-import { readExecutionState } from "../src/domains/workflow/execution-store.js";
-import { ensureCollaborationAuthority } from "../src/application/store-activation.js";
-import { initializeStore, openStore, type StoreContext } from "../src/kernel/store-db.js";
+import { resolveProcessHarnessDir } from "../src/domains/run/coordination.js";
+import { readExecutionState } from "../src/domains/run/execution-store.js";
+import { ensureCollaborationAuthority } from "../src/domains/collaboration/collaboration-authority.js";
+import { initializeStore, openStore, type StoreContext } from "../src/kernel/sqlite-runtime.js";
 import { planFrontMatter } from "../src/plan-frontmatter.test-support.js";
 
 const roots: string[] = [];

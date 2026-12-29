@@ -44,10 +44,8 @@ import { skillWriteIntentListener } from './gates/skill-lint.ts'
 import type { SkillLintAdvisory } from './gates/skill-lint.ts'
 import { seamWriteIntentListener } from './gates/seams.ts'
 import type { SeamId, SeamLintAdvisory } from './gates/seams.ts'
-import { registerNativeCommandTools } from './gates/native-commands.ts'
 import { leafSeatToolListener, registerLeafSeatShellEnv } from './gates/leaf-seat.ts'
 import { DshHostAdapter } from './gates/adapter.ts'
-import { resolveExecutionLedgerTarget } from './gates/workflow-selection.ts'
 import { DISPATCH_LOGGER } from './gates/dispatch.ts'
 import { preExecuteListener } from './gates/dispatch-listener.ts'
 import type { DispatchGateAdvisory } from './gates/dispatch.ts'
@@ -67,11 +65,6 @@ import {
   runWithDispatchCall,
   setRolePersonaLogger,
 } from './gates/role-persona.ts'
-import {
-  WORKFLOW_LEDGER_LOGGER,
-  registerWorkflowLedger,
-  setWorkflowLedgerLogger,
-} from './gates/workflow-ledger.ts'
 import {
   GOAL_BRIDGE_LOGGER,
   registerGoalBridge,
@@ -98,16 +91,6 @@ import {
   registerHarnessPrompt,
   setHarnessPromptLogger,
 } from './gates/system-prompt.ts'
-import {
-  EXECUTION_BINDING_ROOTS_LOGGER,
-  beginExecutionBindingRootStoreOpening,
-  endExecutionBindingRootStoreOpening,
-  executionBindingRootsDomain,
-  executionBindingRootStoreOf,
-  installExecutionBindingRootStore,
-  setExecutionBindingRootsLogger,
-} from './gates/execution-binding-roots-domain.ts'
-import { warnExecutionBindingRootStoreUnavailable } from './gates/execution-binding-roots.ts'
 
 export { DshMstar } from './service.ts'
 export type { DshMstarOptions } from './service.ts'
@@ -409,14 +392,6 @@ export function apply(ctx: Context, config: Config): void {
   // Subagent-catalog join (live half) — apply-scoped call window; see docs/knowledge/architecture-patterns/dsh-agent-flow-ledger.md.
   registerSubagentCatalogListener(ctx, pairing)
 
-  // Workflow-ledger session-event consumer — cold scan + live firehose; see docs/knowledge/architecture-patterns/dsh-session-events-ledger-consumption.md.
-  setWorkflowLedgerLogger((level, message) => {
-    const logger = ctx.logger(WORKFLOW_LEDGER_LOGGER)
-    if (level === 'warn') logger.warn(message)
-    else logger.debug(message)
-  })
-  registerWorkflowLedger(ctx, resolver, adapter.workflowAskCache, resolveExecutionLedgerTarget)
-
   // Goal bridge — observe-only blocked-goal advisory; see docs/knowledge/architecture-patterns/dsh-goal-planmode-bridges.md.
   setGoalBridgeLogger((level, message) => {
     const logger = ctx.logger(GOAL_BRIDGE_LOGGER)
@@ -556,78 +531,7 @@ export function apply(ctx: Context, config: Config): void {
   // Sidebar thin mount — starts or reuses the embedded workbench listener; see packages/dsh/src/panel/view-mount-endpoint.ts.
   installViewMountEndpoint(ctx, { resolver, bootHarnessDir })
 
-  // The dsh-native tool surface — two tools, registered and HMR-disposed in
-  // the module: `mstar_plan_bind` (producer of the dsh durable execution
-  // binding + its adoption receipt, which the MCP bind cannot write) and
-  // `mstar_execution_clear` (no shared command). Every other command is an
-  // action of the shared MCP connection.
-  // see packages/dsh/README.md (Native command surface)
-  registerNativeCommandTools(ctx, resolver)
-
   // Leaf-seat shell signal (#548): export `DSH_MSTAR_LEAF_SEAT=1` on leaf shell-tool executions; see packages/dsh/README.md.
   registerLeafSeatShellEnv(ctx)
 
-  // Durable adopted control root — optional storage-domain seam, survive restart; see docs/knowledge/architecture-patterns/durable-overlay-persistence-seam.md.
-  const warnExecutionBindingRoots = (message: string): void => {
-    try {
-      ctx.logger(EXECUTION_BINDING_ROOTS_LOGGER).warn(message)
-    } catch {}
-  }
-  setExecutionBindingRootsLogger(warnExecutionBindingRoots)
-  ctx.inject(['storageDomain'], async (storageCtx) => {
-    const activation = beginExecutionBindingRootStoreOpening()
-    const releaseActivation = (): void => endExecutionBindingRootStoreOpening(activation)
-    try {
-      storageCtx.effect(() => releaseActivation, 'mstar:execution-binding-roots pending open')
-      ctx.effect(() => releaseActivation, 'mstar:execution-binding-roots pending open (row teardown)')
-    } catch {
-      releaseActivation()
-      return
-    }
-    let domain: Awaited<ReturnType<typeof storageCtx.storageDomain.open>>
-    try {
-      domain = await storageCtx.storageDomain.open(executionBindingRootsDomain)
-    } catch (error) {
-      releaseActivation()
-      warnExecutionBindingRootStoreUnavailable(
-        `durable adopted control root unavailable: open refused (${causeOf(error)}) — the selected control root stays a per-process receipt; restart so the next apply can open the domain once the refused name (an \`already-open\` holder) is released, then a resume re-bind carrying the original session reference records it durably`,
-      )
-      return
-    }
-    releaseActivation()
-    let uninstall: () => void
-    try {
-      uninstall = installExecutionBindingRootStore(executionBindingRootStoreOf(domain))
-    } catch (error) {
-      warnExecutionBindingRootStoreUnavailable(
-        `durable adopted control root unavailable: install failed (${causeOf(error)}) — the selected control root stays a per-process receipt; restart so the next apply retries the install, then a resume re-bind carrying the original session reference records it durably`,
-      )
-      try {
-        await domain.close()
-      } catch (closeError) {
-        warnExecutionBindingRoots(`durable adopted control root store close failed after a failed install (${causeOf(closeError)})`)
-      }
-      return
-    }
-    try {
-      storageCtx.effect(() => async () => {
-        uninstall()
-        try {
-          await domain.close()
-        } catch (error) {
-          warnExecutionBindingRoots(`durable adopted control root store close failed during disposal (${causeOf(error)})`)
-        }
-      }, 'mstar:execution-binding-roots durable store')
-    } catch (error) {
-      uninstall()
-      warnExecutionBindingRootStoreUnavailable(
-        `durable adopted control root store discarded: its apply fiber was already disposed when open resolved (${causeOf(error)}) — the late handle is uninstalled and is being closed; the next apply may re-open the domain`,
-      )
-      try {
-        await domain.close()
-      } catch (closeError) {
-        warnExecutionBindingRoots(`durable adopted control root store close failed after a disposed apply (${causeOf(closeError)})`)
-      }
-    }
-  })
 }

@@ -36,7 +36,6 @@ function cliOnlyRefusal(id: string, cli: string, recovery: string, reason?: stri
 
 /** Every CLI-only command: its verbatim CLI spelling and the refusal a transport that cannot carry it publishes. */
 export const CLI_ONLY_COMMANDS: Readonly<Record<string, Readonly<{ cli: string; refusal: () => CommandEnvelope<never> }>>> = {
-  "store.init": { cli: "mstar store init", refusal: () => cliOnlyRefusal("store.init", "mstar store init", "Run mstar store init from a shell; store-level commands stay off an MCP connection.") },
   "store.upgrade": { cli: "mstar store upgrade", refusal: () => cliOnlyRefusal("store.upgrade", "mstar store upgrade", "Run mstar store upgrade --operator <name> from a shell; store-level commands stay off an MCP connection.") },
   "store.backup": { cli: "mstar store backup", refusal: () => cliOnlyRefusal("store.backup", "mstar store backup", "Run mstar store backup from a shell; store-level commands stay off an MCP connection.") },
   "store.collaboration.restore": { cli: "mstar store collaboration restore", refusal: () => cliOnlyRefusal("store.collaboration.restore", "mstar store collaboration restore", "Run mstar store collaboration restore --harness <path> --backup <path> --operator <name> --attestation <absolute-json> from a shell; store-level commands stay off an MCP connection.") },

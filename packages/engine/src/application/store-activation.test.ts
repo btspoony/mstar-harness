@@ -11,15 +11,12 @@ import { initializeCollaborationStore, mintIssueRef, readCollaborationStage, wit
 import {
   ACTIVATION_PROTOCOL_VERSION,
   backupRepositoryStores,
-  backupStore,
   ensureCollaborationAuthority,
   restoreCollaborationBackup,
   type ActivationAttestation,
   type RepositoryBackupReceipt,
-  inspectBackupCopy,
-  type BackupReceipt,
-} from "./store-activation.js";
-import { initializeStore, type StoreContext } from "../kernel/store-db.js";
+} from "../domains/collaboration/collaboration-authority.js";
+import type { StoreContext } from "../kernel/contracts.js";
 
 const roots: string[] = [];
 
@@ -32,63 +29,6 @@ function harness(): StoreContext {
   roots.push(root);
   return { harnessDir: root };
 }
-
-async function fresh(context: StoreContext): Promise<void> {
-  const handle = await initializeStore(context);
-  handle.close();
-}
-
-function backupPath(context: StoreContext, name = "point.db"): string {
-  return join(context.harnessDir, "archived", name);
-}
-
-async function receiptOf(context: StoreContext): Promise<BackupReceipt> {
-  return backupStore(context, { out: backupPath(context) });
-}
-
-describe("execution recovery points on the base schema", () => {
-  test("a backup carries the identity, schema and execution state", async () => {
-    const context = harness();
-    await fresh(context);
-    const receipt = await receiptOf(context);
-    expect(receipt.storeId).toBeString();
-    expect(receipt.epoch).toBe(1);
-    expect(receipt.schemaVersion).toBe(1);
-    expect(receipt.authorityState).toBe("active");
-    expect(receipt.execution?.protocolVersion).toBe(1);
-    expect(receipt.execution?.authorityState).toBe("active");
-    expect(receipt.counts).toEqual({ workflows: 0, plans: 0, operations: 0, sessions: 0 });
-
-    const copy = await inspectBackupCopy(receipt.backupPath);
-    expect(copy.storeId).toBe(receipt.storeId);
-    expect(copy.execution?.authorityState).toBe("active");
-    expect(copy.schemaVersion).toBe(1);
-  });
-
-  test("a backup refuses an existing destination", async () => {
-    const context = harness();
-    await fresh(context);
-    await receiptOf(context);
-    await expect(backupStore(context, { out: backupPath(context) })).rejects.toMatchObject({
-      code: "store.activation-stale",
-    });
-  });
-
-  test("a copy from the retired generation is not a recovery point", async () => {
-    const context = harness();
-    await fresh(context);
-    const receipt = await receiptOf(context);
-    const retired = join(context.harnessDir, "archived", "retired.db");
-    copyFileSync(receipt.backupPath, retired);
-    const db = new DatabaseSync(retired);
-    try {
-      db.prepare("update schema_version set name = 'issue-core' where version = 1").run();
-    } finally {
-      db.close();
-    }
-    await expect(inspectBackupCopy(retired)).rejects.toMatchObject({ code: "store.activation-stale" });
-  }, 10_000);
-});
 
 const FIXTURE_ROOT = mkdtempSync(join(tmpdir(), "mstar-activation-flow-"));
 const LANE_HOME = join(FIXTURE_ROOT, "lane-home");
@@ -184,7 +124,6 @@ async function pairFixture(name: string): Promise<{ context: StoreContext; locat
   const harness = join(checkout, ".mstar");
   mkdirSync(harness, { recursive: true });
   const context: StoreContext = { harnessDir: harness, checkoutRoot: checkout };
-  await fresh(context);
   await ensureCollaborationAuthority(context);
   const location = resolveCollaborationLocation(context);
   await withCollaborationWrite(context, ({ db }) => {

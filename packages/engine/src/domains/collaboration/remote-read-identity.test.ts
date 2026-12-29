@@ -8,7 +8,7 @@ import { resolveCollaborationLocation } from "../../kernel/collaboration-identit
 import { bindRemoteAuthority, ingestRemoteObservation } from "./collaboration-remote.js";
 import { openRemoteReadView, remoteIssuePage, remoteMilestones } from "./collaboration-remote-read.js";
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../../remote-scope.fixture.js";
-import type { StoreContext } from "../../kernel/store-db.js";
+import type { StoreContext } from "../../kernel/contracts.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-remote-read-identity-"));
 

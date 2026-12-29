@@ -12,7 +12,7 @@ import {
  parseAssignmentFieldsFromFrontmatter,
  readAssignmentSource,
  resolveRepoEnforcement,
-} from "@mstar-harness/engine/workflow";
+} from "@mstar-harness/engine/run";
 
 import { defaultStatusLogger, type StatusLogger } from "../log";
 

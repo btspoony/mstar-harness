@@ -13,7 +13,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { join } from "node:path";
-import { legacyAssignmentShape, parseAssignmentFields } from "@mstar-harness/engine/workflow";
+import { legacyAssignmentShape, parseAssignmentFields } from "-harness/engine/run";
 
 const SCRIPT = join(import.meta.dir, "..", "packages", "dsh", "workflows", "mstar-audit-fanout.js");
 

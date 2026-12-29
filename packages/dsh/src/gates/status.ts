@@ -21,16 +21,16 @@ import { type Context } from '@deepseek-ai/cordis'
 import {
   probeCollaborationAuthority,
   readJson,
-  resolveWorkflowDir,
+  resolveRunsDir,
   WORKFLOW_SNAPSHOT_FILE,
 } from '@mstar-harness/engine/kernel'
-import { validateStatus, validateWorkflowSnapshot } from '@mstar-harness/engine/workflow'
+import { validateStatus, validateWorkflowSnapshot } from '@mstar-harness/engine/run'
+import { evaluateHostWriteGate } from '@mstar-harness/engine/run'
 import { findingsCleanupGate } from '@mstar-harness/engine/collaboration'
 import type { GateResult, StatusV2Doc, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { FsTarget, FsVersion, FsWriteIntent } from '@deepseek-ai/dsh-fs'
 import { STATUS_FILE, asRecord, formatViolation, runContentBlindIntentGate, HarnessResolver, actorAgentOf, resolveSeamHard } from './_shared.ts'
 import type { Config } from './_shared.ts'
-import { storeAuthorityRefusals } from './store-authority.ts'
 import type { DshHostAdapter } from './adapter.ts'
 const LOGGER_NAME = 'mstar/status-gate'
 /**
@@ -101,13 +101,13 @@ export function harnessDocKindOfTarget(harnessDir: string, targetPath: string): 
   if (name !== STATUS_FILE && name !== WORKFLOW_SNAPSHOT_FILE) return null
   const rel = relative(harnessDir, resolved)
   if (name === STATUS_FILE && rel === STATUS_FILE) return 'status'
-  let workflowDir: string
+  let runsDir: string
   try {
-    workflowDir = resolveWorkflowDir(harnessDir, { harnessDir })
+    runsDir = resolveRunsDir(harnessDir, { harnessDir })
   } catch {
-    workflowDir = join(harnessDir, 'workflows')
+    runsDir = join(harnessDir, 'runs')
   }
-  if (name === WORKFLOW_SNAPSHOT_FILE && /^[^/]+\/snapshot\.json$/.test(relative(workflowDir, resolved))) return 'snapshot'
+  if (name === WORKFLOW_SNAPSHOT_FILE && /^[^/]+\/snapshot\.json$/.test(relative(runsDir, resolved))) return 'snapshot'
   return null
 }
 
@@ -341,11 +341,8 @@ async function gateStatusIntent(
     if (harnessDir === null) return
     const kind = harnessDocKindOfTarget(harnessDir, target.displayPath)
     // see docs/specs/architecture/store-authority.md § Read/write refusal surface.
-    const authorityRefusals = await storeAuthorityRefusals({
-      resolvedHarnessDir: harnessDir,
-      directKind: kind,
-      rawPath: target.displayPath,
-    })
+    const decision = await evaluateHostWriteGate({ tool: 'write', targets: [{ path: target.displayPath }] })
+    const authorityRefusals = decision.blocked ? [...decision.violations] : []
     if (authorityRefusals.length > 0) {
       const hard = resolveSeamHard(harnessDir, config)
       ctx.logger(LOGGER_NAME).error(

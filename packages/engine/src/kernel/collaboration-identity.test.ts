@@ -27,7 +27,7 @@ import {
   withCollaborationWrite,
 } from "./collaboration-store.js";
 import { parseMstarc } from "./mstarc.js";
-import { ensureCollaborationAuthority } from "../application/store-activation.js";
+import { ensureCollaborationAuthority } from "../domains/collaboration/collaboration-authority.js";
 
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "mstar-collab-identity-")));
 const HOME = join(ROOT, "home");

@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
 import { assertKnowledgeDocumentCompleteness } from "./compound.js";
-import type { StoreContext } from "../../kernel/store-db.js";
+import type { StoreContext } from "../../kernel/contracts.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-knowledge-corpus-"));
 

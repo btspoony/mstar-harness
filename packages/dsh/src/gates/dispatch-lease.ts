@@ -14,9 +14,9 @@
 import {
   assignmentBranchFormsOf,
   parseAssignmentFieldsFromFrontmatter,
-} from '@mstar-harness/engine/workflow'
+} from '@mstar-harness/engine/run'
 import type { FrontmatterEntry, ValidationResult } from '@mstar-harness/engine/kernel'
-import type { AssignmentSourceResult } from '@mstar-harness/engine/workflow'
+import type { AssignmentSourceResult } from '@mstar-harness/engine/run'
 import { resolve } from 'node:path'
 import { asRecord } from './_shared.ts'
 import { activeRowsOf, readExecutionWorkflowSource } from './workflow-selection.ts'

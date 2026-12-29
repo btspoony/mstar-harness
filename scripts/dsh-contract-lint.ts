@@ -26,7 +26,7 @@
  *
  * Authority rule: the label sets and the carrier map are read from their owning
  * source, never restated here. The engine symbols are imported from the source
- * entry (`../packages/engine/src/domains/workflow/index.ts`), the same convention
+ * entry (`../packages/engine/src/domains/run/index.ts`), the same convention
  * `scripts/drift-lint.ts` uses: the package export resolves to the gitignored
  * `dist` build, which a fresh checkout has not built yet. The dsh carrier map
  * cannot be imported at all (`packages/dsh/package.json` exports no `./src/*`
@@ -60,7 +60,7 @@ import {
   legacyFormatViolation,
   parseAssignmentFields,
   validateAssignmentFields,
-} from "../packages/engine/src/domains/workflow/index.ts";
+} from "../packages/engine/src/domains/run/index.ts";
 
 /** The dsh host documents the gates read (relative to the repo root). */
 export const DOCS = [
@@ -101,7 +101,7 @@ export type Doc = { rel: string; text: string };
 
 /**
  * Engine field codes carrying the bounding contract, mapped to their label
- * names and accepted forms. see packages/engine/src/domains/workflow/index.ts
+ * names and accepted forms. see packages/engine/src/domains/run/index.ts
  */
 const BOUNDING_CODES: Record<string, { label: string; labels: readonly string[] }> = {
   "assignment.field.budget-missing": { label: "Budget", labels: BUDGET_LABELS },

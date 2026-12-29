@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { resolveCollaborationLocation } from "../../kernel/collaboration-identity.js";
-import { initializeStore, type StoreContext } from "../../kernel/store-db.js";
-import { ensureCollaborationAuthority } from "../../application/store-activation.js";
+import type { StoreContext } from "../../kernel/contracts.js";
+import { ensureCollaborationAuthority } from "../collaboration/collaboration-authority.js";
 import {
   IssueError,
   assertIssueWriteSeat,
@@ -88,8 +88,6 @@ beforeAll(async () => {
     `[collaboration]\nmode=local\nrepo_id=fixture-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`,
   );
   mkdirSync(context.harnessDir, { recursive: true });
-  const store = await initializeStore(context);
-  store.close();
   await ensureCollaborationAuthority(context);
   const milestone = await addMilestone(
     context,

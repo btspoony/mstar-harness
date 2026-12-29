@@ -5,13 +5,13 @@ import {
   assignmentFrontmatterEntries,
   composeDispatchGate,
   parseAssignmentFieldsFromFrontmatter,
-} from '@mstar-harness/engine/workflow'
+} from '@mstar-harness/engine/run'
 import type {
   DocumentFrontmatterError,
   FrontmatterEntry,
   ValidationResult,
 } from '@mstar-harness/engine/kernel'
-import type { AssignmentSourceResult } from '@mstar-harness/engine/workflow'
+import type { AssignmentSourceResult } from '@mstar-harness/engine/run'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import {
   asRecord,

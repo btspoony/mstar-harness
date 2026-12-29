@@ -143,7 +143,7 @@
  * skipped, and an unreadable file becomes one named row.
  * 17. skills corpus — verify verdicts parity (`checkVerifyVerdictsParity`):
  * imports `VERIFICATION_VERDICTS` directly from
- * `packages/engine/src/domains/workflow/verification.ts` and verifies every
+ * `packages/engine/src/domains/run/verification.ts` and verifies every
  * verdict token appears in the four core verification skills.
  * 18. docs parity — `orche` carrier parity (`checkOrcheCarrierParity`):
  * parses `## <Carrier>` headings from `skills/orche/references/carriers.md`
@@ -237,7 +237,7 @@ import {
 } from "../packages/engine/src/domains/lint/index.ts";
 import type { ParagraphAnchoringResult } from "../packages/engine/src/domains/lint/index.ts";
 import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index.ts";
-import { VERIFICATION_CADENCES, VERIFICATION_VERDICTS } from "../packages/engine/src/domains/workflow/verification.ts";
+import { VERIFICATION_CADENCES, VERIFICATION_VERDICTS } from "../packages/engine/src/domains/run/verification.ts";
 import { CANONICAL_ROLE_IDS, DISPATCH_MATRIX } from "../packages/engine/src/kernel/contracts.ts";
 
 /** see packages/engine/src/domains/lint/markdown-links.ts `checkMarkdownLinks` — this
@@ -2702,7 +2702,7 @@ export function checkVerifyVerdictsParity(
       failures.push(
         `Guard 17 verify-verdicts-parity: ${rel} omits VERIFICATION_VERDICTS token(s) ${missing
           .map((verdict) => `"${verdict}"`)
-          .join(", ")} - add the missing verdict(s) to match packages/engine/src/domains/workflow/verification.ts`,
+          .join(", ")} - add the missing verdict(s) to match packages/engine/src/domains/run/verification.ts`,
       );
     }
   }
@@ -2714,7 +2714,7 @@ export function checkVerifyVerdictsParity(
       failures.push(
         `Guard 17 verify-verdicts-parity: ${rel} omits VERIFICATION_CADENCES token(s) ${missing
           .map((cadence) => `"${cadence}"`)
-          .join(", ")} - add the missing cadence(s) to match packages/engine/src/domains/workflow/verification.ts`,
+          .join(", ")} - add the missing cadence(s) to match packages/engine/src/domains/run/verification.ts`,
       );
     }
   }

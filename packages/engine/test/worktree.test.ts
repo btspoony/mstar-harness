@@ -15,7 +15,7 @@ import {
   readMainWorktree,
   workflowEntryPreDispatchCheck,
   type MainWorktreeInfo,
-} from "../src/domains/workflow/worktree.js";
+} from "../src/domains/run/worktree.js";
 
 function withRoot<T>(prefix: string, fn: (root: string) => T): T {
   const root = mkdtempSync(join(tmpdir(), prefix));

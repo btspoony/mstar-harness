@@ -17,7 +17,7 @@ import {
 import {
   VerificationError,
   withExclusiveFileLock,
-} from "../src/domains/workflow/verification-shared.js";
+} from "../src/domains/run/verification-shared.js";
 
 const TEMP_DIRS: string[] = [];
 

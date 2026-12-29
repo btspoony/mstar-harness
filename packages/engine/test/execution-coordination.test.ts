@@ -22,7 +22,7 @@ import {
   type CoordinationOperation,
   type ExecutionPlanCall,
 } from "../src/application/execution-coordination.js";
-import { verifyGitInputPin } from "../src/domains/workflow/git-input-pin.js";
+import { verifyGitInputPin } from "../src/domains/run/git-input-pin.js";
 import { captureIssue, getIssue, type CaptureInput } from "../src/application/issue-use-cases.js";
 import {
   bindExecutionSession,
@@ -38,10 +38,10 @@ import {
   type ExecutionSessionRef,
   type ExecutionState,
   type ExecutionToken,
-} from "../src/domains/workflow/execution-store.js";
-import { initializeStore, openStore, storeDbPath, type StoreContext, type StoreDb } from "../src/kernel/store-db.js";
-import type { WorkflowEntry } from "../src/domains/workflow/status.js";
-import type { WorkflowSnapshot } from "../src/domains/workflow/workflow.js";
+} from "../src/domains/run/execution-store.js";
+import { initializeStore, openStore, storeDbPath, type StoreContext, type StoreDb } from "../src/kernel/sqlite-runtime.js";
+import type { WorkflowEntry } from "../src/domains/run/status.js";
+import type { WorkflowSnapshot } from "../src/domains/run/workflow.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-execution-coordination-"));
 afterAll(() => {

@@ -21,7 +21,7 @@ import { existsSync, readdirSync, type Dirent } from "node:fs";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
 import type { GateResult, ValidationResult } from "../../kernel/core.js";
 import { DocumentError, getDocument, listDocuments, type DocumentFailure } from "../../kernel/documents.js";
-import type { StoreContext } from "../../kernel/store-db.js";
+import type { StoreContext } from "../../kernel/contracts.js";
 
 function violation(severity: ValidationResult["severity"], code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };

@@ -349,7 +349,7 @@ describe("engine subpath domain isolation", () => {
       'await import("@mstar-harness/engine/workflow");',
     );
     expect(workflowResult.exitCode, `stderr:\n${workflowResult.stderr}\nstdout:\n${workflowResult.stdout}`).toBe(0);
-    expect(workflowResult.loadedDistFiles).toContain("domains/workflow/index.js");
+    expect(workflowResult.loadedDistFiles).toContain("domains/run/index.js");
 
     const workflowSymbols = [
       "validateCompassFrontmatter",

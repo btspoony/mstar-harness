@@ -207,8 +207,8 @@ function lifecycleStep(state: WorkflowLifecycleStatus, intent: RecoveryIntent, l
  */
 const REPAIRABLE_STATES = ["running", "paused", "failed", "stopped"] as const;
 
-const DELIVERY_SOURCE = "packages/engine/src/domains/workflow/delivery-check.ts";
-const CLEANUP_SOURCE = "packages/engine/src/domains/workflow/cleanup.ts";
+const DELIVERY_SOURCE = "packages/engine/src/domains/run/delivery-check.ts";
+const CLEANUP_SOURCE = "packages/engine/src/domains/run/cleanup.ts";
 const PROCESS_SOURCE = "packages/commands/src/families/process.ts";
 
 /**
@@ -218,7 +218,7 @@ const PROCESS_SOURCE = "packages/commands/src/families/process.ts";
  * cleanup-failed, env-unresolved, platform-unsupported, checkout-failed) stays
  * OUTSIDE the declared surface: no fixture can raise it on every runner, so
  * registering it would advertise a row the matrix could never execute.
- * see packages/engine/src/domains/workflow/delivery-check.ts
+ * see packages/engine/src/domains/run/delivery-check.ts
  */
 const DELIVERY_VIOLATIONS = [
   "worktree.delivery.failed",
@@ -318,12 +318,12 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   sharedGuard("store.schema-unsupported", "packages/engine/src/kernel/store-db.ts", "store-schema", "store.fresh-init"),
   // A discard (and the public cleanup that maps to it) on a lifecycle that has
   // not reached a terminal status: finish the lifecycle first, then retry.
-  // see packages/engine/src/domains/workflow/execution-discard.ts (discardRefusal)
-  sharedGuard("workflow.discard-not-terminal", "packages/engine/src/domains/workflow/execution-discard.ts", "discard-precondition", "workflow.close-recover"),
+  // see packages/engine/src/domains/run/execution-discard.ts (discardRefusal)
+  sharedGuard("workflow.discard-not-terminal", "packages/engine/src/domains/run/execution-discard.ts", "discard-precondition", "workflow.close-recover"),
   // The coverage read refused a symlinked, dangling or non-regular target; the
   // repair is a structured engine re-read against the trusted retained ledger.
-  // see packages/engine/src/domains/workflow/execution-ledgers.ts (readLedgerBytes)
-  sharedGuard("execution-ledgers.target-untrusted", "packages/engine/src/domains/workflow/execution-ledgers.ts", "ledger-target", "ledger.coverage-recover"),
+  // see packages/engine/src/domains/run/execution-ledgers.ts (readLedgerBytes)
+  sharedGuard("execution-ledgers.target-untrusted", "packages/engine/src/domains/run/execution-ledgers.ts", "ledger-target", "ledger.coverage-recover"),
   // The SDD context gate refused an action seam (an artifact target outside the
   // plan's control sddDir, or an sddDir that canonicalizes outside the harness):
   // the repair is the same check with the corrected context/target.
@@ -339,12 +339,12 @@ const SHARED_GUARDS: readonly RefusalRecoveryRegistration[] = [
   sharedGuard("resume.ledger-unreadable", "packages/commands/src/families/process.ts", "ledger-read", "sdd.resume-ledger"),
   // A started boundary while another operation is unsettled: settle the
   // in-flight operation by its own identity, then resume can continue.
-  // see packages/engine/src/domains/workflow/run-resume.ts (resumeCheckpoint)
-  sharedGuard("resume.ambiguous-operation", "packages/engine/src/domains/workflow/run-resume.ts", "in-flight-operation", "sdd.settle-operation"),
-  sharedGuard("verify.manifest-conflict", "packages/engine/src/domains/workflow/verification.ts", "verify-manifest", "verify.manifest-status"),
-  sharedGuard("verify.packet-contaminated", "packages/engine/src/domains/workflow/verification.ts", "verify-packet", "verify.packet-clean"),
-  sharedGuard("verify.attempt-duplicate", "packages/engine/src/domains/workflow/verification.ts", "verify-attempt", "verify.attempt-status"),
-  sharedGuard("verify.recovery-invalid", "packages/engine/src/domains/workflow/verification.ts", "verify-recovery", "verify.resolve-memo-retry"),
+  // see packages/engine/src/domains/run/run-resume.ts (resumeCheckpoint)
+  sharedGuard("resume.ambiguous-operation", "packages/engine/src/domains/run/run-resume.ts", "in-flight-operation", "sdd.settle-operation"),
+  sharedGuard("verify.manifest-conflict", "packages/engine/src/domains/run/verification.ts", "verify-manifest", "verify.manifest-status"),
+  sharedGuard("verify.packet-contaminated", "packages/engine/src/domains/run/verification.ts", "verify-packet", "verify.packet-clean"),
+  sharedGuard("verify.attempt-duplicate", "packages/engine/src/domains/run/verification.ts", "verify-attempt", "verify.attempt-status"),
+  sharedGuard("verify.recovery-invalid", "packages/engine/src/domains/run/verification.ts", "verify-recovery", "verify.resolve-memo-retry"),
   // A recorded comparison whose ends share no history: choose a range whose two
   // ends share history and rerun the same review run.
   // see packages/commands/src/families/review.impl.ts (rangeUsable)
@@ -419,7 +419,7 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
   })),
   {
     // Structurally non-repairable on this platform: guidance-only terminal action.
-    // see packages/engine/src/domains/workflow/delivery-check.ts (platform-unsupported)
+    // see packages/engine/src/domains/run/delivery-check.ts (platform-unsupported)
     code: "worktree.delivery.platform-unsupported",
     family: "delivery-check",
     sources: [DELIVERY_SOURCE],
@@ -464,7 +464,7 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
     // only for a revisable (non-terminal) holder: a failed, stopped or completed
     // lifecycle's protection is not a refusal at all, so no repair is registered
     // for those states and the caller's own retention note stands.
-    // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseProtectivePath)
+    // see packages/engine/src/domains/run/cleanup.ts (REASON.refuseProtectivePath)
     code: "cleanup.refuse.protective-path",
     family: "checkout-lifecycle",
     sources: [CLEANUP_SOURCE],
@@ -476,7 +476,7 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
   {
     // A still-active operation record retains the checkout; the release is the
     // operator's own claim edit, and a closed lifecycle has none.
-    // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseOperationActive)
+    // see packages/engine/src/domains/run/cleanup.ts (REASON.refuseOperationActive)
     code: "cleanup.refuse.operation-active",
     family: "checkout-lifecycle",
     sources: [CLEANUP_SOURCE],
@@ -490,14 +490,14 @@ export const REFUSAL_RECOVERIES: readonly RefusalRecoveryRegistration[] = [
   {
     // A locked checkout is a Git blocker; the cleanup is planned for a REGISTERED
     // lifecycle, and a completed one is unregistered, so four states reach it.
-    // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseLockedWorktree)
+    // see packages/engine/src/domains/run/cleanup.ts (REASON.refuseLockedWorktree)
     code: "cleanup.refuse.locked-worktree",
     family: "checkout-lifecycle",
     sources: [CLEANUP_SOURCE, PROCESS_SOURCE],
     recoveries: REPAIRABLE_STATES.map((state) => lifecycleStep(state, "worktree.unlock-then-cleanup", [state])),
   },
   {
-    // see packages/engine/src/domains/workflow/cleanup.ts (REASON.refuseDirtyWorktree)
+    // see packages/engine/src/domains/run/cleanup.ts (REASON.refuseDirtyWorktree)
     code: "cleanup.refuse.dirty-worktree",
     family: "checkout-lifecycle",
     sources: [CLEANUP_SOURCE, PROCESS_SOURCE],

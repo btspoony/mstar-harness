@@ -21,9 +21,9 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, test } from "bun:test";
 import type { DocumentDetail, DocumentSummary } from "../src/kernel/documents.js";
-import type { GitInputPin, GitInputPinCheck } from "../src/domains/workflow/git-input-pin.js";
+import type { GitInputPin, GitInputPinCheck } from "../src/domains/run/git-input-pin.js";
 import { PLANBOARD_FILE, parsePlanboard, type PlanboardFindings } from "../src/domains/collaboration/planboard.js";
-import type { StoreContext } from "../src/kernel/store-db.js";
+import type { StoreContext } from "../src/kernel/sqlite-runtime.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-authority-e2e-"));
 const HOME_DIR = join(ROOT, "home");
@@ -45,7 +45,7 @@ const GIT_ENV: NodeJS.ProcessEnv = {
 writeFileSync(
   RUNNER,
   `import { getDocument, listDocuments } from ${JSON.stringify(sourceUrl("kernel/documents.ts"))};
-import { freezeGitInputs, verifyGitInputPin } from ${JSON.stringify(sourceUrl("domains/workflow/git-input-pin.ts"))};
+import { freezeGitInputs, verifyGitInputPin } from ${JSON.stringify(sourceUrl("domains/run/git-input-pin.ts"))};
 import { checkPlanboard } from ${JSON.stringify(sourceUrl("domains/collaboration/planboard.ts"))};
 
 const request = JSON.parse(process.argv[2]);
@@ -197,13 +197,13 @@ describe("Git input pins", () => {
     expect(initial.pin.inputs.map((input) => input.path)).toEqual([spec]);
     expect(initial.check).toEqual({ state: "ok" });
 
-    // The pin reads the frozen blob: the working tree and later commits never invalidate it (see packages/engine/src/domains/workflow/git-input-pin.ts).
+    // The pin reads the frozen blob: the working tree and later commits never invalidate it (see packages/engine/src/domains/run/git-input-pin.ts).
     write(root, spec, "# Architecture\n\nThe working tree moved on.\n");
     expect(engine<GitInputPinCheck>({ op: "verify", root, pin: initial.pin })).toEqual({ state: "ok" });
     const next = commitAll(root, "move the spec on");
     expect(engine<GitInputPinCheck>({ op: "verify", root, pin: initial.pin })).toEqual({ state: "ok" });
 
-    // Re-freezing the original admitted commit reproduces the original pin exactly (see packages/engine/src/domains/workflow/git-input-pin.ts).
+    // Re-freezing the original admitted commit reproduces the original pin exactly (see packages/engine/src/domains/run/git-input-pin.ts).
     const refrozen = engine<{ pin: GitInputPin; check: GitInputPinCheck }>({
       op: "freeze",
       root,
@@ -224,7 +224,7 @@ describe("Git input pins", () => {
     expect(advanced.pin.inputs[0]?.sha256).not.toBe(initial.pin.inputs[0]?.sha256);
     expect(advanced.check).toEqual({ state: "ok" });
 
-    // The original commit/path with the later blob's hash must name the changed input (see packages/engine/src/domains/workflow/git-input-pin.ts).
+    // The original commit/path with the later blob's hash must name the changed input (see packages/engine/src/domains/run/git-input-pin.ts).
     const mismatch = engine<GitInputPinCheck>({
       op: "verify",
       root,

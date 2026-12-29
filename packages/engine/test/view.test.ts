@@ -26,7 +26,7 @@ import {
   type ViewRoots,
 } from "../src/domains/view/index.js";
 import { resolveIterationDir, resolveNotesDir } from "../src/kernel/path.js";
-import { initVerification, recordVerification } from "../src/domains/workflow/verification.js";
+import { initVerification, recordVerification } from "../src/domains/run/verification.js";
 
 const tempRoots: string[] = [];
 
@@ -105,7 +105,7 @@ decisions:
 
 const EVIDENCE_MANIFEST = {
   version: 1,
-  workflow_id: "20261222-checkout-verify",
+  run_id: "20261222-checkout-verify",
   plan_id: "20261222-checkout-ui",
   plan_path: ".mstar/plans/20261222-checkout-ui.md",
   verification_surface: "visual+behavioral",
@@ -802,7 +802,7 @@ describe("extractPendingDecisions", () => {
 
     initVerification({
       harnessRoot: harnessDir,
-      workflowId: "wf-zh-memo",
+      runId: "wf-zh-memo",
       goal: "### Goal\n\nKeep mobile checkout button clickable.\n",
       cwd: harnessDir,
       lang: "zh",
@@ -811,7 +811,7 @@ describe("extractPendingDecisions", () => {
     });
     const recorded = recordVerification({
       harnessRoot: harnessDir,
-      workflowId: "wf-zh-memo",
+      runId: "wf-zh-memo",
       cp: "CP1",
       cpSha: "sha-zh-1",
       verdict: "impl-drift",
