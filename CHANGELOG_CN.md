@@ -6,6 +6,43 @@
 
 ## [Unreleased]
 
+## [7.0.0-rc.3] - 2026-12-29
+
+### Breaking
+
+- **纯方法核 `core` 技能层（Clean Cut，无兼容别名）：** `CORE_ENTRY_SKILLS` 收缩为 `mstar-prepare`、`mstar-coding-behavior`、`mstar-verification`、`drt`，9 个 `COMPANION_SKILLS` 原样保留；`orche`、`pm`、`pm-iteration`、`mgr` 与 `mstar-harness-core` 移入 `--level full`（仍可按路径读取）。默认 `core` 暴露 13 个技能；宿主打包、适配器、测试与 smoke 均改为从 `exposedSkillNames` 单一真相源断言 `core` 与 `full`。
+- **CLI-First 默认 0 MCP tools，显式 `--with-mcp` opt-in：** 默认 `init`/`setup` 与默认宿主插件包不再写入 `mcp.json`/`mcpServers` 接线且暴露 0 个 MCP tools；`mstar init --with-mcp` / `mstar setup --with-mcp`（可选 `--mcp-profile runtime|full`，默认 `runtime`；无 `--with-mcp` 时拒绝）才写入宿主启动配置。`mstar mcp` 及其 `runtime` / `full` 工具配置保持完整可用，`packages/omp/src/extensions/mcp-identity.ts` 保留供 opt-in 连接使用，宿主 `doctor` 对默认 0-MCP 安装给出 `--with-mcp` 恢复提示。
+- **模型继承与有界审查预算：** `packages/omp/src/extensions/goal-verification.ts` 在默认配置下绝不切换子代理模型（`prepareSlow` 仅在显式 `true` 时生效），`mstar-verification` 与 `code-reviewer` 明确单轮有界预算、停止规则与默认模型继承，且未放宽任何 skill 预算上限。
+- **文档、ADR 与跟随单：** 刷新 `README.md` / `README_CN.md` / `INSTALL.md` / `docs/commands.md` / `docs/runtime-reference.md`，对齐纯方法核、CLI-First opt-in MCP、Direct Contract + Review-Once、`mstar setup`、`mstar view` 与 `mstar artifact`；修正根更新日志顶部包历史链接为 `packages/opencode-v2/CHANGELOG.md`；Guard 20 installer 白名单加入 `setup`；新增 `docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md`，并归档取代 2026-12-27 MCP core-tool-profile 的默认开启策略。
+- **彻底退役 `qc-specialist` 旧 QC 栈（Clean Cut，无兼容别名）：** 删除 `qcreview.ts` 及其旧 QC 席位导出（`QC_SEAT_IDS`、`QC_REVIEWER_PARAMS`、`selectReview`、`assertDualIdentity`、`executionModeToN`、`assertQcAlignment`），保留 `decideDelegation` 与 `@mstar-harness/engine/review-qc` 对 `MSTAR_REVIEW_V1_PAYLOAD_SCHEMA` 的显式再导出；`prreview.ts`、`prreview-scoring.ts`、`pr-checks.ts`、`audit.ts` 及全部 `mstar review` 命令保持不变，`mstar-inspector` 契约零破坏。
+- **移除退役命令与角色壳：** 删除 `mstar review seats`、`mstar review validate-qc-report` 与 `mstar worktree qc-alignment`；删除 `agents/qc-specialist*.md`、`agy/agents/qc-specialist*.md`、`codex/agents/qc-specialist*.toml` 与 `packages/dsh/workflows/mstar-qc-dual.js`；`retired-agents.ts` 在宿主检查时清理旧 Codex/Agy `qc-specialist` 受管壳，`cursor`/`zcode` smoke 改用 `code-reviewer`，`FAMILY_PURPOSE.review` 同步保留的命令面。
+- **技能语料落地 Direct Contract、Coordination Ledger 与 Strict Review-Once（2A）：** 单轨交付默认 Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → 1 轮有界只读 `verifier` → `Review-Once`，零强制 `store.db` / `plan run` / `sdd workspace` / `pm-acceptance.md` 仪式；`N >= 2` 并发写者、堆叠迭代或跨会话恢复按需触发 Coordination Ledger；有 PR Bot 的仓库写后本地 0 席静态审查且 PR 开启后禁止对 bot 修复 delta 做本地静态重审，无 PR Bot/离线仓库可选一轮统一 `code-reviewer`。
+- **退役 `mstar-review-qc` 技能与 `qc-specialist*` 角色参考，并迁移审查透镜：** 删除 `skills/mstar-review-qc/`、`skills/mstar-roles/references/qc-specialist-shared.md` 与 `skills/mstar-roles/references/qc-specialist/`；将 `deep-review-lenses.md`、`deep-module-vocabulary.md` 与 `overdesign-judge.md` 迁入 `skills/mstar-audit/references/` 并接入 `code-reviewer.md` 与 `pr-review.md`；压缩 `pr-review.md` 释放字符余量且不放宽任何既有 skill 预算上限，从 `TOPIC_SKILLS` 移除 `mstar-review-qc`，重新生成 `capability-declarations.json` 并更新路由 eval。
+- **记录决策与同步文档：** 新增 `docs/adr/implemented/process/2026-12-28-contract-verify-review-once.md`，同步 `docs/runtime-reference.md`、`INSTALL.md` 与 dsh README 双语对。
+
+### Changed
+
+- **Direct Contract 打开 `mstar-prepare` 与 `mstar-verification`：** `mstar-prepare` 不再排除 direct units，并在任何非平凡功能、变更或修复前触发；`mstar-coding-behavior` 与 `mstar-verification` 的触发描述明确实现阶段与实现后验证职责；`pm`、`operating-contract`、`entry-contract` 与 omp 宿主参考要求在首次产品编辑前打开 `mstar-prepare`，并在 commit/PR 前在宿主/会话 `default` 模型上派发 1 轮有界只读 `verifier`——同模型锁定绝不跳过 `verifier`。
+- **未放宽任何技能预算上限：** 全部技能文件仍处于 `scripts/skill-budgets.manifest.json` 上限内。
+- **Scoring V2 单一交付分：** Gate Card 标题与元数据行只展示唯一的 `0–100` 交付分（`## <emoji> Verdict: \`<token>\` · <scorePct> / 100`、`Round N · \`<sha7>\` · Gate <floor>[ passed]`）；移除并排的置信度百分比与元数据中的置信度段，同时 `confidence`、`confidenceTitleTier`、`readTallyConfidence`、`evaluateReviewGate` 保持导出且签名不变。
+- **以克制高分封顶取代 `score × confidence` 硬乘：** `computeDeliveryScore` 通过导出的 `DELIVERY_SUFFICIENCY_CAP_CEILINGS` 将交付分封顶在 `85`（`quick-depth`、`truncated-scopes`、`context-incomplete`、`partial-seat-coverage`）或 `80`（`high-risk-unverified`、`incomplete-verdict`），按 `SCORING_V2_CAP_CODES` 规范顺序填充 `DeliveryScoreResult.caps` 并重算 `band`；`synthesizeReview` 合并交付分与置信度 caps，同时保持 `mstar.review/v1` 信封向后兼容（零 D1 迁移）。
+- **规则版本化与折叠 `Score breakdown`：** `SCORING_V2_SCORE_VERSION` 升级为 `scoring-v2.0-beta.3`，使已存分数可区分交付封顶规则（schema 仍为 `mstar.review/v1`）；折叠明细保留 4 维评分表、审查置信度、校准状态与置信度限制，仅在应用交付封顶的版本且 caps 生效时新增简短说明行 `Delivery score cap: <ceiling> (see confidence limits).`；可达最大长度仍小于 800 字符。
+- 同步更新 PR 审查契约文档（`skills/mstar-audit/references/pr-review.md`、`pr-review-operations.md`）、Scoring V2 ADR 与渲染所有权知识文档，描述单分制 Gate Card。
+
+### Fixed
+
+- **Owner 决策单一事实来源：** 新增权威 decision bundle 契约，规定 frontmatter 问题、CLI 与对话逐项镜像、单项修订号、终态跳过、选项容错和跨轮 Clean Cut。`mstar view decisions --pending` 现在透出 supersession id 与 prior revision；`mstar view decide --supersedes <decisionId>` 记录跨轮 supersession，不改写回执历史。
+- **加固决策提取：** 保留 rationale，从字符串或 label 生成确定性 option id，跳过 resolved/decided/closed/archived 条目，并按 `target_revision` / `revision` 优先级处理单项修订。
+- **统一中文审阅操作：** 按钮、回执历史与界面 chrome 的 `request-changes` 统一为「要求修改」。
+- **修正原型对比与刷新：** 最高 rank 原型保持最新槽位，新 `pN` 原型自动推进，同路径原型在 `mtimeMs` 变化时重载，未变化的 iframe 槽位继续复用。
+- **按轮次隔离审阅状态：** 区分本轮与历史轮次的回执、Quick Notes、草稿和 Review Pins；本轮无 authored decisions 时，退役的 `request-changes` 回执不再锁住 packet 状态，`Copy for orche` 排除历史轮次批注。
+- **工作台读取最新状态：** `?refresh=1` 使 packet 缓存失效，watcher 健康状态在 `fs.watch` 失败后回退到目录读取，对比标签反映实际原型槽位，frontmatter 决策数组渲染为简洁摘要。
+- **未上调任何既有技能预算：** 新增 decision-bundle 参考使用独立 manifest 条目。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.0.0-rc.3**。
+
 ## [7.0.0-rc.2] - 2026-12-28
 
 ### Breaking
