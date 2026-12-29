@@ -6,10 +6,8 @@ Use with the owning report; adds no new report or evidence file.
 
 Retain per scenario in existing SDD/E2E report fields:
 
-- Scenario/criterion IDs, goal item, contract and prototype revisions.
-- Evidence kind, build/head, environment, tool/version, viewport/container and theme where applicable.
-- Input data, before state (or why unavailable), driven steps, reached state.
-- Expected/observed results, outcome, stable artifact refs, coverage and exclusions.
+- Scenario/criterion IDs, goal item, contract/prototype revisions, evidence kind, build/head, environment, tool/version, viewport/container and theme where applicable.
+- Input data, before state (or why unavailable), driven steps, reached state, expected/observed results, outcome, stable artifact refs, coverage and exclusions.
 
 Count **owed**/**reached**/**compared** separately; keep failures/blocked attempts. Exclude secrets/credentials/PII at capture; if redaction hides a decisive fact, report the gap.
 
@@ -21,7 +19,7 @@ Reuse evidence only with original input identity, provenance and applicability r
 - **E2E:** outcome `passed | failed | not-run | blocked` with build/env identity, actions/artifact links (`mstar-e2e` owns auth/report).
 - **Unit/component/integration:** exact command/selector/observed result, no scenario block or visual claim.
 
-Unrun build/test/runtime claims (incl. shell-less verifier lacking exec tools) stay `missing`/unverified limitations — never silent `PASS` — unless run via shell-capable RO path (`mstar-host/references/hosts/agy.md` `TypeName: "self"` + RO discipline). Full SDD/E2E reports are never blind packets.
+Unrun build/test/runtime claims (incl. from a shell-less verifier lacking exec tools) stay `missing`/unverified limitations — never `on-track`/`match` or silent `PASS` — and are returned to the coordinator so an authorized producer runs them (verifiers stay read-only and never delegate or run tests/builds). Full SDD/E2E reports are never blind packets.
 
 ## Cell-level citations
 
@@ -30,6 +28,15 @@ Hand-authored factual/numeric cells need verifiable pointers (`path:line@sha`, `
 ## Blind packet
 
 `mstar-roles/references/verifier-methods.md` § Blind packet owns three inputs, exclusions, eligibility and missingness table. Before ticking producer promises, verifier cross-checks the original request/issue (or confirmed Goal Contract) against declared `non-goals` first (anti-rubber-stamp).
+
+## Hard blockers
+
+Canonical hard-blocker list (referenced by `SKILL.md` and `evaluation/methodology.md`). Never emit `on-track`/`match` (or ad-hoc `PASS-WITH-NOTES`); emit `impl-drift`/`mismatch`/`evidence-missing` when supplied evidence exposes any of these, and route diff-only checks omitted from blind packets to the diff-aware producer/coordinator:
+
+- Undeclared runtime dependencies, `peerDependencies`, or lockfile contract violations (even if workspace builds transitively).
+- Untested core entry wiring (`apply()`/mount/CLI dispatch) where deleting or breaking wiring leaves new tests green.
+- Single-event happy-path tests missing multi-event sequences and negative no-op controls for stateful, repeated, or conditional flows.
+- Speculative wrapper modules, dead exported/passed fields, or test-only production overrides/toggles added without a current requirement.
 
 ## Verification checkpoints
 
@@ -41,7 +48,7 @@ Capture Base before Task 1 (detached worktree if needed) into `base/<attempt>/`;
 
 States and recovery:
 - `on-track`: auto-proceed; tag observation reusable L4 evidence for its CP scope (invalidated if later commit touches scope).
-- `impl-drift`: halt gated dependents, surgical fix, re-run affected probe. **Hard blockers** (NEVER `PASS-WITH-NOTES`; emit `impl-drift`/`mismatch`/`evidence-missing`): undeclared runtime/`peerDependencies`/lockfile violations even if build passes transitively; untested core entry wiring (`apply()`/mount/CLI dispatch) where removing it leaves tests green; single-event happy-path tests missing multi-event sequences and negative no-op controls for stateful/repeated/conditional flows; speculative wrappers, dead fields, or test-only production overrides/toggles.
+- `impl-drift`: halt gated dependents, surgical fix, re-run affected probe (see § Hard blockers above).
 - `goal-or-assumption-break`: halt affected work, reopen via `mstar-phase-gates` §B / `mstar-prepare`; escalate only for material changes to the 5 owner-confirmed Goal Contract fields or `Blocked`.
 - `evidence-missing`: halt dependent scope; producer repairs/re-runs probe.
 

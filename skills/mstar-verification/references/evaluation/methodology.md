@@ -10,13 +10,9 @@ Reconstruct actor, start, change, exclusions and success signal from the request
 
 Inspect inputs, oracle, assertions, coverage and provenance per criterion; ask if a plausible wrong implementation passes. Truncation, skipped cases and missing provenance stay uncovered.
 
-**Hard blockers** (emit `impl-drift`/`mismatch`/`evidence-missing`, NEVER `PASS-WITH-NOTES`):
-- Undeclared runtime deps, `peerDependencies` or lockfile violations (even if workspace builds transitively).
-- Untested core entry wiring (`apply()`/mount/CLI dispatch) where removing it leaves new tests green.
-- Single-event happy-path tests missing multi-event sequences and negative no-op controls for stateful/repeated/conditional flows.
-- Speculative wrapper modules, dead fields, or test-only production overrides/toggles without a current requirement.
+**Hard blockers:** apply the canonical list in `shared/evidence-contract.md` § Hard blockers (never `on-track`/`match` or ad-hoc `PASS-WITH-NOTES`; emit `impl-drift`/`mismatch`/`evidence-missing` when supplied evidence exposes them; route diff-only checks outside blind packets to the producer/coordinator).
 
-**Shell-less verifier:** without shell/exec tools, mark unrun build/test/runtime claims `missing`/unverified (never silent `PASS`) unless routed via shell-capable RO execution (`mstar-host/references/hosts/agy.md` `TypeName: "self"` + RO discipline).
+**Shell-less verifier:** without shell/exec tools, stay read-only (never delegate or run tests/builds) and mark unrun build/test/runtime claims `missing`/unverified (never `on-track`/`match` or silent `PASS`); return the gap to the coordinator for an authorized producer to run.
 
 Deterministic: partition valid/boundary/invalid inputs (pre/op/post, forbidden side effects). Stateful: check invariants and shortest breaking sequence (retry/cancel/reorder). Transforms: use an independent oracle. Apply layered reading (`execution/methodology.md` § Read in layers) and per-cell pointers (`shared/evidence-contract.md` § Cell-level citations); unpointed cells stay uncovered.
 

@@ -7,7 +7,7 @@ description: "Use after implementing a non-trivial change, before commit or PR, 
 
 ## Load Order
 
-Layer 3 pure domain method; load on demand (`mstar-harness-core` only for lifecycle/auth conflicts). Calling workflow sets actor, target and permitted actions.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand (`mstar-harness-core` only for lifecycle/auth conflicts). Calling workflow sets actor, target and permitted actions.
 
 ## Scope
 
@@ -46,9 +46,9 @@ Done: every goal/criterion has independent result, pointer, limitation and next 
 - Preserve evidence kind/provenance; repair or block failed capture; never substitute a still for flow video or fixture for installed product.
 - Judge goal and prototype independently; report owed/reached/compared counts. Empty probe = unknown coverage, not zero defects.
 - Single bounded round: stop at budget or full scope; leave uncovered scope `missing`, never re-open. Model locking never skips the verifier: run one round on the host/session default model (pass it explicitly when locked).
-- **Anti-rubber-stamp:** cross-check the original request/issue against producer-declared `non-goals` FIRST to catch dropped core scenarios before ticking producer promises.
-- **Hard blockers** (emit `impl-drift`/`mismatch`/`evidence-missing`, NEVER `PASS-WITH-NOTES`): undeclared runtime/`peerDependencies`/lockfile violations (even if workspace builds transitively); untested core entry wiring (`apply()`/mount/CLI dispatch) where removing it leaves tests green; single-event happy-path tests missing multi-event sequences and negative no-op controls for stateful/repeated/conditional flows; speculative wrapper modules, dead exported/passed fields, or test-only production overrides/toggles without a current requirement.
-- **Shell-less verifier:** if lacking shell/exec tools (e.g., `agy` default RO subagent), dispatch shell-capable RO execution (`mstar-host/references/hosts/agy.md` `TypeName: "self"` + RO discipline) or mark unrun build/test/runtime claims `missing`/unverified limitations, never silent `PASS`.
+- **Anti-rubber-stamp:** cross-check the original request/issue (or confirmed Goal Contract) against declared `non-goals` FIRST to catch dropped core scenarios before ticking producer promises.
+- **Hard blockers:** enforce `references/shared/evidence-contract.md` § Hard blockers (never `on-track`/`match` or ad-hoc `PASS-WITH-NOTES`; emit `impl-drift`/`mismatch`/`evidence-missing` when supplied evidence exposes them; route diff-only checks omitted from blind packets to the producer/coordinator).
+- **Shell-less verifier:** if lacking shell/exec tools, stay read-only (never dispatch or run product tests/builds) and mark unrun build/test/runtime claims `missing`/unverified limitations (never `on-track`/`match` or silent `PASS`), returning the gap to the coordinator so an authorized producer runs the check.
 - `sync-checkpoint` is opt-in: judge In-slice claims only (Deferred ≠ drift); probes stay in development; PM routes the four states and `on-track` needs no human.
 - Keep source, identities, producer verdicts, prior scores and human labels out of blind packets; PM records reviewer eligibility separately.
 - Visual loop (incl. Direct Contract): producer captures prototype/base/CP stills; missing captures → `evidence-missing` (`Prototype result: missing`); unattested deviation → `impl-drift` (`Prototype result: mismatch`).
