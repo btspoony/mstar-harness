@@ -6,6 +6,22 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.0.0-rc.5] - 2026-12-29
+
+### Added
+
+- Added file-native **`mstar run init|track|status|land|archive`** backed by `{HARNESS_DIR}/runs/<run-id>/{ledger.json,ledger.md,merge.lock}` with ownership conflict refusal, stacked predecessor order, `O_EXCL` merge lock with stale recovery, and pure-Git landed-delivery proof.
+- Promoted `{HARNESS_DIR}/planboard.md` to top-level **`mstar planboard show|add|done|prune`**; `planboard.md` now auto-initializes with a default `review_after` date, accepts lightweight candidates without evidence, and keeps strict `collaboration.db` drift checks on `## Captured`.
+- Extracted shared SQLite runtime primitives into `kernel/sqlite-runtime.ts`, decoupled collaboration and issue modules from `store-db.ts`, added `MSTAR_COLLABORATION_HOME` isolation, and removed the cross-authority 2PC stack (`cross-authority-move`, `collaboration-operations`, `store composite-abandon`, `issue move`) plus pre-5.0 combined-store cutover branches.
+
+### Fixed
+
+- **`mstar view` visual-compare fixes**: evidence comparisons no longer blow out horizontally (contained `.ev-stage` with `overflow-x: hidden`, `min-width: 0` containers, wrapping `plan_path` chip, and a compact searchable/grouped scenario selector replacing the flat button strip); initial evidence selection prefers **Prototype vs CP** pairs with the latest captured CP and dynamic `Prototype vs CP` / `Base vs CP` titles; `visual-compare/index.html` files (root and `cp-N/<attempt>/`) are indexed as non-prototype `report` files, served through a packet-scoped sandbox capability in a contained iframe, and never enter prototype slots; sidebar and right-dock content is fully contained without edge clipping at 1440x900 and 1280x800.
+
+- Version alignment with harness **7.0.0-rc.5**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.0.0-rc.5**.
+
 ## [7.0.0-rc.4] - 2026-12-29
 
 - Version alignment with harness **7.0.0-rc.4**.

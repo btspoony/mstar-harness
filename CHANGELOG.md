@@ -8,6 +8,33 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [7.0.0-rc.5] - 2026-12-29
+
+### Added
+
+- Added file-native **`mstar run init|track|status|land|archive`** backed by `{HARNESS_DIR}/runs/<run-id>/{ledger.json,ledger.md,merge.lock}` with ownership conflict refusal, stacked predecessor order, `O_EXCL` merge lock with stale recovery, and pure-Git landed-delivery proof.
+- Promoted `{HARNESS_DIR}/planboard.md` to top-level **`mstar planboard show|add|done|prune`**; `planboard.md` now auto-initializes with a default `review_after` date, accepts lightweight candidates without evidence, and keeps strict `collaboration.db` drift checks on `## Captured`.
+- Extracted shared SQLite runtime primitives into `kernel/sqlite-runtime.ts`, decoupled collaboration and issue modules from `store-db.ts`, added `MSTAR_COLLABORATION_HOME` isolation, and removed the cross-authority 2PC stack (`cross-authority-move`, `collaboration-operations`, `store composite-abandon`, `issue move`) plus pre-5.0 combined-store cutover branches.
+
+### Changed
+
+### English
+Retire the execution-state `store.db` stack and the `workflow`/`plan`/`session`/`iteration`/`sdd`/`persist` command families. Runtime state now lives in file-native run ledgers under `.mstar/runs/<run-id>/`, while `collaboration.db` remains the collaboration store. `@mstar-harness/engine/workflow` is removed in favor of `@mstar-harness/engine/run`; host plugins and hooks use stateless write gates and host-local state files.
+### 中文
+退役执行态 `store.db` 栈及 `workflow`/`plan`/`session`/`iteration`/`sdd`/`persist` 命令族。运行态改由 `.mstar/runs/<run-id>/` 下的文件原生 run ledger 承载，`collaboration.db` 仍为协作存储。移除 `@mstar-harness/engine/workflow`，统一为 `@mstar-harness/engine/run`；宿主插件与 hooks 改用无状态写入门禁与宿主本地状态文件。
+- Slimmed and clean-cut 27 runtime skills to the post-V7-B2 surface (`mstar run`, top-level `mstar planboard`, `mstar verify --run`, file-native `{RUNS_DIR}` ledgers, and the three-tier memory architecture of `planboard.md` / `{NOTES_DIR}` / `collaboration.db`). Removed retired `store.db` execution authority, `{WORKFLOW_DIR}`/`workflows/`, `--workflow`, retired command families, `Workflow Close Out` ceremony, and zombie QC references.
+- Deep slimmed `mstar-artifacts` (deleted `workflow-close.md`, `plan-management.md`, `plan-workflow-lifecycle-contract.md`; replaced `status-and-residuals.md` with `severity-and-findings.md`; merged close-out into `plan-files-and-reports.md`), `mstar-sdd` (3 files, ~105 lines), and `mstar-iteration` (~56% smaller); rewrote `mstar-use-cli` and `mstar-conventions`; renamed `-qc-` reference files and updated all inbound links.
+- Hardened browser verification in `mstar-verification/references/execution/browser.md`: prefer `ego-browser`, and when falling back to `agent-browser` or headless Chromium, explicitly close every session before exit so no orphaned `Google Chrome for Testing` process remains.
+- Added Goal-Contract-first review triage to `mstar-delivery/references/pr-delivery.md` and `pm`: evaluate `mstar-inspector` / `Greptile` findings against the locked Goal Contract and Clean Cut policy, fix real bugs, and explicitly decline and resolve threads demanding retired shims, aliases, or `store.db` fallbacks.
+- Updated `scripts/skill-budgets.manifest.json` only with removals, renames, and a new-file entry (no ceiling raised), synchronized the Qoder package projection and skill-eval structural assertions, and refreshed routing-eval fixtures.
+- Synced root docs, architecture and tooling specs, package READMEs, workflow diagrams, and `docs/migration-7.0.md` to the post-clean-cut surface: file-native `mstar run init|track|status|land|archive` under `{HARNESS_DIR}/runs/<run-id>/`, top-level `mstar planboard show|add|done|prune`, the three-tier memory architecture (`planboard.md` / `{NOTES_DIR}` / `collaboration.db`), the retained `collaboration.db` lane, the 15-skill default `core` tier, the six-family MCP `runtime` profile (`status`, `run`, `planboard`, `verify`, `view`, `schema`), the restored visual delivery chain (`mstar verify --surface`/`--fixture-file`/`--owner-waiver-receipt`, offline `visual-compare/index.html`, `Prototype vs CP`), and `mstar view` visual-compare fixes.
+- Rewrote `docs/specs/architecture/store-authority.md` for file-native runs and the host write-gate authority route, rewrote the overview, document-corpus, object-first command-surface, collaboration-authority, agent-navigation, refusal-recovery, command-risk-tier, and tool-admission specs, and refreshed the dsh, omp, and opencode-v2 package READMEs (with updated dsh pairing hashes).
+- Added the architecture decision record `docs/adr/implemented/architecture/2026-12-29-retire-execution-store-for-file-native-runs.md` and refreshed workflow diagram labels to `Run Close Out` in EN and ZH assets.
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 7.0.0-rc.5**
+
 ## [7.0.0-rc.4] - 2026-12-29
 
 ### Changed
