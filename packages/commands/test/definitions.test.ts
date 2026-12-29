@@ -379,11 +379,6 @@ describe("family handler failures", () => {
   });
 
   test.each([
-    ["store.init", "store.already-exists", (repo: string) => {
-      const harness = path.join(repo, ".mstar");
-      mkdirSync(path.join(harness, "store.db"), { recursive: true });
-      return { harness };
-    }],
     ["store.collaboration.show", "collaboration.repo-identity-unresolved", (repo: string) => ({ harness: path.join(repo, ".mstar") })],
     ["milestone.list", "collaboration.repo-identity-unresolved", () => ({})],
     ["issue-sync.pending", "collaboration.repo-identity-unresolved", () => ({})],

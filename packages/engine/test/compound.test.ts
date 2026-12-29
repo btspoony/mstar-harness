@@ -16,7 +16,6 @@ import {
 } from "../src/domains/lint/compound.js";
 import { resolveKnowledgeDir } from "../src/kernel/path.js";
 import { createFsStore } from "../src/domains/run/store.js";
-import { initializeStore, type StoreContext } from "../src/kernel/sqlite-runtime.js";
 
 const codesOf = (g: { violations: { code: string }[] }) => g.violations.map((v) => v.code);
 
@@ -262,8 +261,6 @@ describe("scopeGuard", () => {
       expect(scopeGuard(join(harness, "knowledge", "..", "plans", "x.md"), dirRoots).ok).toBe(false);
       expect(scopeGuard(join(harness, "knowledge", "sub", "..", "README.md"), dirRoots).ok).toBe(true);
 
-      const initialized = await initializeStore({ harnessDir: tmp });
-      initialized.close();
       await expect(createFsStore(tmp).put({ kind: "status", key: "root", payload: {} })).rejects.toMatchObject({
         code: "coordination.direct-write-refused",
       });

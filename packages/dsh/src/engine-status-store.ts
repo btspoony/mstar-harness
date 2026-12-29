@@ -1,5 +1,5 @@
 /**
- * File-native dsh engine-status state: status emissions and per-session
+ * see packages/dsh/README.md — file-native dsh engine-status state: status emissions and per-session
  * workflow-selection bindings under `{HARNESS_DIR}/evidence/dsh-state.json`.
  */
 import type { DshSelectedGeneration } from '@mstar-harness/engine/kernel'

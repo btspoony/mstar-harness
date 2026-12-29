@@ -138,39 +138,15 @@ describe("the refusal recovery registry", () => {
     }
   });
 
+  test("worktree.cleanup.refused resolves the cleanup recovery", () => {
+    expect(recoveryFor("worktree.cleanup.refused")).toBeDefined();
+  });
+
   test("a covered code resolves for an observed state; an uncovered one resolves to nothing", () => {
-    expect(recoveryFor("coordination.workflow-not-running", "paused")?.intent).toBe("workflow.resume");
-    // A completed lifecycle is unregistered, so this guard is never reached there. see docs/specs/architecture/agent-navigation.md
-    expect(recoveryFor("coordination.workflow-not-running", "completed")).toBeUndefined();
-    // A state-dependent code without its state never guesses. see docs/specs/architecture/agent-navigation.md
-    expect(recoveryFor("coordination.workflow-not-running")).toBeUndefined();
-    expect(recoveryFor("coordination.workflow-not-running", "running")).toBeUndefined();
-    // A state-dependent code answers for each registered state it names. see docs/specs/architecture/agent-navigation.md
     expect(recoveryFor("cleanup.refuse.locked-worktree", "stopped")?.intent).toBe("worktree.unlock-then-cleanup");
     expect(recoveryFor("cleanup.refuse.locked-worktree", "completed")).toBeUndefined();
-    // A state-independent code answers without one. see docs/specs/architecture/agent-navigation.md
     expect(recoveryFor("worktree.delivery.failed")?.intent).toBe("worktree.verify-delivery");
     expect(recoveryFor("coordination.unregistered", "running")).toBeUndefined();
-  });
-
-  test("the paused plan-write failure names the resume step, never the refused retry", () => {
-    // AC-4: the same plan.prepare retry cannot land on a paused lifecycle, so the see docs/specs/architecture/agent-navigation.md
-    // registered step is the resume.
-    expect(recoveryFor("coordination.workflow-not-running", "paused")).toMatchObject({
-      intent: "workflow.resume", admissibleContexts: [lifecycleContext("running")],
-    });
-    expect(recoveryFor("coordination.workflow-not-running", "failed")).toMatchObject({ intent: "workflow.resume" });
-    expect(recoveryFor("coordination.workflow-not-running", "stopped")).toMatchObject({ intent: "workflow.resume" });
-  });
-
-  test("the terminal held-checkout refusal is one guard among several sharing its code", () => {
-    // AC-4: a release attempted on a completed lifecycle stays refused, so no see docs/specs/architecture/agent-navigation.md
-    // step is registered for completed, and the cause marker keeps the other
-    // coordination.invalid-transition causes on their own text.
-    const held = recoveryFor("coordination.invalid-transition", "running");
-    expect(held).toMatchObject({ intent: "worktree.register-release", requires: ["active_checkout_paths"] });
-    expect(REFUSAL_RECOVERIES.find((one) => one.code === "coordination.invalid-transition")
-      ?.recoveries.some((step) => contextKey(step.producingContext) === "lifecycle:completed")).toBe(false);
   });
 
   test("the view harness refusal uses the shared harness paths recovery", () => {

@@ -134,7 +134,6 @@ export type RemoteSandbox = Readonly<{
   readOut(path: string): Record<string, unknown>;
   status(): SandboxCommand;
   bind(check: ScopeCheckDocument | GitHubScopeCheckDocument): SandboxCommand;
-  init(): SandboxCommand;
   observe(submission: ObservationDocument | GitHubObservationDocument): SandboxCommand;
 }>;
 
@@ -332,7 +331,6 @@ export class RemoteCollaborationFixture {
             checks: [check],
           }),
         ]),
-      init: () => runJson(["store", "init", "--harness", harness]),
       observe: (submission) =>
         runJson([...remote, "observe", "--harness", harness, "--input", writeJson("observe", submission)]),
     };

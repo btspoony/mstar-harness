@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { SddScriptError } from "../../kernel/sdd-script-error.js";
+import { SddScriptError } from "../kernel/sdd-script-error.js";
 import { queryDashboard, withStoreRead, type StoreReadQuery } from "./collaboration-read.js";
 import {
   ISSUE_DISPOSITIONS,
@@ -10,8 +10,8 @@ import {
   type IssueFilter,
   type IssueKind,
   type Severity,
-} from "../../application/issue-use-cases.js";
-import type { StoreContext } from "../../kernel/contracts.js";
+} from "./issue-use-cases.js";
+import type { StoreContext } from "../kernel/contracts.js";
 import type { DashboardFilters, DashboardView, DashboardViewData, ReadEnvelope } from "./collaboration-read.js";
 
 /** Longest accepted literal search (collaboration view D2). */

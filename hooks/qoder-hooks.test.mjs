@@ -54,7 +54,7 @@ describe("Qoder plugin hook declarations", () => {
   test("Write hook rejects a direct store write", () => {
     const cwd = mkdtempSync(join(tmpdir(), "mstar-qoder-write-"));
     try {
-      mkdirSync(join(cwd, ".mstar", "workflows"), { recursive: true });
+      mkdirSync(join(cwd, ".mstar", "runs"), { recursive: true });
       mkdirSync(join(cwd, ".mstar", "projects"));
       writeFileSync(join(cwd, ".mstar", "status.json"), JSON.stringify({ version: 2, workflows: [] }));
       const result = runHook("PreToolUse", "Write|Edit", {

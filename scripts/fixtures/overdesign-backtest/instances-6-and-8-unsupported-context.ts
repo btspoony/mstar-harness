@@ -6,5 +6,5 @@ export function createOnlyBackupAsRestore() {
 }
 
 export function closeRefusedWithSnapshot() {
-  return refusalEnvelope({ code: "issue.close-unsupported", message: "Pending", recovery: "Run mstar status validate." });
+  return refusalEnvelope({ code: "issue.close-unsupported", message: "Pending", recovery: "Run mstar status snapshot." });
 }

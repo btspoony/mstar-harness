@@ -102,7 +102,7 @@ describe("recordVerificationJourney command execution", () => {
 
     const passed = recordVerificationJourney({
       harnessRoot: harness,
-      workflowId: "wf-shell",
+      runId: "wf-shell",
       scenario: "S-hermetic",
       command: 'test "$MSTAR_HERMETIC" = "1" && echo shell-ok',
       abilityToFail: "exits 1 when MSTAR_HERMETIC is missing",
@@ -111,7 +111,7 @@ describe("recordVerificationJourney command execution", () => {
 
     const failed = recordVerificationJourney({
       harnessRoot: harness,
-      workflowId: "wf-shell",
+      runId: "wf-shell",
       scenario: "S-fail",
       command: "echo shell-failure >&2 && exit 4",
     });
@@ -125,7 +125,7 @@ describe("recordVerificationJourney command execution", () => {
 
     const timedOut = recordVerificationJourney({
       harnessRoot: harness,
-      workflowId: "wf-boundary",
+      runId: "wf-boundary",
       scenario: "S-timeout",
       command: "curl http://127.0.0.1:3000/health",
       commandResult: { exitCode: null, signal: "SIGTERM", stdout: "", stderr: "", timedOut: true },
@@ -135,7 +135,7 @@ describe("recordVerificationJourney command execution", () => {
 
     const errored = recordVerificationJourney({
       harnessRoot: harness,
-      workflowId: "wf-boundary",
+      runId: "wf-boundary",
       scenario: "S-error",
       command: "curl http://127.0.0.1:3000/health",
       commandResult: { exitCode: null, signal: null, stdout: "", stderr: "", errorMessage: "spawn failed" },

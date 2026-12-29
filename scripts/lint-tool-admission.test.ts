@@ -397,7 +397,7 @@ describe("scanToolRegistrations", () => {
       id: "mstar_plan_bind",
       primaryInterface: "plan.bind",
       owner: "packages/dsh/src/gates/tools.ts",
-      evidence: ["packages/dsh/tests/native-commands.spec.ts"],
+      evidence: ["packages/omp/test/bundle-smoke.test.ts"],
     };
     const records = [record, { ...record, id: "mstar_execution_clear", primaryInterface: "execution.clear" }];
     expect(admit(records, scan.ids)).toEqual([]);
@@ -456,7 +456,7 @@ describe("canonical inventory", () => {
 
     expect(manifest.findings).toEqual([]);
     expect(discovered.findings).toEqual([]);
-    expect(discovered.ids.length).toBeGreaterThan(0);
+    expect(discovered.ids.length).toBe(0);
     expect(validateAdmission(manifest.records, discovered.ids, createPathExists(root))).toEqual([]);
   });
 
@@ -465,7 +465,7 @@ describe("canonical inventory", () => {
     const discovered = discoverToolRegistrations(resolve(root, "packages/dsh/src"), root);
 
     expect(discovered.findings).toEqual([]);
-    expect(discovered.ids).toEqual(["mstar_plan_bind", "mstar_execution_clear"]);
+    expect(discovered.ids).toEqual([]);
   });
 
   test("the shipped manifest leaves no pending-retirement notice", () => {
@@ -480,8 +480,8 @@ describe("canonical inventory", () => {
     const record: ToolAdmissionRecord = {
       ...BASE,
       id: "mstar_plan_bind",
-      owner: "packages/dsh/src/gates/native-commands.ts",
-      evidence: ["packages/dsh/tests/native-commands.spec.ts"],
+      owner: "packages/omp/src/extensions/goal-verification.ts",
+      evidence: ["packages/omp/test/bundle-smoke.test.ts"],
     };
     expect(admit([record], [record.id], pathExists)).toEqual([]);
 
@@ -494,13 +494,13 @@ describe("canonical inventory", () => {
     const root = mkdtempSync(join(tmpdir(), "tool-admission-dsh-root-"));
     const outside = mkdtempSync(join(tmpdir(), "tool-admission-dsh-outside-"));
     try {
-      mkdirSync(join(root, "packages/dsh/src/gates"), { recursive: true });
-      writeFileSync(join(outside, "native-commands.ts"), "");
-      symlinkSync(join(outside, "native-commands.ts"), join(root, "packages/dsh/src/gates/native-commands.ts"));
+      mkdirSync(join(root, "packages/omp/src/extensions"), { recursive: true });
+      writeFileSync(join(outside, "goal-verification.ts"), "");
+      symlinkSync(join(outside, "goal-verification.ts"), join(root, "packages/omp/src/extensions/goal-verification.ts"));
 
       const pathExists = createPathExists(root);
-      expect(pathExists("packages/dsh/src/gates/native-commands.ts")).toBe(false);
-      const findings = admit([{ ...BASE, owner: "packages/dsh/src/gates/native-commands.ts" }], [BASE.id], pathExists);
+      expect(pathExists("packages/omp/src/extensions/goal-verification.ts")).toBe(false);
+      const findings = admit([{ ...BASE, owner: "packages/omp/src/extensions/goal-verification.ts" }], [BASE.id], pathExists);
       expect(codes(findings)).toContain(REFUSAL_CODES.recordShape);
     } finally {
       rmSync(root, { recursive: true, force: true });

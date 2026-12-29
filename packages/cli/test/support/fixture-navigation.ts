@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readExecutionState } from "@mstar-harness/engine/workflow";
+import { readExecutionState } from "@mstar-harness/engine/run";
 import { writeFixtureRepoId } from "../harness";
 // see docs/specs/architecture/agent-navigation.md — The one shared plan renderer is a plain .mjs used by the bun-test suites; this
 // module is inside the CLI's tsc project, which types no test support.

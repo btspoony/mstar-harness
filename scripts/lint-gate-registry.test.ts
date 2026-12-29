@@ -28,7 +28,7 @@ import {
 
 const liveGrammar = extractCliGrammar();
 const REGISTERED: Readonly<Record<string, true>> = {
-  "coordination.invalid-transition": true,
+  "view.harness-unavailable": true,
   "worktree.cleanup.refused": true,
 };
 const registered = new Set(Object.keys(REGISTERED));
@@ -43,7 +43,7 @@ function gate(
     owner: "pm",
     trigger: "publishes to a shared destination",
     protectedRisk: "an external effect the checkout cannot undo",
-    recovery: { registrationId: "coordination.invalid-transition" },
+    recovery: { registrationId: "view.harness-unavailable" },
     testSelector: "scripts/lint-gate-registry.test.ts::a joined gate with a real proof reports nothing",
     ...overrides,
   };
@@ -54,7 +54,7 @@ const io: GateIo = {
   exists: (path: string) => path === "present.test.ts",
   read: (path: string) =>
     (path === "present.test.ts"
-      ? 'test("the named proof", () => {\n  expect(result).toMatchObject({ code: "coordination.invalid-transition" });\n});'
+      ? 'test("the named proof", () => {\n  expect(result).toMatchObject({ code: "view.harness-unavailable" });\n});'
       : ""),
 };
 const fileIo = (read: string, file = "x.test.ts"): GateIo => ({ exists: (path: string) => path === file, read: () => read });
@@ -103,7 +103,7 @@ describe("the gate registry checker", () => {
       'test.todo("todo only");',
       'it.skip("skipped it", () => {});',
       'test("longer name that starts with target", () => {});',
-      'test("declared for real", () => { expect(x).toBe("coordination.invalid-transition"); });',
+      'test("declared for real", () => { expect(x).toBe("view.harness-unavailable"); });',
     ].join("\n");
     const names = declaredTestNames(source);
     expect(names.has("declared for real")).toBe(true);
@@ -178,13 +178,13 @@ describe("the gate registry checker", () => {
     const records: Readonly<Record<string, GateRecord>> = {
       "a.gate": gate("a.gate", { recovery: { registrationId: "shared.guard" } }),
       "b.gate": gate("b.gate", { recovery: { registrationId: "shared.guard" } }),
-      "c.gate": gate("c.gate", { recovery: { registrationId: "coordination.invalid-transition" } }),
+      "c.gate": gate("c.gate", { recovery: { registrationId: "view.harness-unavailable" } }),
       "d.gate": gate("d.gate", { recovery: { registrationId: "other.guard" } }),
     };
     const missing = missingRegistrations(records, registered);
     expect(missing.map((one) => one.registrationId)).toEqual(["other.guard", "shared.guard"]);
     expect(missing.find((one) => one.registrationId === "shared.guard")!.commandIds).toEqual(["a.gate", "b.gate"]);
-    expect(missing.some((one) => one.registrationId === "coordination.invalid-transition")).toBe(false);
+    expect(missing.some((one) => one.registrationId === "view.harness-unavailable")).toBe(false);
   });
 
   test("registered codes are derived from the registry, never pinned", () => {
@@ -274,14 +274,14 @@ describe("recovery shape", () => {
       ],
     };
     const byIntent: RecoveryResolver = {
-      argv: (step) => (step.intent === "input.correct" ? [["mstar", "plan", "status"]] : undefined),
+      argv: (step) => (step.intent === "input.correct" ? [["mstar", "status", "snapshot"]] : undefined),
       action: () => undefined,
     };
     const findings = recoveryShapeFindings([twoSteps], byIntent, liveGrammar);
     expect(findings.map((one) => one.context)).toEqual(["precondition:second"]);
     expect(findings[0]!.detail).toContain("prose-only recovery");
     // see scripts/lint-gate-registry.ts (recoveryShapeFindings)
-    const both: RecoveryResolver = { argv: () => [["mstar", "plan", "status"]], action: () => undefined };
+    const both: RecoveryResolver = { argv: () => [["mstar", "status", "snapshot"]], action: () => undefined };
     expect(recoveryShapeFindings([twoSteps], both, liveGrammar)).toEqual([]);
   });
 
@@ -304,7 +304,7 @@ describe("the live registry", () => {
   });
 
   test("a joined registration publishes argv the live grammar accepts", () => {
-    const argv = recoveryArgv("coordination.invalid-transition", {
+    const argv = recoveryArgv("view.harness-unavailable", {
       workflow_id: "wf-g", path: "/repo/wt", repo_root: "/repo",
       status: "running", active_checkout_paths: ["/repo/wt"],
     });
@@ -341,22 +341,22 @@ describe("the live registry", () => {
   test("refuses a constant reference: a `.code` property must not pass as the gate's code", () => {
     // see scripts/lint-gate-registry.ts (testBodyAssertsCode)
     const viaConstant = fileIo([
-      'const code = "coordination.invalid-transition";',
+      'const code = "view.harness-unavailable";',
       'test("constant proof", () => { expect(r).toMatchObject({ code }); });',
     ].join("\n"), "k.test.ts");
     expect(gateFindings(gate("a.gate", { testSelector: "k.test.ts::constant proof" }), registered, viaConstant)[0]!.field).toBe("testSelector");
-    const viaLiteral = fileIo('test("literal proof", () => { expect(r).toMatchObject({ code: "coordination.invalid-transition" }); });', "l.test.ts");
+    const viaLiteral = fileIo('test("literal proof", () => { expect(r).toMatchObject({ code: "view.harness-unavailable" }); });', "l.test.ts");
     expect(gateFindings(gate("a.gate", { testSelector: "l.test.ts::literal proof" }), registered, viaLiteral)).toEqual([]);
   });
 
   test("a code literal only in the title, comment, or trailing lines does not prove the gate", () => {
     const titleOnly = fileIo([
-      'test(\'title mentions "coordination.invalid-transition"\', () => {',
+      'test(\'title mentions "view.harness-unavailable"\', () => {',
       '  expect(r).toMatchObject({ code: "someone.elses-code" });',
       '});',
     ].join("\n"), "title.test.ts");
     const titleFinding = gateFindings(
-      gate("a.gate", { testSelector: 'title.test.ts::title mentions "coordination.invalid-transition"' }),
+      gate("a.gate", { testSelector: 'title.test.ts::title mentions "view.harness-unavailable"' }),
       registered,
       titleOnly,
     )[0]!;
@@ -365,13 +365,13 @@ describe("the live registry", () => {
 
     const trailingOnly = fileIo([
       'test("trailing proof", () => { expect(r).toMatchObject({ code: "other" }); });',
-      'const EXTRA = "coordination.invalid-transition";',
+      'const EXTRA = "view.harness-unavailable";',
     ].join("\n"), "trailing.test.ts");
     expect(gateFindings(gate("a.gate", { testSelector: "trailing.test.ts::trailing proof" }), registered, trailingOnly)[0]?.field).toBe("testSelector");
 
     const commentOnly = fileIo([
       'test("comment proof", () => {',
-      '  // expect(r).toMatchObject({ code: "coordination.invalid-transition" });',
+      '  // expect(r).toMatchObject({ code: "view.harness-unavailable" });',
       '  expect(r.status).toBe("refused");',
       '});',
     ].join("\n"), "comment.test.ts");
@@ -385,7 +385,7 @@ describe("the live registry", () => {
       '  const text = `template ${JSON.stringify({ inner: "other-code" })}`;',
       '  expect(text.length).toBeGreaterThan(0);',
       '});',
-      'test("next proof", () => { expect(r).toMatchObject({ code: "coordination.invalid-transition" }); });',
+      'test("next proof", () => { expect(r).toMatchObject({ code: "view.harness-unavailable" }); });',
     ].join("\n"), "nested.test.ts");
     expect(gateFindings(gate("a.gate", { testSelector: "nested.test.ts::nested proof" }), registered, nested)[0]?.field).toBe("testSelector");
     expect(gateFindings(gate("a.gate", { testSelector: "nested.test.ts::next proof" }), registered, nested)).toEqual([]);

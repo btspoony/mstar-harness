@@ -216,21 +216,6 @@ plan_path: .mstar/plans/20260808-example.md
         expect(data.path.startsWith(join(dir, "reviews") + "/")).toBe(true);
       },
     },
-    {
-      name: "persist write review <relative --file>",
-      // Invalid JSON proves the payload was READ from the project root: a
-      // cwd-relative resolution fails one step earlier with `input-file-not-found`.
-      args: ["persist", "write", "review", "--key", "parity", "--file", "payloads/review.json"],
-      setup: (dir) => {
-        mkdirSync(join(dir, "payloads"), { recursive: true });
-        writeFileSync(join(dir, "payloads", "review.json"), "{ not json");
-      },
-      exit: 1,
-      assert: (_dir, result) => {
-        expect(result.exitCode).toBe(1);
-        expect(cliEnvelope(result, "refused", "persist.invalid-json"));
-      },
-    },
   ];
 
   for (const c of cases) {

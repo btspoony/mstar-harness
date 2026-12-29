@@ -1,5 +1,5 @@
 /**
- * File-native dsh host state: session bindings, status emissions, agent-flow
+ * see packages/dsh/README.md — file-native dsh host state: session bindings, status emissions, agent-flow
  * ledger rows and scan bounds live under the resolved harness root without
  * SQLite. Writes are atomic tmp+rename; reads are fail-soft so a damaged file
  * degrades instead of breaking a gate.

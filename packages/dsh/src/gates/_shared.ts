@@ -23,13 +23,13 @@ import type { SessionHint } from './workflow-selection.ts'
 /** Canonical harness status file name (mstar-artifacts status.json). */
 export const STATUS_FILE = 'status.json'
 /**
- * The execution store's file name under the resolved `{HARNESS_DIR}`
- * (`<resolved harness root>/store.db`). `store.db` is the ONE execution
- * authority the host readers consult; issues and milestones live in the
+ * The collaboration store file name under the resolved `{HARNESS_DIR}`
+ * (`<resolved harness root>/collaboration.db`). `collaboration.db` is the issue authority
+ * the host readers consult; issues and milestones live in the
  * collaboration lane, and legacy file-era registers and Markdown index tables
  * are migration history.
  */
-export const STORE_DB_FILE = 'store.db'
+export const COLLABORATION_DB_FILE = 'collaboration.db'
 /** Plugin configuration — see packages/dsh/README.md (Configuration). */
 export interface Config {
   harnessDir?: string

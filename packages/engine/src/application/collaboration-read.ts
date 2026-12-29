@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
-import type { DocumentKind } from "../../kernel/documents.js";
-import { assertIssueStoreActive } from "../issue/issue.js";
-import { readMilestonesOn } from "../issue/milestone-store.js";
+import type { DocumentKind } from "../kernel/documents.js";
+import { assertIssueStoreActive } from "../domains/issue/issue.js";
+import { readMilestonesOn } from "../domains/issue/milestone-store.js";
 import {
   openCollaborationStore,
   readCollaborationObservation,
   type CollaborationObservation,
   type CollaborationScope,
   type CollaborationStoreHandle,
-} from "../../kernel/collaboration-store.js";
+} from "../kernel/collaboration-store.js";
 import {
   openRemoteReadView,
   remoteCollaborationObservation,
@@ -18,19 +18,19 @@ import {
   remoteMilestones,
   remoteResidualCounts,
   type RemoteReadView,
-} from "./collaboration-remote-read.js";
-import { resolveCollaborationLocation, type CollaborationLocation } from "../../kernel/collaboration-identity.js";
+} from "../domains/collaboration/collaboration-remote-read.js";
+import { resolveCollaborationLocation, type CollaborationLocation } from "../kernel/collaboration-identity.js";
 import {
   getDocument,
   listDocuments,
   type DocumentFailure,
   type DocumentRootKind,
   type DocumentSummary,
-} from "../../kernel/documents.js";
-import { SddScriptError } from "../../kernel/sdd-script-error.js";
-import { StoreError, type StoreContext, type StoreDb } from "../../kernel/contracts.js";
+} from "../kernel/documents.js";
+import { SddScriptError } from "../kernel/sdd-script-error.js";
+import { StoreError, type StoreContext, type StoreDb } from "../kernel/contracts.js";
 import { isAbsolute, join } from "node:path";
-import type { Severity } from "../../kernel/core.js";
+import type { Severity } from "../kernel/core.js";
 import {
   ISSUE_DISPOSITIONS,
   ISSUE_KINDS,
@@ -49,8 +49,8 @@ import {
   type ProviderOnlyIssue,
   type StoreReadQuery as KernelStoreReadQuery,
   type StoreReadSourcesShape,
-} from "../../kernel/contracts.js";
-import { canonicalizeNearestExisting } from "../../kernel/path.js";
+} from "../kernel/contracts.js";
+import { canonicalizeNearestExisting } from "../kernel/path.js";
 
 /** Refusal codes the read boundary itself raises. */
 export type StoreReadErrorCode = "store.not-active" | "store.read-unstable" | "store.read-corpus-unavailable";

@@ -14,7 +14,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, test } from "bun:test";
-import { documentForPlan, planDocumentFor, registeredPlanDocument, type DocumentIdentityDTO } from "../domains/collaboration/collaboration-read.js";
+import { documentForPlan, planDocumentFor, registeredPlanDocument, type DocumentIdentityDTO } from "./collaboration-read.js";
 import type { StoreContext } from "../kernel/contracts.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-plan-join-"));

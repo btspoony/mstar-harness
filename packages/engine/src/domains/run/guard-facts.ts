@@ -28,14 +28,14 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
     symbol: "rollbackIdentityBlocker",
     fact: "the review checkout is still registered at the head and branch the setup created, and a detached setup claims only the empty branch",
     testSelector: {
-      file: "packages/commands/test/process.test.ts",
-      test: "review setup retains a detached checkout that became attached, in both detached modes",
+      file: "packages/commands/test/review-prepare-rollback-recovery.test.ts",
+      test: "dirty and moved/unproven residuals preserve work before removal and retry",
     },
     neutralize: "return undefined instead of the identity blocker, so a checkout that moved is treated as this setup's own",
   },
   {
     id: "delivery-checkout-locked",
-    source: "packages/engine/src/domains/workflow/delivery-check.ts",
+    source: "packages/engine/src/domains/run/delivery-check.ts",
     symbol: "retentionDecision",
     fact: "the temporary checkout carries no Git lock",
     testSelector: {
@@ -46,7 +46,7 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
   },
   {
     id: "delivery-checkout-identity",
-    source: "packages/engine/src/domains/workflow/delivery-check.ts",
+    source: "packages/engine/src/domains/run/delivery-check.ts",
     symbol: "retentionDecision",
     fact: "the directory is still this check's checkout root at the head record",
     testSelector: {
@@ -57,7 +57,7 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
   },
   {
     id: "delivery-checkout-unreachable-commit",
-    source: "packages/engine/src/domains/workflow/delivery-check.ts",
+    source: "packages/engine/src/domains/run/delivery-check.ts",
     symbol: "retentionDecision",
     fact: "a surviving ref still contains the checkout head",
     testSelector: {
@@ -68,7 +68,7 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
   },
   {
     id: "delivery-checkout-baseline",
-    source: "packages/engine/src/domains/workflow/delivery-check.ts",
+    source: "packages/engine/src/domains/run/delivery-check.ts",
     symbol: "retentionDecision",
     fact: "every dirty path is absent from the baseline probe, so the run owns it",
     testSelector: {
@@ -79,7 +79,7 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
   },
   {
     id: "delivery-checkout-baseline-capture",
-    source: "packages/engine/src/domains/workflow/delivery-check.ts",
+    source: "packages/engine/src/domains/run/delivery-check.ts",
     symbol: "captureCheckoutBaseline",
     fact: "the checkout's pre-command working tree is captured as a per-path map before the final command runs",
     testSelector: {
@@ -90,7 +90,7 @@ export const COVERED_GUARD_FACTS: readonly GuardFactRecord[] = [
   },
   {
     id: "delivery-checkout-retention-probe",
-    source: "packages/engine/src/domains/workflow/delivery-check.ts",
+    source: "packages/engine/src/domains/run/delivery-check.ts",
     symbol: "checkoutRetentionBlocker",
     fact: "the retention probes read the checkout's root, head, surviving refs and dirty paths under the short probe budget and map them to one decision",
     testSelector: {
@@ -139,7 +139,7 @@ export type GuardCoverageProblem = Readonly<{
  * be a function declared in its `source`, or the guard it names is unknown and
  * the scan set would silently shrink. The caller supplies the text so this
  * module stays import-free.
- * see packages/engine/src/domains/workflow/guard-facts.ts (COVERED_GUARD_FACTS)
+ * see packages/engine/src/domains/run/guard-facts.ts (COVERED_GUARD_FACTS)
  */
 export function validateGuardCoverage(
   records: readonly GuardFactRecord[],

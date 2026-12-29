@@ -93,8 +93,8 @@ describe("MCP tool correction", () => {
     expect(cliOnly).toContain("mstar <cli>");
     expect(cliOnly).toContain("mstar schema --family store");
     expect(cliOnly).not.toContain("mstar mcp --profile full");
-    const nearby = correctiveMessage("mstar_plaan", ["mstar_plan"], hints);
-    expect(nearby).toContain("Did you mean mstar_plan?");
+    const nearby = correctiveMessage("mstar_planboar", ["mstar_planboard"], hints);
+    expect(nearby).toContain("Did you mean mstar_planboard?");
   });
 
   test("does not guess for a distant name", () => {
@@ -211,11 +211,11 @@ describe("MCP tool correction", () => {
 
       // The published catalog is the folded family surface, so the nearest
       // name a caller can actually reach is the family tool.
-      const response = await request("tools/call", { name: "mstar_plane", arguments: {} });
+      const response = await request("tools/call", { name: "mstar_planboar", arguments: {} });
       expect(response).toMatchObject({
         error: {
           code: -32602,
-          message: expect.stringContaining("Did you mean mstar_plan?"),
+          message: expect.stringContaining("Did you mean mstar_planboard?"),
         },
       });
     } finally {

@@ -192,7 +192,7 @@ describe('goal bridge — blocked sync advisory (session/event firehose)', () =>
     expect(warn).toContain('goal blocked [rounds-exhausted]')
     expect(warn).toContain('max autonomous rounds reached')
     expect(warn).toContain('objective: Run iteration iter-00000816-advisory')
-    expect(warn).toContain(`${harnessDir}/store.db`)
+    expect(warn).toContain(`${harnessDir}/collaboration.db`)
     expect(warn).not.toContain(`${harnessDir}/status.json`)
     expect(warn).not.toContain('projects/_default/residuals.json')
     expect(warn).toMatch(/open issues/i)
@@ -211,7 +211,7 @@ describe('goal bridge — blocked sync advisory (session/event firehose)', () =>
     })
     expect(warns).toHaveLength(1)
     expect(warns[0]).toContain('goal blocked [iteration-closed]')
-    expect(warns[0]).toContain(`${harnessDir}/store.db`)
+    expect(warns[0]).toContain(`${harnessDir}/collaboration.db`)
   })
 
   it('a legacy project register on disk is never consulted: the advisory points at the issue store', async () => {
@@ -228,7 +228,7 @@ describe('goal bridge — blocked sync advisory (session/event firehose)', () =>
       }))
     })
     expect(warns).toHaveLength(1)
-    expect(warns[0]).toContain(`${harnessDir}/store.db`)
+    expect(warns[0]).toContain(`${harnessDir}/collaboration.db`)
     expect(warns[0]).not.toContain('_default')
   })
 
@@ -284,7 +284,7 @@ describe('goal bridge — blocked sync advisory (session/event firehose)', () =>
       ctx.events.emit('session/event', { id: 'sess-ws', header: { cwd: ws }, events: [] }, event)
     })
     expect(attributed).toHaveLength(1)
-    expect(attributed[0]).toContain(`${wsHarness}/store.db`)
+    expect(attributed[0]).toContain(`${wsHarness}/collaboration.db`)
   })
 
   it('a long blockedReason.code is length-capped in the advisory', async () => {

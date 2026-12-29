@@ -80,7 +80,7 @@ export type HarnessDocKind = 'status' | 'snapshot'
  * `{WORKFLOW_DIR}/<id>/snapshot.json` — one path component each).
  *
  * The snapshot rel is computed against the RESOLVED layout dir
- * (`resolveWorkflowDir` — a `.mstarc` `[config] workflow_dir` declaration
+ * (`resolveRunsDir` — a `.mstarc` `[config] runs_dir` declaration
  * wins, default `workflows` under the harness dir), so a custom layout
  * classifies at the same location the runtime writes; resolver failure
  * (never expected with the explicit harness dir) falls back to the default
@@ -121,7 +121,7 @@ export function harnessDocKindOfTarget(harnessDir: string, targetPath: string): 
  *
  * The fs-intent repair escape is unsound for this class: the violation says the
  * authority could not be READ, so the write that would "repair" it is a store
- * command (`mstar store init|upgrade`), never a write to the document —
+ * command (`mstar store upgrade`), never a write to the document —
  * every document write admissible under the escape is instead an evasion of the
  * very plan row the closure gate is asking about (dropping its
  * `metadata.findings_cleanup` mode while no authority can re-derive the

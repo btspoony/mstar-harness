@@ -71,7 +71,7 @@ describe("store-level leaf discovery", () => {
     expect(store.exitCode).toBe(0);
     expect((JSON.parse(store.stdout) as { data: { transport?: string } }).data.transport).toBe("cli");
 
-    const runtime = runCli(["schema", "--command", "plan.progress"]);
+    const runtime = runCli(["schema", "--command", "run.status"]);
     expect(runtime.exitCode).toBe(0);
     expect((JSON.parse(runtime.stdout) as { data: { transport?: string } }).data.transport).toBeUndefined();
   });

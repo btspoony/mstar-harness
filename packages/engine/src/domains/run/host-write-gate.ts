@@ -14,15 +14,6 @@ import {
 import { resolveRepoEnforcement } from "./harness-status.js";
 
 export const STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
-export const STORE_AUTHORITY_UNAVAILABLE_CODE = "store.authority-unavailable";
-export const EXECUTION_DIRECT_WRITE_CODE = "execution.direct-write-refused";
-export const PRE_ACTIVATION_CODES: readonly string[] = ["store.not-initialized", "store.not-active"];
-
-export type ExecutionWriteRoute =
-  | Readonly<{ kind: "active" }>
-  | Readonly<{ kind: "pre-activation" }>
-  | Readonly<{ kind: "unavailable"; code: string; message: string }>;
-
 export type HostWriteGateDependencies = Readonly<Record<string, never>>;
 
 export type HostWriteGateTarget = Readonly<{
@@ -68,31 +59,8 @@ function storeDirectWriteMessage(targetPath: string): string {
   return (
     `${targetPath} is the execution/collaboration store database and is owned by the runtime \u2014 a direct ` +
     `hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ` +
-    `mstar store init|upgrade, workflow/plan state through the public mstar verbs`
+    `mstar store upgrade or mstar store backup`
   );
-}
-
-function executionDirectWriteMessage(targetPath: string): string {
-  return (
-    `${targetPath} is retired as a persistence route while the control harness's execution authority is ACTIVE \u2014 ` +
-    `the root status and the workflow snapshots live in the execution store ({HARNESS_DIR}/store.db, owned by ` +
-    `the runtime). Nothing was written: use the execution DB route (the coordination verbs), not a file writer. ` +
-    `This write is refused`
-  );
-}
-
-function authorityUnavailableMessage(route: { code: string; message: string }): string {
-  return (
-    `the harness's execution authority could not be read ([${route.code}] ${route.message}) \u2014 the ` +
-    `coordination-document write is refused rather than applied against an unreadable authority; no ` +
-    `older-runtime or JSON fallback exists`
-  );
-}
-
-function codeOf(error: unknown): string {
-  return error !== null && typeof error === "object" && "code" in error && typeof error.code === "string"
-    ? error.code
-    : "";
 }
 
 function provisionalEdit(current: string, edit: HostWriteGateEdit | undefined): string | undefined {

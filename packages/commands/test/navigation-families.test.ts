@@ -5,20 +5,15 @@ import { assertFamilyInventory, assertWrapperOutcome } from "./navigation-family
 
 const NAVIGATION_FAMILIES: ReadonlyArray<readonly [string, (definition: CommandDefinition) => boolean]> = [
   ["pr", (definition) => definition.cli.path[0] === "pr"],
-  [
-    "process",
-    (definition) =>
-      (definition.cli.path[0] === "sdd" || definition.cli.path[0] === "worktree")
-      && ["sdd.exec", "worktree.cleanup"].includes(definition.id),
-  ],
   ["report", (definition) => definition.cli.path[0] === "harness" && definition.id === "harness.report"],
   ["review", (definition) => definition.cli.path[0] === "review"],
-  ["store-remote-outbox", (definition) => definition.id.startsWith("store.collaboration.remote.outbox-")],
-  ["persist", (definition) => definition.cli.path[0] === "persist"],
   ["status", (definition) => definition.cli.path[0] === "status"],
   ["issue", (definition) => definition.cli.path[0] === "issue"],
   ["milestone", (definition) => definition.cli.path[0] === "milestone"],
-  ["iteration", (definition) => definition.cli.path[0] === "iteration"],
+  ["run", (definition) => definition.cli.path[0] === "run"],
+  ["planboard", (definition) => definition.cli.path[0] === "planboard"],
+  ["verify", (definition) => definition.cli.path[0] === "verify"],
+  ["worktree", (definition) => definition.cli.path[0] === "worktree"],
 ];
 
 describe("navigation family classifications", () => {

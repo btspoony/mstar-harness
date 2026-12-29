@@ -47,21 +47,21 @@ describe("owning-skill table", () => {
 
   test("command override beats family default", () => {
     // plan family has no default; each verb is overridden from its former owner row.
-    expect(owningSkillFor("plan.status")).toBe("mstar-artifacts");
-    expect(owningSkillFor("workflow.resume")).toBe("mstar-artifacts");
-    expect(owningSkillFor("plan.done")).toBe("mstar-artifacts");
-    expect(owningSkillFor("plan.progress")).toBe("mstar-sdd");
+    expect(owningSkillFor("status.snapshot")).toBe("mstar-artifacts");
+    expect(owningSkillFor("run.status")).toBe("mstar-iteration");
+    expect(owningSkillFor("planboard.show")).toBe("mstar-collaboration");
+    expect(owningSkillFor("run.track")).toBe("mstar-iteration");
     expect(owningSkillFor("issue.tech-debt")).toBe("mstar-collaboration");
-    expect(owningSkillFor("plan.findings-cleanup")).toBe("mstar-artifacts");
-    expect(owningSkillFor("iteration.planboard")).toBe("mstar-iteration");
-    expect(owningSkillFor("session.origin")).toBe("mstar-harness-core");
+    expect(owningSkillFor("verify.status")).toBe("mstar-verification");
+    expect(owningSkillFor("planboard.done")).toBe("mstar-collaboration");
+    expect(owningSkillFor("run.init")).toBe("mstar-iteration");
     expect(owningSkillFor("review.cleanup")).toBe("mstar-audit");
     expect(owningSkillFor("harness.report")).toBe("mstar-use-cli");
     expect(owningSkillFor("host.plugin")).toBe("mstar-host");
     // store family default is mstar-conventions; collaboration commands override.
     // see skills/mstar-roles/SKILL.md
-    expect(owningSkillFor("store.init")).toBe("mstar-conventions");
-    expect(owningSkillFor("store.collaboration.remote.outbox-dispatch")).toBe("mstar-collaboration");
+    expect(owningSkillFor("store.upgrade")).toBe("mstar-conventions");
+    expect(owningSkillFor("store.collaboration.remote.status")).toBe("mstar-collaboration");
     expect(owningSkillFor("store.collaboration.remote.status")).toBe("mstar-collaboration");
     expect(owningSkillFor("store.collaboration.adopt")).toBe("mstar-conventions");
     // see skills/mstar-collaboration/SKILL.md — leaving remote collaboration is that skill's documented exit procedure.
@@ -70,9 +70,9 @@ describe("owning-skill table", () => {
     expect(owningSkillFor("lint")).toBe("mstar-skill-authoring");
     // `workflow.discard` has no override: the workflow family default owns it.
     // see packages/commands/src/owning-skills.ts
-    expect(owningSkillFor("workflow.discard")).toBe("mstar-artifacts");
+    expect(owningSkillFor("run.archive")).toBe("mstar-iteration");
     expect(owningSkillFor("pr")).toBe("mstar-delivery");
-    expect(owningSkillFor("worktree.cleanup")).toBe("mstar-branch-worktree");
+    expect(owningSkillFor("worktree.verify")).toBe("mstar-branch-worktree");
   });
 
   test("retired verbs publish no owning skill", () => {

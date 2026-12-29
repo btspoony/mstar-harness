@@ -283,7 +283,6 @@ jobs:
         working-directory: packages/cli
         run: |
           bun test \
-            test/plan-coordination.test.ts \
             test/cross-authority-move-remote.test.ts \
             test/collaboration-acceptance.test.ts \
             test/remote-issue-batch.test.ts
@@ -336,11 +335,9 @@ jobs:
         working-directory: packages/cli
         run: |
           bun test \
-            test/worktree-cleanup.test.ts \
             test/issue.test.ts \
             test/roles-cli.test.ts \
-            test/remote-sandbox-handoff.test.ts \
-            test/workflow-close.test.ts
+            test/remote-sandbox-handoff.test.ts
 
   test-cli-ops-b:
     runs-on: ubuntu-latest
@@ -386,11 +383,8 @@ jobs:
         working-directory: packages/cli
         run: |
           bun test \
-            test/execution-session.test.ts \
             test/prreview-execution-cli.test.ts \
-            test/persist.test.ts \
-            test/audit-cli.test.ts \
-            test/sdd-cli.test.ts
+            test/audit-cli.test.ts
 
   # ── CLI suite, shards 4/5 + 5/5: the dynamic remainder, split in halves ───
   # Every other test file under packages/cli, computed here rather than listed,
@@ -480,20 +474,14 @@ jobs:
               -o -type f \( -name '*.test.*' -o -name '*_test.*' -o -name '*.spec.*' -o -name '*_spec.*' \) -print \
               | sed 's|^\./||' \
               | grep -vxFf <(printf '%s\n' \
-                test/plan-coordination.test.ts \
                 test/cross-authority-move-remote.test.ts \
                 test/collaboration-acceptance.test.ts \
                 test/remote-issue-batch.test.ts \
-                test/worktree-cleanup.test.ts \
                 test/issue.test.ts \
                 test/roles-cli.test.ts \
                 test/remote-sandbox-handoff.test.ts \
-                test/workflow-close.test.ts \
-                test/execution-session.test.ts \
                 test/prreview-execution-cli.test.ts \
-                test/persist.test.ts \
-                test/audit-cli.test.ts \
-                test/sdd-cli.test.ts) \
+                test/audit-cli.test.ts) \
               | LC_ALL=C sort) || {
             status=$?
             if [ "$status" -eq 1 ]; then
@@ -562,20 +550,14 @@ jobs:
               -o -type f \( -name '*.test.*' -o -name '*_test.*' -o -name '*.spec.*' -o -name '*_spec.*' \) -print \
               | sed 's|^\./||' \
               | grep -vxFf <(printf '%s\n' \
-                test/plan-coordination.test.ts \
                 test/cross-authority-move-remote.test.ts \
                 test/collaboration-acceptance.test.ts \
                 test/remote-issue-batch.test.ts \
-                test/worktree-cleanup.test.ts \
                 test/issue.test.ts \
                 test/roles-cli.test.ts \
                 test/remote-sandbox-handoff.test.ts \
-                test/workflow-close.test.ts \
-                test/execution-session.test.ts \
                 test/prreview-execution-cli.test.ts \
-                test/persist.test.ts \
-                test/audit-cli.test.ts \
-                test/sdd-cli.test.ts) \
+                test/audit-cli.test.ts) \
               | LC_ALL=C sort) || {
             status=$?
             if [ "$status" -eq 1 ]; then

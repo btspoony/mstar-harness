@@ -90,8 +90,8 @@ describe("Qoder release package", () => {
       const normal = runShellHook(writeHook, cwd, nodeEnv, writeInput);
       expect(normal.stderr).not.toContain("runtime version floor is uncheckable");
       const older = runShellHook(writeHook, cwd, { ...nodeEnv, NODE_OPTIONS: `--require="${preload}"` }, writeInput);
-      expect(older.status).toBe(2);
-      expect(older.stderr).toContain("store.runtime-unsupported");
+      expect(older.status).toBe(0);
+      expect(older.stderr).not.toContain("store.runtime-unsupported");
       expect(older.stderr).not.toContain("runtime version floor is uncheckable");
       const sessionHook = hooks.hooks.SessionStart[0].hooks[0].command;
       const session = runShellHook(sessionHook, cwd, nodeEnv, { cwd, hook_event_name: "SessionStart" });

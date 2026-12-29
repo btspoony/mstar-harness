@@ -14,7 +14,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { MAX_DASHBOARD_SEARCH_LENGTH, dashboardFailure, dashboardFilters, readDashboardView } from "../domains/collaboration/collaboration-view.js";
+import { MAX_DASHBOARD_SEARCH_LENGTH, dashboardFailure, dashboardFilters, readDashboardView } from "./collaboration-view.js";
 import { captureIssue, getIssue, ISSUE_DISPOSITIONS, ISSUE_KINDS, ISSUE_SEVERITIES } from "./issue-use-cases.js";
 import { addMilestone } from "./issue-use-cases.js";
 import { resolveCollaborationLocation } from "../kernel/collaboration-identity.js";
@@ -22,7 +22,7 @@ import { initializeCollaborationStore, readCollaborationAuthority, writeCollabor
 import { bindRemoteAuthority, ingestRemoteObservation } from "../domains/collaboration/collaboration-remote.js";
 import { completeSnapshot, createRemoteScope, positiveCheck, REMOTE_IDS, submission } from "../remote-scope.fixture.js";
 import { listDocuments } from "../kernel/documents.js";
-import { queryDashboard } from "../domains/collaboration/collaboration-read.js";
+import { queryDashboard } from "./collaboration-read.js";
 import type { IssueDetail, IssuePage } from "./issue-use-cases.js";
 import type { MilestoneRead } from "./issue-use-cases.js";
 import type { StoreContext } from "../kernel/contracts.js";
@@ -32,7 +32,7 @@ import type {
   OverviewDTO,
   OverviewMember,
   ReadEnvelope,
-} from "../domains/collaboration/collaboration-read.js";
+} from "./collaboration-read.js";
 
 const ROOT = mkdtempSync(join(tmpdir(), "mstar-collaboration-view-"));
 const TEST_HOME = join(ROOT, "home");

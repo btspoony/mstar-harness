@@ -766,7 +766,7 @@ export async function mintedIdentityScopeProblem(
   _input: Record<string, unknown>,
   _commandId: string,
 ): Promise<string | undefined> {
-  // File-native run, planboard and collaboration commands address no execution
+  // see docs/specs/architecture/agent-navigation.md — file-native run, planboard and collaboration commands address no execution
   // workflow seat; a launcher-minted identity is attribution only.
   void identity;
   return undefined;

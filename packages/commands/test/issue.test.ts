@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import path from "node:path";
@@ -7,9 +8,7 @@ import { ensureCollaborationAuthority } from "@mstar-harness/engine/application"
 import {
   collaborationLocationOfRepoKey,
   initializeCollaborationStore,
-  initializeStore,
   ISSUE_ACTION_NAMES,
-  openStore,
   withCollaborationWrite,
   writeCollaborationStage,
 } from "@mstar-harness/engine/kernel";
@@ -47,7 +46,6 @@ async function testContext(): Promise<InvocationContext> {
   writeFileSync(path.join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
   mkdirSync(harness, { recursive: true });
   await ensureCollaborationAuthority({ harnessDir: harness });
-  await (await initializeStore({ harnessDir: harness })).close();
   return {
     cwd: root,
     controlRoot: harness,
@@ -70,18 +68,18 @@ const contractOf = (id: string) => {
 };
 
 async function issueState(context: InvocationContext) {
-  const store = await openStore({ harnessDir: context.controlRoot! }, "read");
+  const store = new DatabaseSync(path.join(context.controlRoot!, "collaboration.db"));
   try {
-    const tables = new Set((store.db.prepare("select name from sqlite_master where type='table'").all() as { name: string }[]).map(({ name }) => name));
-    const count = (table: string) => (tables.has(table) ? (store.db.prepare(`select count(*) as n from ${table}`).get() as { n: number }).n : null);
-    const meta = tables.has("store_meta") ? (store.db.prepare("select revision from store_meta where id = 1").get() as { revision: number } | null) : null;
+    const tables = new Set((store.prepare("select name from sqlite_master where type='table'").all() as { name: string }[]).map(({ name }) => name));
+    const count = (table: string) => (tables.has(table) ? (store.prepare(`select count(*) as n from ${table}`).get() as { n: number }).n : null);
+    const meta = tables.has("store_meta") ? (store.prepare("select revision from store_meta where id = 1").get() as { revision: number } | null) : null;
     return {
       issues: count("issues"),
       issueTransitions: count("issue_transitions"),
       storeOperations: count("store_operations"),
       executionOperations: count("execution_operations"),
       storeMetaRevision: meta?.revision ?? null,
-      issueCounter: tables.has("issue_counter") ? store.db.prepare("select * from issue_counter").all() : null,
+      issueCounter: tables.has("issue_counter") ? store.prepare("select * from issue_counter").all() : null,
     };
   } finally {
     store.close();

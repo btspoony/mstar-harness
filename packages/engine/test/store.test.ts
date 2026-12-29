@@ -777,7 +777,7 @@ describe("coordinated-writer \u2014 protected FsStore boundary", () => {
       const store = createFsStore(root);
       const remove = requiredDelete(store);
       const statusPath = legacyStatusDocPath(root);
-      const snapshotPath = join(root, "workflows", "wf-1", "snapshot.json");
+      const snapshotPath = join(root, "runs", "wf-1", "snapshot.json");
       // The legacy docs are reachable only through a json alias, and that alias
       // is classified by its CANONICAL target: an un-authorized write or delete
       // of either is refused, and nothing is created.

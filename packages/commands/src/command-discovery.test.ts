@@ -249,21 +249,6 @@ describe("command discovery", () => {
     ]));
   });
 
-  test("plan.done treats its evidence file as optional and still publishes the optional delivery group", async () => {
-    const envelope = await executeCommand("schema", { command: "plan.done" }, context());
-    if (envelope.status !== "ok") throw new Error(`expected schema result, got ${envelope.status}`);
-    const { descriptor } = (envelope.data as { kind: "command"; descriptor: {
-      input: Record<string, unknown>;
-      cli: { options: readonly { key: string; help?: string }[] };
-    } });
-    const required = Array.isArray(descriptor.input.required) ? descriptor.input.required : [];
-    expect(required).not.toContain("file");
-    expect(descriptor.input.dependentRequired).toBeUndefined();
-    for (const key of ["deliveryBaseSha", "deliveryResultSha", "deliveryLayerRef"]) {
-      expect(descriptor.cli.options.some((option) => option.key === key)).toBe(true);
-    }
-  });
-
   test("payload selector stays a distinct supported selector", async () => {
     const payload = await executeCommand("schema", { type: "CaptureInput" }, context());
     const payloadData = (await okData(payload)) as { type: string; fields: readonly { name: string }[] };
@@ -299,11 +284,11 @@ test("profile availability metadata marks maintenance ids on family and leaf sel
   // see packages/commands/src/tool-profiles.ts (MAINTENANCE_TOOL_PROFILE) — a
   // default connection hides these ids, so discovery must state the recovery
   // instead of listing them as if the tool were callable.
-  const family = await executeCommand("schema", { family: "iteration" }, context());
+  const family = await executeCommand("schema", { family: "issue" }, context());
   const familyData = (await okData(family)) as Extract<SchemaCommandData, { kind: "family" }>;
-  expect(familyData.members.find(({ id }) => id === "iteration.planboard")).toMatchObject({ profile: "full" });
+  expect(familyData.members.find(({ id }) => id === "issue.list")).toMatchObject({ profile: "full" });
 
-  const leaf = await executeCommand("schema", { command: "iteration.planboard" }, context());
+  const leaf = await executeCommand("schema", { command: "issue.list" }, context());
   const leafData = (await okData(leaf)) as Extract<SchemaCommandData, { kind: "command" }>;
   expect(leafData.profile).toBe("full");
 
@@ -315,7 +300,7 @@ test("profile availability metadata marks maintenance ids on family and leaf sel
   // Core control-plane ids stay runtime and carry no full-profile requirement;
   // every other family member is marked full.
   // see packages/commands/src/tool-profiles.ts (RUNTIME_TOOL_PROFILE)
-  for (const [command, family] of [["status.validate", "status"], ["plan.prepare", "plan"], ["view.list", "view"]] as const) {
+  for (const [command, family] of [["status.snapshot", "status"], ["run.status", "run"], ["view.list", "view"]] as const) {
     expect(await okData(await executeCommand("schema", { command }, context()))).not.toHaveProperty("profile");
     const selection = (await okData(await executeCommand("schema", { family }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
     const member = selection.members.find(({ id }) => id === command);
@@ -328,20 +313,17 @@ test("profile availability metadata marks maintenance ids on family and leaf sel
   expect(lintFamily.members.every((member) => member.profile === "full")).toBe(true);
   const sibling = (await okData(await executeCommand("schema", { family: "status" }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
   expect(Object.fromEntries(sibling.members.map(({ id, ...rest }) => [id, rest.profile]))).toEqual({
-    "status.validate": undefined,
     "status.snapshot": undefined,
   });
-  const planFamily = (await okData(await executeCommand("schema", { family: "plan" }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
-  expect(planFamily.members.find(({ id }) => id === "plan.findings-cleanup")).toMatchObject({ profile: "full" });
   const issueFamily = (await okData(await executeCommand("schema", { family: "issue" }, context()))) as Extract<SchemaCommandData, { kind: "family" }>;
   expect(issueFamily.members.find(({ id }) => id === "issue.tech-debt")).toMatchObject({ profile: "full" });
 
   // see packages/commands/src/tool-profiles.ts (RUNTIME_TOOL_PROFILE) — runtime
   // ids carry no profile fact, and a CLI-only id names its own transport.
-  const runtime = await executeCommand("schema", { command: "plan.prepare" }, context());
+  const runtime = await executeCommand("schema", { command: "run.status" }, context());
   expect(await okData(runtime)).not.toHaveProperty("profile");
   expect(await okData(runtime)).not.toHaveProperty("transport");
-  const cliOnly = await executeCommand("schema", { command: "store.init" }, context());
+  const cliOnly = await executeCommand("schema", { command: "store.upgrade" }, context());
   expect(await okData(cliOnly)).toMatchObject({ transport: "cli" });
   expect(await okData(cliOnly)).not.toHaveProperty("profile");
   const viewDecideCliOnly = await executeCommand("schema", { command: "view.decide" }, context());
@@ -351,7 +333,7 @@ test("profile availability metadata marks maintenance ids on family and leaf sel
 
 test("retired workflow verbs are absent from the command registry", () => {
   const ids = Object.fromEntries(getCommandDefinitions().map((entry) => [entry.id, true]));
-  for (const id of ["workflow.show-prepare", "workflow.amend-prepare", "workflow.recover-coordinator"]) {
+  for (const id of ["workflow.resume", "plan.run", "session.run"]) {
     expect(ids[id]).toBeUndefined();
   }
 });

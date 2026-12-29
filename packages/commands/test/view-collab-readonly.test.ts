@@ -9,7 +9,6 @@ import { packArtifactBundle } from "@mstar-harness/engine/artifact";
 import { addMilestone, captureIssue } from "@mstar-harness/engine/application/issue";
 import {
   initializeCollaborationStore,
-  initializeStore,
   readCollaborationAuthority,
   resolveCollaborationLocation,
   writeCollaborationBinding,
@@ -135,8 +134,6 @@ function activateCollaboration(context: StoreContext): void {
 async function collabWorkspace(name: string): Promise<CollabWorkspace> {
   const { dir, harnessDir } = gitCollabDir(name);
   const context: StoreContext = { harnessDir };
-  const handle = await initializeStore(context);
-  handle.close();
   await initializeCollaborationStore(resolveCollaborationLocation(context));
   activateCollaboration(context);
   return { dir, harnessDir, context };

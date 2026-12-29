@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { parseAssignmentFields } from '@mstar-harness/engine/workflow'
+import { parseAssignmentFields } from '@mstar-harness/engine/run'
 import {
   FakeSubagentProvider,
   FakeSubagentService,

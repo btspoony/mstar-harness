@@ -10889,7 +10889,7 @@ function classify(path) {
   return harnessDocKindOfTarget(path) ?? caseFoldedDocKind(path);
 }
 function storeDirectWriteMessage(targetPath) {
-  return `${targetPath} is the execution/collaboration store database and is owned by the runtime — a direct ` + `hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ` + `mstar store init|upgrade, workflow/plan state through the public mstar verbs`;
+  return `${targetPath} is the execution/collaboration store database and is owned by the runtime — a direct ` + `hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ` + `mstar store upgrade or mstar store backup`;
 }
 function provisionalEdit(current, edit) {
   if (edit === undefined)

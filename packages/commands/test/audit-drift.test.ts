@@ -5,7 +5,7 @@ import * as nodeOs from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { initializeStore, setCollaborationSnapshotCopyHookForTest } from "@mstar-harness/engine/kernel";
+import { setCollaborationSnapshotCopyHookForTest } from "@mstar-harness/engine/kernel";
 import { executeCommand, getCommandDefinitions } from "../src/definitions.js";
 import { MAINTENANCE_TOOL_PROFILE, RUNTIME_TOOL_PROFILE, toolProfileOf } from "../src/tool-profiles.js";
 import type { CommandEnvelope, InvocationContext } from "../src/types.js";
@@ -74,7 +74,6 @@ async function issueHarness(options: {
   includeOrigin?: { url: string; mode: "include" | "includeIf" | "onbranch" };
   harnessSubdir?: string;
   withCollaboration?: boolean;
-  withExecutionStore?: boolean;
 } = {}): Promise<{ root: string; home: string; harness: string }> {
   const root = tempRoot("audit-drift-");
   const home = process.env.HOME!;
@@ -117,7 +116,6 @@ async function issueHarness(options: {
   const harness = path.join(root, options.harnessSubdir ?? ".mstar");
   mkdirSync(harness, { recursive: true });
   if (options.withCollaboration !== false) await ensureCollaborationAuthority({ harnessDir: harness });
-  if (options.withExecutionStore !== false) await (await initializeStore({ harnessDir: harness })).close();
   return { root, home, harness };
 }
 
@@ -331,7 +329,7 @@ describe("audit.drift contract", () => {
   });
 
   test("scans occurrences from a collaboration lane even when the execution store is absent", async () => {
-    const fixture = await issueHarness({ withExecutionStore: false });
+    const fixture = await issueHarness({});
     const invocation = context(fixture.root);
     await seedIssue(invocation, fixture.harness, {
       title: "Lane-only issue",
@@ -346,7 +344,7 @@ describe("audit.drift contract", () => {
   });
 
   test("treats an absent collaboration lane as zero issues even when an execution store exists", async () => {
-    const fixture = await issueHarness({ withCollaboration: false, withExecutionStore: true });
+    const fixture = await issueHarness({ withCollaboration: false });
     expect(existsSync(path.join(fixture.home, ".mstar"))).toBe(false);
     const data = okData(await executeCommand("audit.drift", { harness: fixture.harness }, context(fixture.root)));
     expect(data.totals.issuesScanned).toBe(0);
@@ -366,7 +364,7 @@ describe("audit.drift contract", () => {
   });
 
   test("retries a coherent snapshot when a writer commits and checkpoints between copy stages", async () => {
-    const fixture = await issueHarness({ withExecutionStore: false });
+    const fixture = await issueHarness({});
     const invocation = context(fixture.root);
     await seedIssue(invocation, fixture.harness, {
       title: "Snapshot issue",
@@ -403,7 +401,7 @@ describe("audit.drift contract", () => {
   });
 
   test("counts distinct PRs as distinct sources regardless of colon-bearing source names", async () => {
-    const fixture = await issueHarness({ withExecutionStore: false });
+    const fixture = await issueHarness({});
     const findingsFile = path.join(fixture.root, "colon-findings.json");
     writeFileSync(findingsFile, JSON.stringify([
       { rootCauseKey: "lint.source.boundary", pr: "42", source: "bot:run-1" },
@@ -421,7 +419,7 @@ describe("audit.drift contract", () => {
   });
 
   test("counts one PR with different reviewers as a single source", async () => {
-    const fixture = await issueHarness({ withExecutionStore: false });
+    const fixture = await issueHarness({});
     const findingsFile = path.join(fixture.root, "same-pr-findings.json");
     writeFileSync(findingsFile, JSON.stringify([
       { rootCauseKey: "lint.source.same-pr", pr: "42", source: "bot:a" },
@@ -433,7 +431,7 @@ describe("audit.drift contract", () => {
   });
 
   test("marks non-prose candidates without a supplied location as unresolved targets", async () => {
-    const fixture = await issueHarness({ withExecutionStore: false });
+    const fixture = await issueHarness({});
     writeMemo(fixture.harness, "wf-one", "memo-001", "verdict: impl-drift\ndisposition: pending\nroot_cause_key: lint.comment.unclassified", "First memo.");
     writeMemo(fixture.harness, "wf-two", "memo-001", "verdict: impl-drift\ndisposition: pending\nroot_cause_key: lint.comment.unclassified", "Second memo.");
     const data = okData(await executeCommand("audit.drift", { harness: fixture.harness }, context(fixture.root)));
@@ -532,7 +530,7 @@ describe("audit.drift contract", () => {
   });
 
   test("refuses omitted --harness and relative --pr-findings on a launch-directory connection", async () => {
-    const fixture = await issueHarness({ withExecutionStore: false });
+    const fixture = await issueHarness({});
     const launchContext: InvocationContext = { ...context(fixture.root), launchDirectory: true };
     const omitted = await executeCommand("audit.drift", {}, launchContext);
     expect(omitted).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2, details: { launch_directory: true } });
@@ -548,7 +546,7 @@ describe("audit.drift contract", () => {
   });
 
   test("reads committed WAL data without touching the lane sidecars", async () => {
-    const fixture = await issueHarness({ withExecutionStore: false });
+    const fixture = await issueHarness({});
     const invocation = context(fixture.root);
     await seedIssue(invocation, fixture.harness, {
       title: "WAL base issue",
@@ -575,7 +573,7 @@ describe("audit.drift contract", () => {
   });
 
   test("scans occurrences on closed issues too", async () => {
-    const fixture = await issueHarness({ withExecutionStore: false });
+    const fixture = await issueHarness({});
     const invocation = context(fixture.root);
     const seeded = await seedIssue(invocation, fixture.harness, {
       title: "Closed issue drift",
@@ -607,7 +605,7 @@ describe("audit.drift contract", () => {
   });
 
   test("forms a candidate from two distinct issues with one occurrence each", async () => {
-    const fixture = await issueHarness({ withExecutionStore: false });
+    const fixture = await issueHarness({});
     const invocation = context(fixture.root);
     const first = await seedIssue(invocation, fixture.harness, {
       title: "Cross issue one",
@@ -634,7 +632,7 @@ describe("audit.drift contract", () => {
   });
 
   test("uses root_cause_key over a multiline counterexample and the Finding", async () => {
-    const fixture = await issueHarness({ withExecutionStore: false });
+    const fixture = await issueHarness({});
     writeMemo(
       fixture.harness,
       "wf-one",

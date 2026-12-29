@@ -107,7 +107,7 @@ describe("verify packet contamination guards", () => {
       const f = fixture();
       const ctx = invocation(f.root);
       const inline = await executeCommand("verify.packet", {
-        workflow: `wf-verdict-inline-${index}`,
+        run: `wf-verdict-inline-${index}`,
         cp: "CP1",
         observationText: item.content,
         harness: f.harness,
@@ -128,7 +128,7 @@ describe("verify packet contamination guards", () => {
 
       const observationFile = writeText(path.join(f.root, `obs-${index}.txt`), item.content);
       const fromFile = await executeCommand("verify.packet", {
-        workflow: `wf-verdict-file-${index}`,
+        run: `wf-verdict-file-${index}`,
         cp: "CP1",
         observation: observationFile,
         harness: f.harness,
@@ -144,7 +144,7 @@ describe("verify packet contamination guards", () => {
     const ctx = invocation(f.root);
     const inlineText = "Rendered header and action buttons look correct on desktop.";
     const inline = await executeCommand("verify.packet", {
-      workflow: "wf-advisory-inline",
+      run: "wf-advisory-inline",
       cp: "CP1",
       observationText: inlineText,
       harness: f.harness,
@@ -155,7 +155,7 @@ describe("verify packet contamination guards", () => {
 
     const observationFile = writeText(path.join(f.root, "docs-check.txt"), "Checked the rendered documentation page layout.\n");
     const fromFile = await executeCommand("verify.packet", {
-      workflow: "wf-advisory-file",
+      run: "wf-advisory-file",
       cp: "CP1",
       observation: observationFile,
       harness: f.harness,
@@ -175,7 +175,7 @@ describe("verify packet contamination guards", () => {
       "",
     ].join("\n");
     const res = await executeCommand("verify.packet", {
-      workflow: "wf-clean-test-output",
+      run: "wf-clean-test-output",
       cp: "CP1",
       observationText: cleanObservation,
       harness: f.harness,
@@ -191,7 +191,7 @@ describe("verify packet contamination guards", () => {
     const f = fixture();
     const ctx = invocation(f.root);
     const res = await executeCommand("verify.packet", {
-      workflow: "wf-bare-fractions",
+      run: "wf-bare-fractions",
       cp: "CP1",
       observationText: [
         "$ bun test packages/commands/test/sample.test.ts",
@@ -217,7 +217,7 @@ describe("verify packet contamination guards", () => {
       const f = fixture();
       const ctx = invocation(f.root);
       const res = await executeCommand("verify.packet", {
-        workflow: `wf-bare-exec-${index}`,
+        run: `wf-bare-exec-${index}`,
         cp: "CP1",
         observationText,
         harness: f.harness,
@@ -243,7 +243,7 @@ describe("verify packet contamination guards", () => {
       const f = fixture();
       const ctx = invocation(f.root);
       const res = await executeCommand("verify.packet", {
-        workflow: `wf-test-evidence-${index}`,
+        run: `wf-test-evidence-${index}`,
         cp: "CP1",
         observationText,
         harness: f.harness,
@@ -259,7 +259,7 @@ describe("verify packet contamination guards", () => {
     const baseObs = writeText(path.join(f.root, "base-doc.txt"), "Baseline documentation layout notes.\n");
     const cpObs = writeText(path.join(f.root, "cp-doc.txt"), "Checkpoint documentation layout notes.\n");
     const res = await executeCommand("verify.packet", {
-      workflow: "wf-paired-doc",
+      run: "wf-paired-doc",
       cp: "CP1",
       baseObservation: baseObs,
       cpObservation: cpObs,
@@ -278,7 +278,7 @@ describe("verify packet contamination guards", () => {
     const rawDiff = writeText(path.join(f.root, "raw-diff.txt"), "diff --git a/x b/x\n");
     const docObs = writeText(path.join(f.root, "doc.txt"), "documentation notes\n");
     const recordRes = await executeCommand("verify.record", {
-      workflow: "wf-record-recovery",
+      run: "wf-record-recovery",
       cp: "CP1",
       verdict: "on-track",
       baseObservation: docObs,
@@ -291,7 +291,7 @@ describe("verify packet contamination guards", () => {
     expect(recoveryOf(recordRes)).not.toContain("prior verdict/score");
 
     const packetRes = await executeCommand("verify.packet", {
-      workflow: "wf-packet-recovery",
+      run: "wf-packet-recovery",
       cp: "CP1",
       observationText: "Verdict: on-track\n",
       harness: f.harness,
@@ -307,7 +307,7 @@ describe("verify packet contamination guards", () => {
     const docObs = writeText(path.join(f.root, "doc-obs.txt"), "Documentation checkpoint notes.\n");
     const verdictObs = writeText(path.join(f.root, "verdict-obs.txt"), "Verdict: on-track\n**Verdict**: Approve\nscore: 5/5\n");
     const res = await executeCommand("verify.record", {
-      workflow: "wf-record-prior",
+      run: "wf-record-prior",
       cp: "CP1",
       verdict: "on-track",
       baseObservation: docObs,
@@ -319,7 +319,7 @@ describe("verify packet contamination guards", () => {
 
     const qcObs = writeText(path.join(f.root, "qc-obs.txt"), "QC Verdict: Approve\n");
     const qcRes = await executeCommand("verify.record", {
-      workflow: "wf-record-qc-soft",
+      run: "wf-record-qc-soft",
       cp: "CP1",
       verdict: "on-track",
       baseObservation: docObs,
@@ -335,7 +335,7 @@ describe("verify packet contamination guards", () => {
     const f = fixture();
     const ctx = invocation(f.root);
     const res = await executeCommand("verify.packet", {
-      workflow: "wf-ordinary-test-output",
+      run: "wf-ordinary-test-output",
       cp: "CP1",
       observationText: "command: bun test\n3 passed, 1 failed\nexit code 1\n",
       harness: f.harness,
@@ -348,7 +348,7 @@ describe("verify packet contamination guards", () => {
     const f = fixture();
     const ctx = invocation(f.root);
     const res = await executeCommand("verify.packet", {
-      workflow: "wf-verdict-prose",
+      run: "wf-verdict-prose",
       cp: "CP1",
       observationText: [
         "$ bun test packages/commands/test/sample.test.ts",
@@ -368,7 +368,7 @@ describe("verify packet contamination guards", () => {
     const f = fixture();
     const ctx = invocation(f.root);
     const res = await executeCommand("verify.packet", {
-      workflow: "wf-generic-markers",
+      run: "wf-generic-markers",
       cp: "CP1",
       observationText: "Overall Verdict: goal-or-assumption-break\nOverall score: 4/5\n",
       harness: f.harness,

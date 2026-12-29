@@ -59,7 +59,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "upgrades a store's schema to this build",
     protectedRisk: "a store written by a newer build silently downgraded, or a one-way migration applied over live authority",
     recovery: { registrationId: "store.schema-unsupported" },
-    testSelector: "packages/omp/test/coordinator-extension.test.ts::a newer store schema surfaces the loaded build's own refusal and its running-module provenance",
+    testSelector: "packages/engine/src/kernel/collaboration-store-contract.test.ts::a newer ledger with a changed inventory reports the upgrade verdict",
   },
   {
     id: "store.collaboration.restore",
@@ -77,7 +77,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "adopts an observed remote binding as this checkout's authority",
     protectedRisk: "a binding adopted while the observed remote state is stale or foreign",
     recovery: { registrationId: "collaboration.stale-binding" },
-    testSelector: "packages/cli/test/store-read.test.ts::remote bootstrap: an unbound checkout refuses and creates no execution state",
+    testSelector: "packages/commands/test/issue-sync.test.ts::apply refuses a stale collaboration binding with collaboration.stale-binding",
   },
   {
     id: "store.collaboration.bind",
@@ -86,7 +86,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "records the repository's external Linear project mirror binding",
     protectedRisk: "a rebind that repoints already-mirrored issues at a different remote project",
     recovery: { registrationId: "linear.rebind-refused" },
-    testSelector: "packages/commands/test/store-execution.test.ts::store collaboration bind records the repository Linear binding and refuses a rebind",
+    testSelector: "packages/engine/src/domains/collaboration/project-bindings.test.ts::rebinding the identical scope is a no-op while a changed scope or provider is refused",
   },
   {
     id: "store.collaboration.withdraw",
@@ -95,7 +95,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "withdraws this checkout's collaboration selector observation",
     protectedRisk: "a withdrawal that drops a binding other lanes still address",
     recovery: { registrationId: "collaboration.cutover-required" },
-    testSelector: "packages/commands/test/store-execution.test.ts::store.upgrade refuses a combined source that holds an open mirror run and preserves the run row",
+    testSelector: "packages/commands/src/refusal-recovery-self-loop.test.ts::collaboration.cutover-required remains terminal with no argv",
   },
   {
     id: "store.collaboration.remote.bind",
@@ -104,7 +104,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "binds the remote authority provider for this repository",
     protectedRisk: "a remote authority bound to a provider identity the caller does not control",
     recovery: { registrationId: "collaboration.stale-binding" },
-    testSelector: "packages/commands/test/store-execution.test.ts::store init on a local lane prints the engine's stale-binding recovery, not adopt advice",
+    testSelector: "packages/commands/test/issue-sync.test.ts::apply refuses a stale collaboration binding with collaboration.stale-binding",
   },
   {
     id: "store.collaboration.remote.observe",
@@ -131,7 +131,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "prepares the review worktree and its materials",
     protectedRisk: "a review worktree prepared for an ambiguous or unresolved target",
     recovery: { registrationId: "prreview.setup.rollback-incomplete" },
-    testSelector: "packages/commands/test/process.test.ts::review setup rollback removes its own clean checkout without a global prune",
+    testSelector: "packages/commands/test/review-prepare-rollback-recovery.test.ts::dirty and moved/unproven residuals preserve work before removal and retry",
   },
   {
     id: "review.cleanup",
@@ -140,7 +140,7 @@ const ELEVATED: readonly Extract<GateRecord, { risk: "destructive-or-privileged"
     trigger: "removes the recorded PR-review worktree and branch",
     protectedRisk: "a review worktree or branch removed without its saved report or against another recorded branch",
     recovery: { registrationId: "worktree.cleanup.refused" },
-    testSelector: "packages/commands/test/process.test.ts::cannot resolve the main worktree \u2014 refused, not internal",
+    testSelector: "packages/engine/src/kernel/refusal-recovery.test.ts::worktree.cleanup.refused resolves the cleanup recovery",
   },
   {
     id: "view.serve",
@@ -195,7 +195,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "writes a backup manifest to a create-only destination",
     protectedRisk: "an existing recovery point overwritten by a later, possibly damaged, copy",
     recovery: { registrationId: "collaboration.backup-incomplete" },
-    testSelector: "packages/engine/src/application/store-activation.test.ts::a collaboration revision move during the copy refuses and publishes no pair",
+    testSelector: "packages/engine/src/application/store-activation.test.ts::a manifest claiming another collaboration generation is refused",
   },
   {
     id: "verify.init",
@@ -285,7 +285,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "creates the harness directory tree and its default project",
     protectedRisk: "a harness scaffolded into an MCP server's undeclared launch directory instead of a named workspace",
     recovery: { registrationId: "command.invalid-input" },
-    testSelector: "packages/cli/test/mcp-harness-root.test.ts::an unpinned no-argument harness.init is refused and writes nothing into the launch directory",
+    testSelector: "packages/commands/test/local.test.ts::harness.config refuses an undeclared launch directory for project writes",
   },
   {
     id: "harness.config",

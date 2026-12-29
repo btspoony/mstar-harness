@@ -25,7 +25,7 @@ const REMOTE_ROOTS = [
   "packages/engine/src/domains/collaboration/collaboration-remote-read.ts",
   "packages/engine/src/kernel/collaboration-store.ts",
   "packages/engine/src/kernel/collaboration-identity.ts",
-  "packages/engine/src/application/store-activation.ts",
+  "packages/engine/src/domains/collaboration/collaboration-authority.ts",
   "packages/commands/src/families/store.ts",
 ] as const;
 
@@ -479,7 +479,6 @@ describe("provider isolation: the built CLI under the deny-and-record guard", ()
       expect(cli([...REMOTE, "bind", "--harness", harness, "--input", sandbox.writeJson("bind", {
         version: 1, selectorCommit: published.commit, generation: published.generation, checks: [fixture.verify()],
       })]).exitCode).toBe(0);
-      expect(cli(["store", "init", "--harness", harness]).exitCode).toBe(0);
       expect(cli([...REMOTE, "observe", "--harness", harness, "--input", sandbox.writeJson("observe", fixture.observe(REMOTE_PROJECT, 0))]).exitCode).toBe(0);
       expect(cli(["issue", "list", "--harness", harness]).data.providerIssues).toHaveLength(1);
 
@@ -514,7 +513,6 @@ describe("provider isolation: the built CLI under the deny-and-record guard", ()
       expect(cli([...REMOTE, "bind", "--harness", harness, "--input", sandbox.writeJson("gh-bind", {
         version: 1, selectorCommit: published.commit, generation: published.generation, checks: [fixture.verifyGitHub()],
       })]).exitCode).toBe(0);
-      expect(cli(["store", "init", "--harness", harness]).exitCode).toBe(0);
       expect(cli([...REMOTE, "observe", "--harness", harness, "--input", sandbox.writeJson("gh-observe", fixture.observeGitHub(GITHUB_REMOTE_PROJECT, 0))]).exitCode).toBe(0);
 
       expect(cli(["issue", "list", "--harness", harness]).data.providerIssues).toHaveLength(1);
@@ -588,7 +586,6 @@ describe("remote refusals at the CLI boundary", () => {
     };
 
     expect(sandbox.bind(positive()).exitCode).toBe(0);
-    expect(sandbox.init().exitCode).toBe(0);
     expect(sandbox.observe(submission(positive(), 0, true)).data).toMatchObject({ revision: 1, completeness: "complete" });
 
     const operation = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";

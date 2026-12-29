@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import * as nodeOs from "node:os";
 import { join } from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { initializeStore, openCollaborationStore, withCollaborationWrite } from "@mstar-harness/engine/kernel";
+import { openCollaborationStore, withCollaborationWrite } from "@mstar-harness/engine/kernel";
 import { executeCommand } from "../src/index.js";
 import { failure, getMilestoneCommandDefinitions, MILESTONE_ISSUE_ROLLUP_LIMIT } from "../src/families/milestone.js";
 import { assertClassifiedEnvelope } from "./navigation-family.test-support.js";
@@ -29,7 +29,6 @@ async function laneFixture(cwd: string, harness: string): Promise<void> {
   writeFileSync(join(cwd, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${cwd.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
   mkdirSync(harness, { recursive: true });
   await ensureCollaborationAuthority({ harnessDir: harness });
-  (await initializeStore({ harnessDir: harness })).close();
 }
 test("milestone failure recovery names executable commands for store and coordination codes", () => {
  const cases: Array<{ code: string; detail: string; expected: string[] }> = [

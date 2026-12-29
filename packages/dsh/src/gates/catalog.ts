@@ -78,7 +78,7 @@ function syncAuthoritySelection(_harnessDir: string, _hint?: SessionHint): Workf
   return {
     kind: 'error',
     code: 'status.missing',
-    message: 'no ACTIVE execution workflow was read by the synchronous catalog consumer \u2014 the execution authority serves the active set; register one with "mstar plan run" (plan) or "mstar iteration run"',
+    message: 'no ACTIVE execution workflow was read by the synchronous catalog consumer \u2014 the execution authority serves the active set; register one with "mstar run init"',
   }
 }
 
@@ -582,7 +582,7 @@ function issueAuthorityFailureDisclosure(facts: StoreFactsView | undefined): str
   // Operator- and tool-controlled text: screened like every other embedded
   // value, so a `{{…}}` in a path or a driver message can never throw here.
   const cause = facts.diagnostic === null ? 'no diagnostic recorded' : stripInterpolationHazard(facts.diagnostic)
-  return `issues: unavailable (${cause}) — the open-issue rollup was NOT read; repair the store (mstar store init|upgrade), then read the live rollup with mstar status tech-debt`
+  return `issues: unavailable (${cause}) — the open-issue rollup was NOT read; repair the store (mstar store upgrade), then read the live rollup with mstar status tech-debt`
 }
 
 /**

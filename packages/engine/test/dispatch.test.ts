@@ -712,7 +712,7 @@ describe("composeDispatchGate, legacy format, parallel tracks, and readAssignmen
       for (const segments of [
         [".mstar", "sdd", "plan-1", "assignments"],
         [".mstar", "iterations", "iter-1", "assignments"],
-        [".mstar", "workflows", "wf-1", "assignments"],
+        [".mstar", "runs", "wf-1", "assignments"],
         [".mstar", "assignments"],
       ]) {
         const file = homeFile(segments);

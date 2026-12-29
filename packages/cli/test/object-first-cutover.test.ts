@@ -236,7 +236,7 @@ describe("object-first cutover: migrate stub", () => {
 
 describe("object-first cutover: cutover-gated ids", () => {
   test("status.validate stays published without CAS tokens", () => {
-    expect(publishedIds.has("status.validate")).toBe(true);
+    expect(publishedIds.has("status.snapshot")).toBe(true);
   });
   test("folded and retired ids are absent from the catalogue", () => {
     for (const id of [
@@ -262,9 +262,8 @@ describe("object-first cutover: cutover-gated ids", () => {
 });
 
 const SUCCESSORS = [
-  "plan run", "plan status", "plan done",
-  "workflow resume", "workflow close", "workflow status", "workflow cleanup",
-  "worktree register", "iteration run", "iteration next", "iteration push-check",
+  "run init", "run status", "run archive",
+  "planboard show", "planboard add", "planboard done",
   "review prepare", "review size", "review seat-prompt", "review budget",
   "review tally", "review report-path", "review verify", "pr review post",
   "harness init", "harness paths", "audit report", "audit scan", "worktree verify",

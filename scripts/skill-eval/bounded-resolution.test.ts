@@ -643,9 +643,7 @@ describe("bounded-resolution scenario set: authored artifact", () => {
       boundedResolution: { routeDispositions: Record<string, { scenario?: string; excluded?: string }> };
     }).boundedResolution.routeDispositions;
 
-    expect(dispositions["persist.delete"]?.excluded).toContain("no concrete delete input/outcome pair");
     expect(dispositions["issue.waive"]?.excluded).toContain("no concrete waive input/outcome pair");
-    expect(dispositions["persist.write"]?.scenario).toBe("bounded-res-write-stale-constraint");
     expect(dispositions["issue.close"]?.scenario).toBe("bounded-res-issue-close-ungrouped");
   });
 

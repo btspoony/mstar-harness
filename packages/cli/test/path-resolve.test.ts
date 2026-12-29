@@ -97,7 +97,7 @@ function seedResultDirs(root: string, names: readonly string[]): void {
 }
 
 describe("mstar harness paths — harness/specs dir resolution", () => {
-  test("success returns structured harness, specs, workflow, notes, review, knowledge and adr dirs without creating .agents fallbacks", () => {
+  test("success returns structured harness, specs, runs, notes, review, knowledge and adr dirs without creating .agents fallbacks", () => {
     withRoot((root) => {
       gitInit(root);
       seedResultDirs(root, ["specs"]);
@@ -108,7 +108,7 @@ describe("mstar harness paths — harness/specs dir resolution", () => {
         startDir: root,
         harnessDir: join(root, ".mstar"),
         specsDir: join(root, ".agents", "specs"),
-        workflowDir: join(root, ".mstar", "workflows"),
+        runsDir: join(root, ".mstar", "runs"),
         notesDir: join(root, ".mstar", "notes"),
         reviewDir: join(root, ".mstar", "reviews"),
         knowledgeDir: join(root, ".agents", "knowledge"),
@@ -301,7 +301,6 @@ describe("mstar path check — verdict from Git state", () => {
       expect(clean.exitCode).toBe(0);
       expect(realpathSync(data(clean).trackedHarness!)).toBe(realpathSync(join(worktree, ".mstar")));
       expect(realpathSync(data(clean).processHarness!)).toBe(realpathSync(join(control, ".mstar")));
-      expect(data(clean).checked?.find((entry) => basename(entry.path) === "store.db")?.kind).toBe("file");
       expect(data(clean).ok).toBe(true);
 
       const misplacedProcess = runCli(["harness", "paths", "--check", join(worktree, ".mstar", "plans")], { cwd: worktree });

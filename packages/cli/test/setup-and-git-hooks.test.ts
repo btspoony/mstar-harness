@@ -1668,29 +1668,3 @@ describe("mstar setup", () => {
     });
   });
 });
-
-describe("plan complete hint", () => {
-  test("directs callers to mstar plan done with a non-zero usage exit", { timeout: 30_000 }, () => {
-    withFixture((fixture) => {
-      const result = cli(fixture, ["plan", "complete"]);
-      expect(result.status).not.toBe(0);
-      expect(result.stdout).toContain("mstar plan done");
-      const envelope = JSON.parse(result.stdout) as {
-        status: string;
-        exitCode: number;
-        message: string;
-        details?: { recovery?: string };
-        next?: string[][];
-      };
-      expect(envelope.status).toBe("usage");
-      expect(envelope.exitCode).not.toBe(0);
-      expect(envelope.message).toContain("mstar plan done");
-      expect(envelope.details?.recovery ?? "").toContain("mstar plan done");
-      expect(envelope.next?.flat()).toContain("done");
-
-      const doneHelp = cli(fixture, ["plan", "done", "--help"]);
-      expect(doneHelp.status).toBe(0);
-      expect(doneHelp.stdout).toContain("plan done");
-    });
-  });
-});

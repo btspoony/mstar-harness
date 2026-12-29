@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import * as nodeOs from "node:os";
 import path from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { initializeStore, ISSUE_ACTION_NAMES } from "@mstar-harness/engine/kernel";
+import { ISSUE_ACTION_NAMES } from "@mstar-harness/engine/kernel";
 import { executeCommand, getCommandDefinitions } from "../src/definitions.js";
 import type { CommandDefinition, CommandEffects, InvocationContext } from "../src/types.js";
 
@@ -83,7 +83,6 @@ async function testContext(): Promise<InvocationContext> {
   writeFileSync(path.join(root, ".mstarc"), `[collaboration]\nmode=local\nrepo_id=fixture-${root.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").slice(-110)}\n`);
   mkdirSync(harness, { recursive: true });
   await ensureCollaborationAuthority({ harnessDir: harness });
-  await (await initializeStore({ harnessDir: harness })).close();
   return makeInvocation(root, harness);
 }
 

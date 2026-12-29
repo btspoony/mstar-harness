@@ -87,13 +87,13 @@ function visualPlan(planId: string, surface = "visual"): string {
 
 function prepareCaptures(
   harness: string,
-  workflowId: string,
+  runId: string,
   attemptId: string,
   options: { prototype?: boolean; base?: boolean; cp?: boolean; planId?: string } = {},
 ): void {
   const root = options.planId === undefined
-    ? join(harness, "evidence", workflowId)
-    : join(harness, "evidence", workflowId, options.planId);
+    ? join(harness, "evidence", runId)
+    : join(harness, "evidence", runId, options.planId);
   writePng(join(root, "cp-1", attemptId, "captures", "cp.png"));
   if (options.prototype) writePng(join(root, "prototype", attemptId, "captures", "p1.png"));
   if (options.base) writePng(join(root, "base", attemptId, "captures", "base.png"));
@@ -106,34 +106,34 @@ function ownerDecisionBlock(fields: Record<string, string>): string {
 describe("verify visual surface hard gates", () => {
   test("surface persists on manifest, defaults to unspecified for ad-hoc, and refuses conflicting overrides", () => {
     const harness = makeTempDir("surface");
-    const adhoc = initVerification({ harnessRoot: harness, workflowId: "wf-adhoc" });
+    const adhoc = initVerification({ harnessRoot: harness, runId: "wf-adhoc" });
     expect(adhoc.manifest.verification_surface).toBe("unspecified");
 
-    const visualAdhoc = initVerification({ harnessRoot: harness, workflowId: "wf-adhoc-vis", surface: "visual" });
+    const visualAdhoc = initVerification({ harnessRoot: harness, runId: "wf-adhoc-vis", surface: "visual" });
     expect(visualAdhoc.manifest.verification_surface).toBe("visual");
     expectVerificationError(
-      () => initVerification({ harnessRoot: harness, workflowId: "wf-adhoc-vis", surface: "behavioral" }),
+      () => initVerification({ harnessRoot: harness, runId: "wf-adhoc-vis", surface: "behavioral" }),
       "verify.invalid-input",
     );
 
     const planPath = writeText(join(harness, "plans", "p-vis.md"), visualPlan("p-vis"));
-    const planned = initVerification({ harnessRoot: harness, workflowId: "wf-plan-vis", planId: "p-vis", planFilePath: planPath });
+    const planned = initVerification({ harnessRoot: harness, runId: "wf-plan-vis", planId: "p-vis", planFilePath: planPath });
     expect(planned.manifest.verification_surface).toBe("visual");
     expectVerificationError(
-      () => initVerification({ harnessRoot: harness, workflowId: "wf-plan-vis", planId: "p-vis", surface: "behavioral" }),
+      () => initVerification({ harnessRoot: harness, runId: "wf-plan-vis", planId: "p-vis", surface: "behavioral" }),
       "verify.invalid-input",
     );
     expectVerificationError(
-      () => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-plan-vis", planId: "p-vis", cp: "CP1", observationText: "ok", surface: "behavioral" }),
+      () => buildVerificationPacket({ harnessRoot: harness, runId: "wf-plan-vis", planId: "p-vis", cp: "CP1", observationText: "ok", surface: "behavioral" }),
       "verify.invalid-input",
     );
     writeText(planPath, visualPlan("p-vis", "behavioral"));
     expectVerificationError(
-      () => initVerification({ harnessRoot: harness, workflowId: "wf-plan-vis", planId: "p-vis" }),
+      () => initVerification({ harnessRoot: harness, runId: "wf-plan-vis", planId: "p-vis" }),
       "verify.invalid-input",
     );
     expectVerificationError(
-      () => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-plan-vis", planId: "p-vis", cp: "CP1", observationText: "ok" }),
+      () => buildVerificationPacket({ harnessRoot: harness, runId: "wf-plan-vis", planId: "p-vis", cp: "CP1", observationText: "ok" }),
       "verify.invalid-input",
     );
   });
@@ -142,10 +142,10 @@ describe("verify visual surface hard gates", () => {
     const harness = makeTempDir("captures");
     const obs = writeText(join(harness, "obs.txt"), "observation\n");
     const proto = writeText(join(harness, "prototype.html"), "<html>prototype</html>");
-    initVerification({ harnessRoot: harness, workflowId: "wf-vis", surface: "visual" });
+    initVerification({ harnessRoot: harness, runId: "wf-vis", surface: "visual" });
 
     const missingCp = expectVerificationError(
-      () => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-vis", cp: "CP1", observationPath: obs, attemptId: "att-001", baseStatus: "feature-absent", baseReason: "New UI" }),
+      () => buildVerificationPacket({ harnessRoot: harness, runId: "wf-vis", cp: "CP1", observationPath: obs, attemptId: "att-001", baseStatus: "feature-absent", baseReason: "New UI" }),
       "verify.visual-captures-missing",
     );
     expect(missingCp.message).toContain(join(harness, "evidence", "wf-vis", "cp-1", "att-001", "captures"));
@@ -154,20 +154,20 @@ describe("verify visual surface hard gates", () => {
 
     writeText(join(harness, "evidence", "wf-vis", "cp-1", "att-001", "captures", "cp.png"), "not an image\n");
     const brokenImage = expectVerificationError(
-      () => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-vis", cp: "CP1", observationPath: obs, attemptId: "att-001", baseStatus: "feature-absent", baseReason: "New UI" }),
+      () => buildVerificationPacket({ harnessRoot: harness, runId: "wf-vis", cp: "CP1", observationPath: obs, attemptId: "att-001", baseStatus: "feature-absent", baseReason: "New UI" }),
       "verify.visual-captures-missing",
     );
     expect(brokenImage.details.missing_side).toBe("cp");
     writePng(join(harness, "evidence", "wf-vis", "cp-1", "att-001", "captures", "cp.png"));
     const missingPrototype = expectVerificationError(
-      () => buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-vis", cp: "CP1", observationPath: obs, attemptId: "att-001", prototypeFile: proto, prototypeRevision: "p1", baseStatus: "feature-absent", baseReason: "New UI" }),
+      () => buildVerificationPacket({ harnessRoot: harness, runId: "wf-vis", cp: "CP1", observationPath: obs, attemptId: "att-001", prototypeFile: proto, prototypeRevision: "p1", baseStatus: "feature-absent", baseReason: "New UI" }),
       "verify.visual-captures-missing",
     );
     expect(missingPrototype.details.missing_side).toBe("prototype");
     expect(missingPrototype.message).toContain(join(harness, "evidence", "wf-vis", "prototype", "att-001", "captures"));
 
     writePng(join(harness, "evidence", "wf-vis", "prototype", "att-001", "captures", "p1.png"));
-    const pkt = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-vis", cp: "CP1", observationPath: obs, attemptId: "att-001", prototypeFile: proto, prototypeRevision: "p1", baseStatus: "feature-absent", baseReason: "New UI" });
+    const pkt = buildVerificationPacket({ harnessRoot: harness, runId: "wf-vis", cp: "CP1", observationPath: obs, attemptId: "att-001", prototypeFile: proto, prototypeRevision: "p1", baseStatus: "feature-absent", baseReason: "New UI" });
     expect(pkt.verification_surface).toBe("visual");
     expect(pkt.warnings).toContain("verify.fixture-untracked: visual verification has no tracked --fixture-file; mstar-design-system Rule 1/2 unverified.");
     const packetText = readFileSync(pkt.packet_path, "utf8");
@@ -196,20 +196,20 @@ describe("verify visual surface hard gates", () => {
     const digest = readFileSync(join(harness, "evidence", "wf-vis", "digest.md"), "utf8");
     expect(digest).toContain("- visual_compare: visual-compare/index.html");
     expect(digest).toContain("verify.fixture-untracked");
-    expect(inspectVerification({ harnessRoot: harness, workflowId: "wf-vis" }).warnings.some((w) => w.includes("verify.fixture-untracked"))).toBe(true);
+    expect(inspectVerification({ harnessRoot: harness, runId: "wf-vis" }).warnings.some((w) => w.includes("verify.fixture-untracked"))).toBe(true);
 
     const capturedHarness = makeTempDir("captured-redesign");
     const capturedProto = writeText(join(capturedHarness, "prototype.html"), "<html>prototype</html>");
-    initVerification({ harnessRoot: capturedHarness, workflowId: "wf-redesign", surface: "visual", baseStatus: "captured" });
+    initVerification({ harnessRoot: capturedHarness, runId: "wf-redesign", surface: "visual", baseStatus: "captured" });
     prepareCaptures(capturedHarness, "wf-redesign", "att-001", { prototype: false, base: true });
     const capturedBaseObs = writeText(join(capturedHarness, "evidence", "wf-redesign", "base", "att-001", "obs.txt"), "base observation\n");
     const capturedCpObs = writeText(join(capturedHarness, "evidence", "wf-redesign", "cp-1", "att-001", "obs.txt"), "cp observation\n");
     expectVerificationError(
-      () => buildVerificationPacket({ harnessRoot: capturedHarness, workflowId: "wf-redesign", cp: "CP1", baseObservationPath: capturedBaseObs, cpObservationPath: capturedCpObs, attemptId: "att-001", prototypeFile: capturedProto, prototypeRevision: "p1" }),
+      () => buildVerificationPacket({ harnessRoot: capturedHarness, runId: "wf-redesign", cp: "CP1", baseObservationPath: capturedBaseObs, cpObservationPath: capturedCpObs, attemptId: "att-001", prototypeFile: capturedProto, prototypeRevision: "p1" }),
       "verify.visual-captures-missing",
     );
     writePng(join(capturedHarness, "evidence", "wf-redesign", "prototype", "att-001", "captures", "p1.png"));
-    const redesign = buildVerificationPacket({ harnessRoot: capturedHarness, workflowId: "wf-redesign", cp: "CP1", baseObservationPath: capturedBaseObs, cpObservationPath: capturedCpObs, attemptId: "att-001", prototypeFile: capturedProto, prototypeRevision: "p1" });
+    const redesign = buildVerificationPacket({ harnessRoot: capturedHarness, runId: "wf-redesign", cp: "CP1", baseObservationPath: capturedBaseObs, cpObservationPath: capturedCpObs, attemptId: "att-001", prototypeFile: capturedProto, prototypeRevision: "p1" });
     expect(readFileSync(redesign.packet_path, "utf8")).toContain("## Visual Captures");
   });
 
@@ -225,27 +225,27 @@ describe("verify visual surface hard gates", () => {
     const mstarFixture = writeText(join(root, ".mstar", "hidden.json"), "{}\n");
 
     expectVerificationError(
-      () => initVerification({ harnessRoot: harness, workflowId: "wf-bad-fixture-1", surface: "visual", fixtureFile: harnessFixture }),
+      () => initVerification({ harnessRoot: harness, runId: "wf-bad-fixture-1", surface: "visual", fixtureFile: harnessFixture }),
       "verify.fixture-not-tracked",
     );
     expectVerificationError(
-      () => initVerification({ harnessRoot: harness, workflowId: "wf-bad-fixture-2", surface: "visual", fixtureFile: mstarFixture }),
+      () => initVerification({ harnessRoot: harness, runId: "wf-bad-fixture-2", surface: "visual", fixtureFile: mstarFixture }),
       "verify.fixture-not-tracked",
     );
     expectVerificationError(
-      () => initVerification({ harnessRoot: harness, workflowId: "wf-bad-fixture-3", surface: "visual", fixtureFile: join(root, "missing.json") }),
+      () => initVerification({ harnessRoot: harness, runId: "wf-bad-fixture-3", surface: "visual", fixtureFile: join(root, "missing.json") }),
       "verify.fixture-not-tracked",
     );
     expectVerificationError(
-      () => initVerification({ harnessRoot: harness, workflowId: "wf-bad-fixture-4", surface: "visual", fixtureFile: untrackedFixture }),
+      () => initVerification({ harnessRoot: harness, runId: "wf-bad-fixture-4", surface: "visual", fixtureFile: untrackedFixture }),
       "verify.fixture-not-tracked",
     );
 
-    initVerification({ harnessRoot: harness, workflowId: "wf-fixture", surface: "visual", fixtureFile: trackedFixture });
+    initVerification({ harnessRoot: harness, runId: "wf-fixture", surface: "visual", fixtureFile: trackedFixture });
     prepareCaptures(harness, "wf-fixture", "att-001", { prototype: true });
     const pkt = buildVerificationPacket({
       harnessRoot: harness,
-      workflowId: "wf-fixture",
+      runId: "wf-fixture",
       cp: "CP1",
       observationPath: obs,
       attemptId: "att-001",
@@ -259,10 +259,10 @@ describe("verify visual surface hard gates", () => {
     const packetText = readFileSync(pkt.packet_path, "utf8");
     expect(packetText).toContain(`- fixture_file: ${trackedFixture}`);
     expect(packetText).not.toContain("tracked_fixture: missing");
-    expect(inspectVerification({ harnessRoot: harness, workflowId: "wf-fixture" }).manifest?.fixture_file).toBe(trackedFixture);
+    expect(inspectVerification({ harnessRoot: harness, runId: "wf-fixture" }).manifest?.fixture_file).toBe(trackedFixture);
 
-    recordVerification({ harnessRoot: harness, workflowId: "wf-fixture", cp: "CP1", verdict: "on-track", fixtureFile: trackedFixture });
-    expect(inspectVerification({ harnessRoot: harness, workflowId: "wf-fixture" }).manifest?.fixture_file).toBe(trackedFixture);
+    recordVerification({ harnessRoot: harness, runId: "wf-fixture", cp: "CP1", verdict: "on-track", fixtureFile: trackedFixture });
+    expect(inspectVerification({ harnessRoot: harness, runId: "wf-fixture" }).manifest?.fixture_file).toBe(trackedFixture);
     expect(readFileSync(join(harness, "evidence", "wf-fixture", "digest.md"), "utf8")).toContain(`- fixture_file: ${trackedFixture}`);
 
     rmSync(trackedFixture);
@@ -270,7 +270,7 @@ describe("verify visual surface hard gates", () => {
     writePng(join(harness, "evidence", "wf-fixture", "prototype", "att-002", "captures", "p1.png"));
     const deletedFixturePkt = buildVerificationPacket({
       harnessRoot: harness,
-      workflowId: "wf-fixture",
+      runId: "wf-fixture",
       cp: "CP1",
       observationPath: obs,
       attemptId: "att-002",
@@ -282,7 +282,7 @@ describe("verify visual surface hard gates", () => {
     expect(deletedFixturePkt.warnings.some((w) => w.includes("verify.fixture-untracked"))).toBe(true);
     const deletedPacketText = readFileSync(deletedFixturePkt.packet_path, "utf8");
     expect(deletedPacketText).toContain("- tracked_fixture: missing (mstar-design-system Rule 1/2 unverified)");
-    expect(inspectVerification({ harnessRoot: harness, workflowId: "wf-fixture" }).warnings.some((w) => w.includes("verify.fixture-untracked"))).toBe(true);
+    expect(inspectVerification({ harnessRoot: harness, runId: "wf-fixture" }).warnings.some((w) => w.includes("verify.fixture-untracked"))).toBe(true);
   });
 
   test("prototype waiver intent requires an active non-superseded Owner receipt", () => {
@@ -290,11 +290,11 @@ describe("verify visual surface hard gates", () => {
     const harness = join(root, "harness");
     const obs = writeText(join(root, "obs.txt"), "observation\n");
     const proto = writeText(join(root, "prototype.html"), "<html>prototype</html>");
-    initVerification({ harnessRoot: harness, workflowId: "wf-waiver", surface: "visual" });
+    initVerification({ harnessRoot: harness, runId: "wf-waiver", surface: "visual" });
     prepareCaptures(harness, "wf-waiver", "att-001", { prototype: true });
     const baseInput = {
       harnessRoot: harness,
-      workflowId: "wf-waiver",
+      runId: "wf-waiver",
       cp: "CP1",
       observationPath: obs,
       prototypeFile: proto,
@@ -465,12 +465,12 @@ describe("verify visual surface hard gates", () => {
   test("escapes capture paths embedded in visual-compare inline script", () => {
     const harness = makeTempDir("script-escape");
     const obs = writeText(join(harness, "obs.txt"), "observation\n");
-    initVerification({ harnessRoot: harness, workflowId: "wf-script", surface: "visual" });
+    initVerification({ harnessRoot: harness, runId: "wf-script", surface: "visual" });
     writePng(join(harness, "evidence", "wf-script", "cp-1", "att-001", "captures", "cp.png"));
     writePng(join(harness, "evidence", "wf-script", "prototype", "att-001", "captures", "a<", "script>.png"));
     const pkt = buildVerificationPacket({
       harnessRoot: harness,
-      workflowId: "wf-script",
+      runId: "wf-script",
       cp: "CP1",
       observationPath: obs,
       attemptId: "att-001",

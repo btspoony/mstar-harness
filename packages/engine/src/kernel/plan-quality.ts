@@ -495,7 +495,7 @@ const TRACE_GOAL_PARTS: Readonly<Record<string, true>> = { "expected behavior ch
 /** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A goal item is DECLARED by its own list item,
  * never by a prose mention, so "- **G2:** supersedes G1" declares G2 alone and a criterion can only map a declared id. */
 const TRACE_GOAL_DECLARATION_RE = /^(?:[-*+]|\d+[.)])\s+\*{0,2}G(\d+)(?![\w-])/;
-/** see packages/engine/src/domains/run/sdd.ts - Task recognition matches the SDD consumers' `^#+[ \t]+Task[ \t]+\d+`
+/** see packages/engine/src/domains/run/compass.ts - Task recognition matches the SDD consumers' `^#+[ \t]+Task[ \t]+\d+`
  * on the trimmed heading text: any number of leading `#` is a heading there, and the number run ends at the first
  * non-digit, so `## Task 1_setup` is task 1 for SDD and a task block here. */
 const TRACE_TASK_HEADING_RE = /^#+[ \t]+Task[ \t]+\d+/;

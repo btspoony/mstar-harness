@@ -32,7 +32,7 @@ const fixtures: string[] = [];
 function buildHarness(id: string, mstarc?: string): string {
   const root = mkdtempSync(join(tmpdir(), `${id}-`));
   const harness = join(root, ".mstar");
-  mkdirSync(join(harness, "workflows"), { recursive: true });
+  mkdirSync(join(harness, "runs"), { recursive: true });
   mkdirSync(join(harness, "projects"), { recursive: true });
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
   if (mstarc) writeFileSync(join(root, ".mstarc"), mstarc);
@@ -110,7 +110,7 @@ describe("build-zcode-hooks — committed artifacts", () => {
   });
 
   test.each<[string, string, string[]]>([
-    ["session-context bundles the engine without a bare import", SESSION_CONTEXT_OUTFILE, ["readExecutionAuthority"]],
+    ["session-context bundles file-native run summary without a bare import", SESSION_CONTEXT_OUTFILE, ["summarizeRuns", "File-native runs"]],
     ["engine is inlined: no bare @mstar-harness/engine import survives (omp precedent)", OUTFILE, ["harnessDocKindOfTarget", "status.invalid-json"]],
     ["verify-stop bundle is standalone with no bare @mstar-harness/engine import", VERIFY_STOP_OUTFILE, ["MSTAR_AUTONOMOUS_STOP"]],
   ])("%s", (_title, outfile, symbols) => {
@@ -132,7 +132,7 @@ describe("build-zcode-hooks — node-run rendered smoke of the BUILT artifact", 
     const run = nodeRunGate({
       tool_name: "Write",
       tool_input: {
-        file_path: join(root, ".mstar", "workflows", "wf-x", "snapshot.json"),
+        file_path: join(root, ".mstar", "runs", "wf-x", "snapshot.json"),
         content: JSON.stringify({ schema_version: 1, id: "wf-x", type: "plan", status: "running", started_at: "2026-09-08", updated_at: "2026-09-08", plans: [], version: 2 }),
       },
     });
@@ -140,7 +140,7 @@ describe("build-zcode-hooks — node-run rendered smoke of the BUILT artifact", 
     expect(run.stdout).toBe("");
     const lines = run.stderr.trimEnd().split("\n");
     expect(lines[0]).toContain("[Morning Star write gate] blocked Write to ");
-    expect(lines[0]).toContain("workflows/wf-x/snapshot.json");
+    expect(lines[0]).toContain("runs/wf-x/snapshot.json");
     expect(lines.some((line) => line.startsWith("[medium] workflow.snapshot.reserved-version: ") && line.endsWith(SKILL_POINTER))).toBe(true);
     expect(run.stderr).toContain("\u2014");
     expect(run.stderr).not.toContain("\u00e2"); // latin-1 mojibake marker

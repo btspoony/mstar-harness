@@ -25,7 +25,7 @@ import { join, resolve } from "node:path";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { addMilestone, captureIssue, listIssues, queryMilestones } from "@mstar-harness/engine/application/issue";
 import { ensureCollaborationAuthority, withStoreRead } from "@mstar-harness/engine/application";
-import { initializeStore, listDocuments, openStore, readCollaborationAuthority, type StoreContext } from "@mstar-harness/engine/kernel";
+import { listDocuments, readCollaborationAuthority, type StoreContext } from "@mstar-harness/engine/kernel";
 import { FIXTURE_ISSUE_ID, REMOTE_PROJECT, RemoteCollaborationFixture } from "./support/remote-collaboration-fixture";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
@@ -40,7 +40,6 @@ const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
     { file: "packages/engine/src/kernel/collaboration-identity.test.ts", title: "an origin-less repository needs an explicit repo id" },
   ],
   "2. Remote sandbox handoff": [
-    { file: "packages/cli/test/issue-cutover.test.ts", title: "status|bind|observe admit evidence, native detail is visible, and business writes refuse in the read-only cache" },
     { file: "packages/engine/src/kernel/collaboration-v14.test.ts", title: "a fresh v14 store initializes with the current schema and no retired tables" },
     { file: "packages/engine/src/kernel/collaboration-identity.test.ts", title: "a recorded remote binding makes selector absence a stale binding" },
     { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "the GitHub Issues remote lifecycle runs with zero token, client, or outbound transport attempts" },
@@ -56,11 +55,8 @@ const OWNERS: Readonly<Record<string, readonly OwnerCase[]>> = {
     { file: "packages/cli/test/remote-provider-isolation.test.ts", title: "wrong workspace, team and project never bind and never create a cache" },
   ],
   "5. All read models and gates": [
-    { file: "packages/engine/test/store-read.test.ts", title: "milestone and flow reads use admitted repository snapshot evidence" },
-    { file: "packages/engine/test/store-read.test.ts", title: "a current access check over an old traversal never serves a count, rollup or findings gate" },
     { file: "packages/cli/test/store-read.test.ts", title: "each source observation is stamped at its own snapshot, not at request time" },
     { file: "packages/commands/test/view-collab-readonly.test.ts", title: "answer available:false with zero errors and create no store files" },
-    { file: "packages/omp/test/store-cutover.test.ts", title: "pre-activation coordination documents fail closed: missing and staged stores" },
   ],
   "6. Migration and rebinding": [
     { file: "packages/engine/src/kernel/collaboration-v14.test.ts", title: "a v13 lane upgrades to v14 preserving rows and dropping retired tables and columns" },
@@ -227,7 +223,6 @@ describe("collaboration authority — ADR acceptance", () => {
       };
 
       const first = checkout("first");
-      (await initializeStore(first)).close();
       const published = await ensureCollaborationAuthority(first);
       expect(published.repoKey).toBe("github.com/acme/acceptance-reclone");
       const milestone = await addMilestone(
@@ -295,7 +290,6 @@ describe("collaboration authority — ADR acceptance", () => {
         { rootKind: "knowledge", path: ".agents/knowledge/reclone-recovery.md", commit: seededCommit, title: "Reclone recovery" },
       ]);
       expect(existsSync(join(second.harnessDir, "store.db"))).toBe(false);
-      await expect(openStore(second, "read")).rejects.toMatchObject({ code: "store.not-initialized" });
     } finally {
       restoreEnvironment(ambient);
       restore.mockRestore();

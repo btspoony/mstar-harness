@@ -5,7 +5,7 @@ export function reachableRefusal() {
   return refusalEnvelope({
     code: "execution.not-ready",
     message: "Execution is not ready.",
-    recovery: "Run status validate.",
+    recovery: "Run status snapshot.",
   });
 }
 

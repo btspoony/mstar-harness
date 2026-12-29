@@ -298,7 +298,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
   }) as const;
   const rel = "skills/mstar-foo/SKILL.md";
   const opts = (
-    cliCommands: string[] = ["status validate"],
+    cliCommands: string[] = ["status snapshot"],
     engineExports: EngineExportIndex = subpathIndex({}),
     binNames: string[] = declaredBins(),
   ) => ({ cliCommands: new Set(cliCommands), engineExports, binNames });
@@ -308,10 +308,10 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
     expect(binNames).toEqual(expect.arrayContaining(["mstar", "mstar-harness"]));
     const { calloutsChecked, cliCitationsChecked, failures } = checkEngineCallouts(
       [
-        { rel, text: callout("run `mstar status validate <path>`") },
+        { rel, text: callout("run `mstar status snapshot <path>`") },
         { rel, text: callout("run `mstar-harness dispatch validate <file>`") },
       ],
-      opts(["status validate", "dispatch validate"], subpathIndex({}), binNames),
+      opts(["status snapshot", "dispatch validate"], subpathIndex({}), binNames),
     );
     expect(calloutsChecked).toBe(2);
     expect(cliCitationsChecked).toBe(2);
@@ -336,7 +336,7 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
   });
 
   test("the collapsed marker is what Guard 1 scans (marker pin)", () => {
-    const body = "run `mstar status validate <path>`";
+    const body = "run `mstar status snapshot <path>`";
     const collapsed = checkEngineCallouts([{ rel, text: callout(body) }], opts());
     expect(collapsed.calloutsChecked).toBe(1);
     expect(collapsed.cliCitationsChecked).toBe(1);
@@ -350,12 +350,12 @@ describe("checkEngineCallouts — Guard 1 CLI citation binary-prefix check", () 
   test("named engine symbols in a collapsed callout are checked like imports", () => {
     const symbolOpts = opts(undefined, subpathIndex({ kernel: ["assertDefaultBranchProtected", "canonicalizeNearestExisting"] }));
     const known = checkEngineCallouts(
-      [{ rel, text: callout("run `mstar status validate` (engine `assertDefaultBranchProtected`, `canonicalizeNearestExisting`)") }],
+      [{ rel, text: callout("run `mstar status snapshot` (engine `assertDefaultBranchProtected`, `canonicalizeNearestExisting`)") }],
       symbolOpts,
     );
     expect(known.failures).toEqual([]);
     const unknown = checkEngineCallouts(
-      [{ rel, text: callout("run `mstar status validate` (engine `assertDefaultBranchProtectd`)") }],
+      [{ rel, text: callout("run `mstar status snapshot` (engine `assertDefaultBranchProtectd`)") }],
       symbolOpts,
     );
     expect(unknown.failures).toEqual([`${rel}:1 callout names unknown engine export "assertDefaultBranchProtectd"`]);
@@ -524,15 +524,15 @@ describe("canonical CLI command inventory", () => {
     const { cliCommands, failures } = buildCanonicalCommandInventory(REPO_ROOT);
     expect(failures).toEqual([]);
     for (const path of [
-      "status validate",
+      "status snapshot",
       "lint",
-      "iteration next",
+      "run status",
       "review verify",
-      "plan done",
-      "persist get",
+      "run archive",
+      "issue show",
     ]) expect(cliCommands.has(path)).toBe(true);
 
-    for (const path of ["status validate", "lint", "iteration next", "review verify"]) {
+    for (const path of ["status snapshot", "lint", "run status", "review verify"]) {
       const { failures: citationFailures } = checkCliCitationsInText(
         "fixture.md",
         `run \`mstar ${path}\``,
@@ -547,7 +547,7 @@ describe("checkCliCitationsInText — depth-aware nested command validation (Gre
   const binNames = ["mstar", "mstar-harness"];
   const cliCommands = new Set([
     "persist",
-    "persist get",
+    "issue show",
     "sdd",
     "sdd workspace",
     "sdd task-brief",
@@ -770,7 +770,7 @@ describe("checkCalloutDuplication — Guard 6 Engine-check callout dedup", () =>
       "unique callout passes",
       [
         { rel: relA, text: callout("run `mstar lease validate`") },
-        { rel: relB, text: callout("run `mstar status validate <path>`") },
+        { rel: relB, text: callout("run `mstar status snapshot <path>`") },
       ],
     ],
     [
@@ -778,7 +778,7 @@ describe("checkCalloutDuplication — Guard 6 Engine-check callout dedup", () =>
       [
         {
           rel: relA,
-          text: `${callout("run `mstar lease validate`")}\n${callout("run `mstar status validate`")}`,
+          text: `${callout("run `mstar lease validate`")}\n${callout("run `mstar status snapshot`")}`,
         },
       ],
     ],
@@ -2831,7 +2831,7 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
           "`mstar_harness`",
           "`plan.status`",
           "```bash",
-          "mstar status validate",
+          "mstar status snapshot",
           "```",
           "The server publishes no `mstar_store` tool.",
           "## Upgrading from the 5-series",
@@ -2843,7 +2843,7 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
           "## Report command",
           "`mstar harness report`",
         ].join("\n"),
-        "`mstar_plan_bind`, `mstar_execution_clear`, and `mstar_coordinator` are native host tools.",
+        "`mstar_run` is the runtime MCP family tool.",
       );
       const result = checkRepo(dir);
       expect(result.filesScanned).toBeGreaterThan(0);
@@ -2947,7 +2947,7 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
           "Use `--no-cache` before `mstar_report`.",
           "Do not use `mstar_report`.",
           "```bash",
-          "mstar status validate && mstar report",
+          "mstar status snapshot && mstar report",
           "```",
         ].join("\n"),
       );

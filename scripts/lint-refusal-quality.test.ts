@@ -33,23 +33,23 @@ describe("recovery executability", () => {
   });
 
   test("counts a required variadic positional as a required argument", () => {
-    expect(recoveryFailure("Run mstar session run --workflow wf", liveGrammar)).toMatch(/missing a required positional argument/);
-    expect(recoveryFailure("Run mstar session run --workflow wf -- <argv>", liveGrammar)).toBeUndefined();
+    expect(recoveryFailure("Run mstar planboard add", liveGrammar)).toMatch(/missing a required positional argument/);
+    expect(recoveryFailure("Run mstar planboard add -- <text>", liveGrammar)).toBeUndefined();
   });
 
   test("`--` terminates the argv: it is not an operand and its tokens are never parent options", () => {
     // see scripts/lint-refusal-quality.ts (commandFailure)
-    expect(recoveryFailure("Run mstar session run --workflow wf --", liveGrammar)).toMatch(/missing a required positional argument/);
-    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--"], liveGrammar)).toMatch(/missing a required positional argument/);
-    expect(argvFailure(["mstar", "session", "run", "--workflow", "wf", "--", "--bogus"], liveGrammar)).toBeUndefined();
-    expect(recoveryFailure("Run mstar session run --workflow wf -- --bogus", liveGrammar)).toBeUndefined();
+    expect(recoveryFailure("Run mstar planboard add --", liveGrammar)).toMatch(/missing a required positional argument/);
+    expect(argvFailure(["mstar", "planboard", "add", "--"], liveGrammar)).toMatch(/missing a required positional argument/);
+    expect(argvFailure(["mstar", "planboard", "add", "--", "--bogus"], liveGrammar)).toBeUndefined();
+    expect(recoveryFailure("Run mstar planboard add -- --bogus", liveGrammar)).toBeUndefined();
   });
 
   test("`--` is never an option value: the option is left without one", () => {
     // see scripts/lint-refusal-quality.ts (commandFailure)
     expect(recoveryFailure("Run mstar plan bind --workflow --", grammar)).toMatch(/option value for --workflow/);
     expect(argvFailure(["mstar", "plan", "bind", "--workflow", "--"], grammar)).toMatch(/option value for --workflow/);
-    expect(recoveryFailure("Run mstar session run --workflow --", liveGrammar)).toMatch(/option value for --workflow/);
+    expect(recoveryFailure("Run mstar issue show --id --", liveGrammar)).toMatch(/option value for --id/);
   });
 
   test("reports a missing required positional argument", () => {
@@ -100,8 +100,8 @@ describe("recovery executability", () => {
   });
 
   test("does not end a candidate at the dot inside a path value", () => {
-    expect(recoveryFailure("Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json --bogus", liveGrammar)).toMatch(/unsupported option --bogus/);
-    expect(recoveryFailure("Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json", liveGrammar)).toBeUndefined();
+    expect(recoveryFailure("Run mstar verify status --run=wf --plan p --plan-file /tmp/evidence.json --bogus", liveGrammar)).toMatch(/unsupported option --bogus/);
+    expect(recoveryFailure("Run mstar verify status --run=wf --plan p --plan-file /tmp/evidence.json", liveGrammar)).toBeUndefined();
   });
 });
 
@@ -114,7 +114,7 @@ describe("recovery executability at the repository gate", () => {
   };
 
   test("rejects an unknown flag in envelope recovery text", () => {
-    expectFailure(refuse('recovery: "Run mstar status validate --bogus"'), /unsupported option --bogus/);
+    expectFailure(refuse('recovery: "Run mstar status snapshot --bogus"'), /unsupported option --bogus/);
   });
 
   test("rejects a value supplied to a boolean flag in envelope recovery text", () => {
@@ -125,15 +125,15 @@ describe("recovery executability at the repository gate", () => {
     // see scripts/lint-refusal-quality.ts (stringHelperReturns)
     expectFailure(`
       function repair(state: string): string {
-        if (state === "read") return "Run mstar status validate.";
+        if (state === "read") return "Run mstar status snapshot.";
         return "Run mstar status snapshot --pending true";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `, /boolean flag --pending/);
     expectFailure(`
       function repair(state: string): string {
-        if (state === "read") return "Run mstar status validate.";
-        return "Run mstar status validate --bogus";
+        if (state === "read") return "Run mstar status snapshot.";
+        return "Run mstar status snapshot --bogus";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `, /unsupported option --bogus/);
@@ -143,20 +143,20 @@ describe("recovery executability at the repository gate", () => {
     // see scripts/lint-refusal-quality.ts (stringHelperReturns)
     expectClasses(`
       function repair(state: string): string {
-        if (state === "read") return "Run mstar status validate.";
+        if (state === "read") return "Run mstar status snapshot.";
         return;
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `, ["missing-recovery"]);
     expectClasses(`
       function repair(state: string): string {
-        if (state === "read") return "Run mstar status validate.";
+        if (state === "read") return "Run mstar status snapshot.";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `, ["missing-recovery"]);
     expectClean(`
       function repair(state: string): string {
-        if (state === "read") return "Run mstar status validate.";
+        if (state === "read") return "Run mstar status snapshot.";
         return "Run mstar status snapshot --pending.";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
@@ -168,14 +168,14 @@ describe("recovery executability at the repository gate", () => {
     for (const finallyBody of ["return;", "{ return; }", "if (condition) { return; }"]) {
       expect(scanClasses(`
         function repair(state: string): string {
-          try { return "Run mstar status validate."; } finally { ${finallyBody} }
+          try { return "Run mstar status snapshot."; } finally { ${finallyBody} }
         }
         refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
       `), finallyBody).toEqual(["missing-recovery"]);
     }
     expectClean(`
       function repair(state: string): string {
-        try { return "Run mstar status validate."; } finally { cleanup(); }
+        try { return "Run mstar status snapshot."; } finally { cleanup(); }
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `);
@@ -184,7 +184,7 @@ describe("recovery executability at the repository gate", () => {
   test("accepts a helper whose every recovery arm names an executable command", () => {
     expectClean(`
       function repair(state: string): string {
-        return state === "read" ? "Run mstar status validate." : "Run mstar status snapshot --pending.";
+        return state === "read" ? "Run mstar status snapshot." : "Run mstar status snapshot --pending.";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: repair(state) });
     `);
@@ -192,12 +192,12 @@ describe("recovery executability at the repository gate", () => {
 
   test("rejects a malformed empty-suffix concatenation arm", () => {
     // see scripts/lint-refusal-quality.ts (RECOVERY_EMPTY)
-    expectFailure(refuse('recovery: "Run mstar worktree register --workflow" + (condition ? "" : " wf")'), /option value for --workflow/);
+    expectFailure(refuse('recovery: "Run mstar verify status --run" + (condition ? "" : " wf")'), /option value for --run/);
   });
 
   test("rejects a malformed empty/nullish concatenation arm", () => {
     // see scripts/lint-refusal-quality.ts (coalescing texts)
-    expectFailure(refuse('recovery: "Run mstar worktree register --workflow" + ((condition ? "" : undefined) ?? " wf")'), /option value for --workflow/);
+    expectFailure(refuse('recovery: "Run mstar verify status --run" + ((condition ? "" : undefined) ?? " wf")'), /option value for --run/);
   });
 
   test("accounts for switch fallthrough and try/finally", () => {
@@ -212,31 +212,31 @@ describe("recovery executability at the repository gate", () => {
             return [["mstar", "plan", "show", "--workflow", "wf"]];
         }
       }
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: retry("a") });
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status snapshot", next: retry("a") });
     `);
     expectClean(`
-      function build() { try { return [["mstar", "status", "validate"]]; } finally { cleanup(); } }
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: build() });
+      function build() { try { return [["mstar", "status", "snapshot"]]; } finally { cleanup(); } }
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status snapshot", next: build() });
     `);
     expectFailure(`
       function build(kind: string) {
         switch (kind) {
-          case "a": return ["mstar", "status", "validate"];
+          case "a": return ["mstar", "status", "snapshot"];
           default: break;
         }
       }
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status snapshot", next: [build("a")] });
     `, /entry may be absent/);
     const buildSource = (clause: string) => `
       function build(kind: string) {
         switch (kind) {
           case "a":
             ${clause}
-            return ["mstar", "status", "validate"];
-          default: return ["mstar", "status", "validate"];
+            return ["mstar", "status", "snapshot"];
+          default: return ["mstar", "status", "snapshot"];
         }
       }
-      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status validate", next: [build("a")] });
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: "Run mstar status snapshot", next: [build("a")] });
     `;
     // see scripts/lint-refusal-quality.ts (containsBreakOrContinue)
     expectFailure(buildSource('if (kind === "a") break;'), /entry may be absent/);
@@ -253,17 +253,17 @@ describe("recovery executability at the repository gate", () => {
   test("bounds an oversized recovery-text expansion", () => {
     // see scripts/lint-refusal-quality.ts (concatenation texts)
     const prefix = (count: number) => Array.from({ length: count }, () => '(condition ? "Run " : "Run ") + ').join("");
-    expectClean(refuse(`recovery: ${prefix(5)}"mstar status validate"`));
-    expectClasses(refuse(`recovery: ${prefix(6)}"mstar status validate"`), ["missing-recovery"]);
+    expectClean(refuse(`recovery: ${prefix(5)}"mstar status snapshot"`));
+    expectClasses(refuse(`recovery: ${prefix(6)}"mstar status snapshot"`), ["missing-recovery"]);
   });
 
   test("rejects a recovery missing a required positional argument", () => {
-    expectFailure(refuse('recovery: "Run mstar plan findings-cleanup"'), /missing a required positional argument/);
+    expectFailure(refuse('recovery: "Run mstar planboard add"'), /missing a required positional argument/);
   });
 
   test("rejects a required option left without a value by the `--` terminator", () => {
     // see scripts/lint-refusal-quality.ts (ARGV_CLASS)
-    expectFailure(refuse('recovery: "Run mstar worktree register --workflow --"'), /option value for --workflow/);
+    expectFailure(refuse('recovery: "Run mstar verify status --run --"'), /option value for --run/);
   });
 
   test("rejects an empty attached value on a boolean flag", () => {
@@ -271,7 +271,7 @@ describe("recovery executability at the repository gate", () => {
   });
 
   test("rejects an unknown flag after a dotted path value", () => {
-    expectFailure(refuse('recovery: "Run mstar plan done --workflow wf --plan p --file /tmp/evidence.json --bogus"'), /unsupported option --bogus/);
+    expectFailure(refuse('recovery: "Run mstar verify status --run=wf --plan p --plan-file /tmp/evidence.json --bogus"'), /unsupported option --bogus/);
   });
 });
 
@@ -291,19 +291,19 @@ describe("refusal quality scanner", () => {
       refusalEnvelope({ command: "x", status: "refused", exitCode: 1, message: "Cannot continue",
         recovery: "Run mstar execution restore-preview --path <path>" });
       refusalEnvelope({ command: "x", status: "refused", code: "MISSING_STATE", exitCode: 1,
-        message: "Cannot continue", recovery: "Run mstar workflow --resume" });
+        message: "Cannot continue", recovery: "Run mstar status snapshot" });
     `;
     expectClasses(source, ["missing-cause-code"], ENGINE);
   });
 
   test("accepts a refusal envelope with a supported recovery", () => {
-    expectClean(`refusalEnvelope({ command: "x", status: "refused", code: "MISSING_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar workflow --resume" });`, ENGINE);
+    expectClean(`refusalEnvelope({ command: "x", status: "refused", code: "MISSING_STATE", exitCode: 1, message: "Cannot continue", recovery: "Run mstar status snapshot" });`, ENGINE);
   });
 
   test("ignores internal validators and flags an optional recovery branch", () => {
     const source = `
       const code = "problem.missing";
-      const recovery = "Run mstar workflow --resume";
+      const recovery = "Run mstar status snapshot";
       throw invalidInput("sessionId must be a string");
       out.push(violation(CODE_SCHEMA, "record must be an object"));
       throw new Error("internal invariant failed");
@@ -363,22 +363,22 @@ describe("refusal quality scanner", () => {
 
   test("requires nonempty cause and recovery strings", () => {
     expectClasses(`
-      refusalEnvelope({ code: "", status: "refused", recovery: "Run mstar status validate" });
+      refusalEnvelope({ code: "", status: "refused", recovery: "Run mstar status snapshot" });
       refusalEnvelope({ code: "valid.code", status: "refused", recovery: "" });
     `, ["missing-cause-code", "missing-recovery"], ENGINE);
   });
 
   test("each conditional recovery branch must provide nonempty recovery text", () => {
     expectClasses(`
-      refusalEnvelope({ code: "valid.code", status: "refused", ...(enabled ? { recovery: "Run mstar status validate" } : {}) });
-      refusalEnvelope({ code: "valid.code", status: "refused", ...(enabled ? { recovery: "Run mstar status validate" } : { recovery: "" }) });
+      refusalEnvelope({ code: "valid.code", status: "refused", ...(enabled ? { recovery: "Run mstar status snapshot" } : {}) });
+      refusalEnvelope({ code: "valid.code", status: "refused", ...(enabled ? { recovery: "Run mstar status snapshot" } : { recovery: "" }) });
     `, ["missing-recovery", "missing-recovery"], ENGINE);
   });
 
   test("validates explicit command references in CoordinationError messages", () => {
     expectClasses(`
       new CoordinationError("known.code", "Use mstar nonexistent --bad");
-      new CoordinationError("known.code", "Use mstar status validate");
+      new CoordinationError("known.code", "Use mstar status snapshot");
     `, ["unreachable-recovery"], ENGINE);
   });
 
@@ -403,7 +403,7 @@ describe("refusal quality scanner", () => {
 
   test("flags empty recovery in a direct conditional branch", () => {
     expectClasses(`
-      refusalEnvelope({ code: "valid.code", status: "refused", recovery: enabled ? "Run mstar status validate" : "" });
+      refusalEnvelope({ code: "valid.code", status: "refused", recovery: enabled ? "Run mstar status snapshot" : "" });
     `, ["missing-recovery"], ENGINE);
   });
 
@@ -412,7 +412,7 @@ describe("refusal quality scanner", () => {
       refusalEnvelope({
         code: "valid.code",
         status: usage ? "usage" : "refused",
-        recovery: usage ? undefined : "Run mstar status validate",
+        recovery: usage ? undefined : "Run mstar status snapshot",
       });
     `, ENGINE);
   });
@@ -423,7 +423,7 @@ describe("refusal quality scanner", () => {
         return refusalEnvelope(input as RefusalInput);
       }
       refused({ command: "status", status: "refused", code: "status.blocked", message: "Blocked" });
-      refused({ command: "status", status: "refused", code: "", message: "Bad", recovery: "Run mstar status validate" });
+      refused({ command: "status", status: "refused", code: "", message: "Bad", recovery: "Run mstar status snapshot" });
     `, "packages/commands/src/wrapper-fixture.ts");
     expect(findings.map(({ line, classification }) => [line, classification])).toEqual([
       [5, "missing-recovery"],
@@ -435,7 +435,7 @@ describe("refusal quality scanner", () => {
     expectClasses(`
       refusalEnvelope(flag
         ? { status: "refused", code: "", message: "Missing" }
-        : { status: "refused", code: "valid.code", message: "Valid", recovery: "Run mstar status validate" });
+        : { status: "refused", code: "valid.code", message: "Valid", recovery: "Run mstar status snapshot" });
     `, ["missing-cause-code", "missing-recovery"], ENGINE);
   });
 
@@ -448,7 +448,7 @@ describe("refusal quality scanner", () => {
       }
       function second() {
         const code = "valid.code";
-        const recovery = "Run mstar status validate";
+        const recovery = "Run mstar status snapshot";
         refusalEnvelope({ status: "refused", code, message: "Valid", recovery });
       }
     `, ["missing-cause-code", "missing-recovery"], ENGINE);
@@ -460,7 +460,7 @@ describe("refusal quality scanner", () => {
         status: "refused",
         code: "valid.code",
         message: "Blocked",
-        recovery: "Run mstar workflow --resume",
+        recovery: "Run mstar status snapshot",
         ...overrides,
       });
     `, ENGINE);
@@ -469,14 +469,14 @@ describe("refusal quality scanner", () => {
 
     for (const spread of [
       "loadOverrides()",
-      'flag ? { status: "refused", code: "valid.code", recovery: "Run mstar workflow --resume" } : overrides',
+      'flag ? { status: "refused", code: "valid.code", recovery: "Run mstar status snapshot" } : overrides',
     ]) {
       expectClasses(`
         refusalEnvelope({
           status: "refused",
           code: "valid.code",
           message: "Blocked",
-          recovery: "Run mstar workflow --resume",
+          recovery: "Run mstar status snapshot",
           ...(${spread}),
         });
       `, ["missing-cause-code", "missing-recovery"], ENGINE);
@@ -487,7 +487,7 @@ describe("refusal quality scanner", () => {
         status: "refused",
         code: "valid.code",
         message: "Blocked",
-        recovery: "Run mstar workflow --resume",
+        recovery: "Run mstar status snapshot",
       });
     `, ENGINE);
   });
@@ -504,7 +504,7 @@ describe("refusal quality scanner", () => {
         status: coin() ? "usage" : "refused",
         code: "valid.code",
         message: "Blocked",
-        recovery: coin() ? "" : "Run mstar workflow --resume",
+        recovery: coin() ? "" : "Run mstar status snapshot",
       });
     `, ENGINE);
     expect(classes(findings)).toEqual(["missing-recovery"]);
@@ -514,7 +514,7 @@ describe("refusal quality scanner", () => {
         status: flag ? "usage" : "refused",
         code: "valid.code",
         message: "Blocked",
-        recovery: flag ? "" : "Run mstar workflow --resume",
+        recovery: flag ? "" : "Run mstar status snapshot",
       });
     `, ENGINE);
   });
@@ -534,7 +534,7 @@ describe("refusal quality scanner", () => {
         status: flag ? "usage" : "refused",
         code: "valid.code",
         message: (flag = true) ? "Changed" : "Unchanged",
-        recovery: flag ? "" : "Run mstar workflow --resume",
+        recovery: flag ? "" : "Run mstar status snapshot",
       });
     `, ENGINE);
     expect(classes(findings)).toEqual(["missing-recovery"]);
@@ -548,9 +548,9 @@ describe("refusal quality scanner", () => {
           case "paused":
             return \`Resume the lifecycle first with mstar workflow lifecycle --workflow \${workflow} --status running, then retry mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
           case "unregistered":
-            return "Start the iteration with mstar iteration run --compass <compass.md>.";
+            return "Start the iteration with mstar status snapshot.";
           default:
-            return "Inspect the binding state with mstar status validate.";
+            return "Inspect the binding state with mstar status snapshot.";
         }
       }
       refusalEnvelope({ command: "session.run", status: "refused", code: "session.run-unbound", message: "Unbound",
@@ -563,18 +563,18 @@ describe("refusal quality scanner", () => {
       const holderList = "a, b";
       const recovery = flag ? \`Add every listed session (\${holderList}) and retry.\` : undefined;
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: recovery ?? (flag ? "Run mstar status validate." : "Start a new lifecycle with mstar iteration run --compass <compass.md>.") });
+        recovery: recovery ?? (flag ? "Run mstar status snapshot." : "Start a new lifecycle with mstar status snapshot.") });
     `);
   });
 
   test("expands a declared closed-value interpolation over every value", () => {
     expectClean(`
-      const verbUsage = flag ? "worktree verify" : "plan status";
+      const verbUsage = flag ? "worktree verify" : "run status";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+        recovery: \`Rerun mstar \${verbUsage} --run <id>.\` });
     `);
     expectClasses(`
-      const verbUsage = flag ? "worktree verify" : "plan status";
+      const verbUsage = flag ? "worktree verify" : "run status";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: \`Rerun mstar \${verbUsage} --bogus.\` });
     `, ["unreachable-recovery"]);
@@ -584,8 +584,8 @@ describe("refusal quality scanner", () => {
     expectClean(`
       function scoped(verbUsage: string) {
         {
-          const verbUsage = "workflow";
-          refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Rerun mstar \${verbUsage} --resume\` });
+          const verbUsage = "run status";
+          refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked", recovery: \`Rerun mstar \${verbUsage} --run=<id>\` });
         }
       }
     `);
@@ -593,10 +593,10 @@ describe("refusal quality scanner", () => {
 
   test("fails closed when a destructured parameter shadows a declared value", () => {
     expectClasses(`
-      const verbUsage = flag ? "worktree verify" : "plan status";
+      const verbUsage = flag ? "worktree verify" : "run status";
       function scoped({ verbUsage }: { verbUsage: string }) {
         refusalEnvelope({ code: "NO_STATE", status: "refused", message: "Blocked",
-          recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+          recovery: \`Rerun mstar \${verbUsage} --run <id>.\` });
       }
     `, ["missing-recovery"]);
   });
@@ -606,12 +606,12 @@ describe("refusal quality scanner", () => {
       let verbUsage = "worktree verify";
       verbUsage = "worktree bogus";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+        recovery: \`Rerun mstar \${verbUsage} --run <id>.\` });
     `, ["missing-recovery"]);
     expectClasses(`
       const verbUsage = "worktree verify --bogus";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar \${verbUsage} --plan <plan-id>.\` });
+        recovery: \`Rerun mstar \${verbUsage} --run <id>.\` });
     `, ["unreachable-recovery"]);
   });
 
@@ -621,18 +621,18 @@ describe("refusal quality scanner", () => {
         return buildRecovery(code);
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Run mstar status validate \${argv.join(" ")}\` });
+        recovery: \`Run mstar status snapshot \${argv.join(" ")}\` });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: dynamicRecovery(code) });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Run mstar status validate \${flag ? "one" : "two"}\` });
+        recovery: \`Run mstar status snapshot \${flag ? "one" : "two"}\` });
     `, ["missing-recovery", "missing-recovery", "missing-recovery"]);
   });
 
   test("keeps failing a helper return whose interpolation is computed", () => {
     expectClasses(`
       function interpolatedRecovery(argv: string[]): string {
-        return \`Run mstar status validate \${argv.join(" ")}\`;
+        return \`Run mstar status snapshot \${argv.join(" ")}\`;
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: interpolatedRecovery(argv) });
@@ -642,7 +642,7 @@ describe("refusal quality scanner", () => {
   test("keeps failing a shadowed helper that shares the proven helper's name", () => {
     expectClasses(`
       function provenRecovery(workflow: string): string {
-        return \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
+        return \`Rerun mstar verify status --run=\${workflow}.\`;
       }
       function localConstant(workflow: string) {
         const provenRecovery = () => "";
@@ -664,7 +664,7 @@ describe("refusal quality scanner", () => {
   test("keeps failing uninitialized, destructured and catch-clause shadows of the proven helper", () => {
     expectClasses(`
       function provenRecovery(workflow: string): string {
-        return \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
+        return \`Rerun mstar verify status --run=\${workflow}.\`;
       }
       function uninitializedLocal(workflow: string) {
         let provenRecovery: () => string;
@@ -689,7 +689,7 @@ describe("refusal quality scanner", () => {
   test("keeps failing a named function expression that reuses the proven helper's name", () => {
     expectClasses(`
       function provenRecovery(workflow: string): string {
-        return \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
+        return \`Rerun mstar verify status --run=\${workflow}.\`;
       }
       const localRecovery = function provenRecovery(flag: boolean): string {
         refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
@@ -702,7 +702,7 @@ describe("refusal quality scanner", () => {
   test("keeps failing a class expression whose own name reuses the proven helper's name", () => {
     expectClasses(`
       function provenRecovery(workflow: string): string {
-        return \`Rerun mstar session run --workflow \${workflow} --role coordinator <argv>.\`;
+        return \`Rerun mstar verify status --run=\${workflow}.\`;
       }
       const Local = class provenRecovery {
         static refusal(flag: boolean) {
@@ -716,39 +716,39 @@ describe("refusal quality scanner", () => {
   test("fails every interpolation outside the declared-safe identifier set", () => {
     expectClasses(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${userInput} <argv>.\` });
+        recovery: \`Rerun mstar verify status --run=\${userInput}.\` });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${someLocalVar} <argv>.\` });
+        recovery: \`Rerun mstar verify status --run=\${someLocalVar}.\` });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${obj.field} <argv>.\` });
+        recovery: \`Rerun mstar verify status --run=\${obj.field}.\` });
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${workflow} <argv>.\` });
+        recovery: \`Rerun mstar verify status --run=\${workflow}.\` });
     `, ["missing-recovery", "missing-recovery", "missing-recovery"]);
   });
 
   test("proves concatenated recovery text only when both operands are provable", () => {
     expectClean(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: \`Rerun mstar session run --workflow \${workflow} <argv>. \` + "Then retry." });
+        recovery: \`Rerun mstar verify status --run=\${workflow}. \` + "Then retry." });
     `);
     expectClasses(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: "Run mstar status validate " + buildSuffix() });
+        recovery: "Run mstar status snapshot " + buildSuffix() });
     `, ["missing-recovery"]);
   });
 
   test("requires both operands of a coalescing recovery to be provable", () => {
     expectClean(`
-      const chosen = flag ? \`Rerun mstar session run --workflow \${workflow} <argv>.\` : undefined;
+      const chosen = flag ? \`Rerun mstar verify status --run=\${workflow}.\` : undefined;
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: chosen ?? "Run mstar status validate." });
+        recovery: chosen ?? "Run mstar status snapshot." });
     `);
     expectClasses(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: dynamic() ?? "Run mstar status validate." });
+        recovery: dynamic() ?? "Run mstar status snapshot." });
     `, ["missing-recovery"]);
     expectClasses(`
-      const chosen = flag ? "Run mstar status validate." : undefined;
+      const chosen = flag ? "Run mstar status snapshot." : undefined;
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: "Register the workflow first." ?? chosen });
     `, ["missing-recovery"]);
@@ -758,12 +758,12 @@ describe("refusal quality scanner", () => {
     const findings = scanSource(`
       function refused(recovery?: string) {
         return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-          recovery: recovery ?? "Run mstar status validate." });
+          recovery: recovery ?? "Run mstar status snapshot." });
       }
       function outer(runtimeRecovery: string) {
         refused(runtimeRecovery);
       }
-      refused("Start the iteration with mstar iteration run --compass <compass.md>.");
+      refused("Start the iteration with mstar status snapshot.");
     `, COMMANDS);
     expect(classes(findings)).toEqual(["missing-recovery"]);
     expect(findings[0]?.line).toBe(7);
@@ -787,11 +787,11 @@ describe("refusal quality scanner", () => {
   });
 
   test("distinguishes an empty string from a nullish recovery", () => {
-    expect(recoveryScan(`"" ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
-    expect(recoveryScan(`"" || "Run mstar status validate."`)).toEqual([]);
-    expect(recoveryScan(`"   " ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
-    expect(recoveryScan(`(flag ? "" : undefined) ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
-    expect(recoveryScan(`(flag ? "" : "Run mstar status validate.") || "Start the iteration with mstar iteration run --compass <compass.md>."`)).toEqual([]);
+    expect(recoveryScan(`"" ?? "Run mstar status snapshot."`)).toEqual(["missing-recovery"]);
+    expect(recoveryScan(`"" || "Run mstar status snapshot."`)).toEqual([]);
+    expect(recoveryScan(`"   " ?? "Run mstar status snapshot."`)).toEqual(["missing-recovery"]);
+    expect(recoveryScan(`(flag ? "" : undefined) ?? "Run mstar status snapshot."`)).toEqual(["missing-recovery"]);
+    expect(recoveryScan(`(flag ? "" : "Run mstar status snapshot.") || "Start the iteration with mstar status snapshot."`)).toEqual([]);
   });
 
   test("keeps a helper's parameters out of the caller's wrapper bindings", () => {
@@ -803,9 +803,9 @@ describe("refusal quality scanner", () => {
         return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
           recovery: helper(dynamicRecovery()) });
       }
-      refused("Run mstar status validate.");
+      refused("Run mstar status snapshot.");
       function literalHelper(unused: string): string {
-        return "Start the iteration with mstar iteration run --compass <compass.md>.";
+        return "Start the iteration with mstar status snapshot.";
       }
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: literalHelper(dynamicRecovery()) });
@@ -813,16 +813,16 @@ describe("refusal quality scanner", () => {
   });
 
   test("keeps a whitespace-only arm from being masked by a sibling arm's text", () => {
-    expect(recoveryScan(`(flag ? "Run mstar status validate." : "   ") ?? "Run mstar status validate."`)).toEqual(["missing-recovery"]);
-    expect(recoveryScan(`(flag ? "Run mstar status validate." : "   ") || "Run mstar status validate."`)).toEqual(["missing-recovery"]);
-    expect(recoveryScan(`(flag ? "Run mstar status validate." : "Start the iteration with mstar iteration run --compass <compass.md>.") ?? "Run mstar status validate."`)).toEqual([]);
+    expect(recoveryScan(`(flag ? "Run mstar status snapshot." : "   ") ?? "Run mstar status snapshot."`)).toEqual(["missing-recovery"]);
+    expect(recoveryScan(`(flag ? "Run mstar status snapshot." : "   ") || "Run mstar status snapshot."`)).toEqual(["missing-recovery"]);
+    expect(recoveryScan(`(flag ? "Run mstar status snapshot." : "Start the iteration with mstar status snapshot.") ?? "Run mstar status snapshot."`)).toEqual([]);
   });
 
   test("fails closed on an omitted wrapper recovery argument (deliberate limitation)", () => {
     expectClasses(`
       function refused(command: string, code: string, message: string, details?: Record<string, unknown>, recovery?: string) {
         return refusalEnvelope({ command, status: "refused", code, exitCode: 1, message, details: details ?? {},
-          recovery: recovery ?? "Run mstar status validate." });
+          recovery: recovery ?? "Run mstar status snapshot." });
       }
       refused("x", "x.code", "Blocked");
       function blankFallback(recovery?: string) {
@@ -839,29 +839,29 @@ describe("refusal quality scanner", () => {
   });
 
   test("proves a let binding only while no write resolves to that declaration", () => {
-    expect(scan(`let recovery = "Run mstar status validate."; recovery = dynamicRecovery(); ${refuseRecovery("recovery")}`)).toEqual(["missing-recovery"]);
-    expect(scan(`let untouched = "Run mstar status validate."; ${refuseRecovery("untouched")}`)).toEqual([]);
-    expect(scan(`var hoisted = "Run mstar status validate."; ${refuseRecovery("hoisted")}`)).toEqual([]);
-    expect(scan(`let looped = "Run mstar status validate."; for (looped of [""]) { noop(); } ${refuseRecovery("looped")}`)).toEqual(["missing-recovery"]);
-    expect(scan(`const stable = "Run mstar status validate."; ${refuseRecovery("stable")}`)).toEqual([]);
+    expect(scan(`let recovery = "Run mstar status snapshot."; recovery = dynamicRecovery(); ${refuseRecovery("recovery")}`)).toEqual(["missing-recovery"]);
+    expect(scan(`let untouched = "Run mstar status snapshot."; ${refuseRecovery("untouched")}`)).toEqual([]);
+    expect(scan(`var hoisted = "Run mstar status snapshot."; ${refuseRecovery("hoisted")}`)).toEqual([]);
+    expect(scan(`let looped = "Run mstar status snapshot."; for (looped of [""]) { noop(); } ${refuseRecovery("looped")}`)).toEqual(["missing-recovery"]);
+    expect(scan(`const stable = "Run mstar status snapshot."; ${refuseRecovery("stable")}`)).toEqual([]);
   });
 
   test("proves a declaration only after its initializer runs", () => {
-    expect(scan(`function f() { ${refuseRecovery("hoisted")} var hoisted = "Run mstar status validate."; }`)).toEqual(["missing-recovery"]);
-    expect(scan(`function f() { var hoisted = "Run mstar status validate."; ${refuseRecovery("hoisted")} }`)).toEqual([]);
-    expect(scan(`function f() { ${refuseRecovery("tdz")} let tdz = "Run mstar status validate."; }`)).toEqual(["missing-recovery"]);
+    expect(scan(`function f() { ${refuseRecovery("hoisted")} var hoisted = "Run mstar status snapshot."; }`)).toEqual(["missing-recovery"]);
+    expect(scan(`function f() { var hoisted = "Run mstar status snapshot."; ${refuseRecovery("hoisted")} }`)).toEqual([]);
+    expect(scan(`function f() { ${refuseRecovery("tdz")} let tdz = "Run mstar status snapshot."; }`)).toEqual(["missing-recovery"]);
   });
 
   test("resolves a repeated var to the nearest preceding declaration", () => {
-    expect(scan(`var recovery = "Run mstar status validate."; for (var recovery of [""]) { noop(); } ${refuseRecovery("recovery")}`)).toEqual(["missing-recovery"]);
-    expect(scan(`function f() { ${refuseRecovery("recovery")} var recovery = "Run mstar status validate."; }`)).toEqual(["missing-recovery"]);
-    expect(scan(`var recovery = "Run mstar status validate."; var recovery = "Start the iteration with mstar iteration run --compass <compass.md>."; ${refuseRecovery("recovery")}`)).toEqual([]);
-    expect(scan(`var recovery = "Run mstar status validate."; recovery = dynamicRecovery(); var recovery = "Start the iteration with mstar iteration run --compass <compass.md>."; ${refuseRecovery("recovery")}`)).toEqual([]);
+    expect(scan(`var recovery = "Run mstar status snapshot."; for (var recovery of [""]) { noop(); } ${refuseRecovery("recovery")}`)).toEqual(["missing-recovery"]);
+    expect(scan(`function f() { ${refuseRecovery("recovery")} var recovery = "Run mstar status snapshot."; }`)).toEqual(["missing-recovery"]);
+    expect(scan(`var recovery = "Run mstar status snapshot."; var recovery = "Start the iteration with mstar status snapshot."; ${refuseRecovery("recovery")}`)).toEqual([]);
+    expect(scan(`var recovery = "Run mstar status snapshot."; recovery = dynamicRecovery(); var recovery = "Start the iteration with mstar status snapshot."; ${refuseRecovery("recovery")}`)).toEqual([]);
   });
 
   test("fails closed when a mutable binding is captured and written anywhere", () => {
     expectClasses(`
-      let recovery = "Run mstar status validate.";
+      let recovery = "Run mstar status snapshot.";
       function helper(): string { return recovery; }
       recovery = "";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: helper() });
@@ -869,13 +869,13 @@ describe("refusal quality scanner", () => {
   });
 
   test("keeps an earlier initializer through a bare redeclaration", () => {
-    expect(scan(`var recovery = "Run mstar status validate."; var recovery; ${refuseRecovery("recovery")}`)).toEqual([]);
-    expect(scan(`let recovery = "Run mstar status validate."; recovery = dynamicRecovery(); ${refuseRecovery("recovery")}`)).toEqual(["missing-recovery"]);
+    expect(scan(`var recovery = "Run mstar status snapshot."; var recovery; ${refuseRecovery("recovery")}`)).toEqual([]);
+    expect(scan(`let recovery = "Run mstar status snapshot."; recovery = dynamicRecovery(); ${refuseRecovery("recovery")}`)).toEqual(["missing-recovery"]);
   });
 
   test("a catch binding shadows an outer var and proves nothing", () => {
     expectClasses(`
-      var recovery = "Run mstar status validate.";
+      var recovery = "Run mstar status snapshot.";
       try { throw ""; } catch (recovery) {
         refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery });
       }
@@ -886,11 +886,11 @@ describe("refusal quality scanner", () => {
     expectClean(`
       function refused(recovery?: string) {
         return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-          recovery: recovery ?? "Run mstar status validate." });
+          recovery: recovery ?? "Run mstar status snapshot." });
       }
-      var recovery = "Run mstar status validate.";
+      var recovery = "Run mstar status snapshot.";
       try { throw ""; } catch (recovery) {
-        refused("Start the iteration with mstar iteration run --compass <compass.md>.");
+        refused("Start the iteration with mstar status snapshot.");
       }
     `);
   });
@@ -907,22 +907,22 @@ describe("refusal quality scanner", () => {
   });
 
   test("a loop-local binding does not invalidate an outer one", () => {
-    expect(scan(`const recovery = "Run mstar status validate."; for (const recovery of ["x"]) { noop(); } ${refuseRecovery("recovery")}`)).toEqual([]);
-    expect(scan(`let recovery = "Run mstar status validate."; for (recovery of ["x"]) { noop(); } ${refuseRecovery("recovery")}`)).toEqual(["missing-recovery"]);
-    expect(scan(`let recovery = "Run mstar status validate."; for (const recovery of [""]) { ${refuseRecovery("recovery")} }`)).toEqual(["missing-recovery"]);
-    expect(scan(`var recovery = "Run mstar status validate."; var recovery; ${refuseRecovery("recovery")}`)).toEqual([]);
+    expect(scan(`const recovery = "Run mstar status snapshot."; for (const recovery of ["x"]) { noop(); } ${refuseRecovery("recovery")}`)).toEqual([]);
+    expect(scan(`let recovery = "Run mstar status snapshot."; for (recovery of ["x"]) { noop(); } ${refuseRecovery("recovery")}`)).toEqual(["missing-recovery"]);
+    expect(scan(`let recovery = "Run mstar status snapshot."; for (const recovery of [""]) { ${refuseRecovery("recovery")} }`)).toEqual(["missing-recovery"]);
+    expect(scan(`var recovery = "Run mstar status snapshot."; var recovery; ${refuseRecovery("recovery")}`)).toEqual([]);
   });
 
   test("tracks writes by declaration, not by name or member access", () => {
-    expect(scan(`let recovery = "Run mstar status validate."; cache[recovery] = value; ${refuseRecovery("recovery")}`)).toEqual([]);
-    expect(scan(`let recovery = "Run mstar status validate."; obj.recovery = ""; ${refuseRecovery("recovery")}`)).toEqual([]);
+    expect(scan(`let recovery = "Run mstar status snapshot."; cache[recovery] = value; ${refuseRecovery("recovery")}`)).toEqual([]);
+    expect(scan(`let recovery = "Run mstar status snapshot."; obj.recovery = ""; ${refuseRecovery("recovery")}`)).toEqual([]);
     expect(scan(`
       function first() {
-        let recovery = "Run mstar status validate.";
+        let recovery = "Run mstar status snapshot.";
         return ${refuseRecovery("recovery")}
       }
       function second() {
-        let recovery = "Run mstar status validate.";
+        let recovery = "Run mstar status snapshot.";
         recovery = dynamicRecovery();
         return ${refuseRecovery("recovery")}
       }
@@ -931,14 +931,14 @@ describe("refusal quality scanner", () => {
 
   test("fails closed on a property access even from a const object", () => {
     const findings = scanSource(`
-      const facts = { recovery: "Run mstar status validate." };
+      const facts = { recovery: "Run mstar status snapshot." };
       const alias = facts;
       alias.recovery = "";
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
         recovery: facts.recovery });
       function refused(input: { recovery?: string }) {
         return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-          recovery: input.recovery ?? "Run mstar status validate." });
+          recovery: input.recovery ?? "Run mstar status snapshot." });
       }
       refused(facts);
     `, COMMANDS);
@@ -948,15 +948,15 @@ describe("refusal quality scanner", () => {
 
   test("does not resolve an inner parameter to an outer const of the same name", () => {
     const scanCall = (call: string) => scanClasses(`
-      const recovery = "Run mstar status validate.";
+      const recovery = "Run mstar status snapshot.";
       function refused(recovery: string) {
         return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-          recovery: recovery ?? "Run mstar status validate." });
+          recovery: recovery ?? "Run mstar status snapshot." });
       }
       ${call}
     `);
     expect(scanCall("refused(dynamicRecovery());")).toEqual(["missing-recovery"]);
-    expect(scanCall(`refused("Run mstar plan status --plan p.");`)).toEqual([]);
+    expect(scanCall(`refused("Run mstar verify status --run=p.");`)).toEqual([]);
   });
 
   test("reads error-wrapper fields from an inline object literal only", () => {
@@ -968,9 +968,9 @@ describe("refusal quality scanner", () => {
       ${call}
     `, ENGINE);
     expect(scanCall(`fail({ code: "", message: "Use mstar nonexistent --bad" });`)).toEqual(["missing-cause-code", "unreachable-recovery"]);
-    expect(scanCall(`fail({ code: "valid.code", message: "Run mstar status validate." });`)).toEqual([]);
+    expect(scanCall(`fail({ code: "valid.code", message: "Run mstar status snapshot." });`)).toEqual([]);
     expect(scanCall("fail(facts);")).toEqual(["missing-cause-code", "unreachable-recovery"]);
-    expect(scanCall(`fail({ code: "valid.code", message: "Run mstar status validate.", ...{ code: "", message: "Use mstar nonexistent --bad" } });`)).toEqual(["missing-cause-code", "unreachable-recovery"]);
+    expect(scanCall(`fail({ code: "valid.code", message: "Run mstar status snapshot.", ...{ code: "", message: "Use mstar nonexistent --bad" } });`)).toEqual(["missing-cause-code", "unreachable-recovery"]);
     expect(scanCall(`fail({ code: "valid.code", code: "", message: "Use mstar nonexistent --bad" });`)).toEqual(["missing-cause-code", "unreachable-recovery"]);
     expect(scanCall(`fail({ ["code"]: "", message: "Use mstar nonexistent --bad" });`)).toEqual(["missing-cause-code", "unreachable-recovery"]);
     expect(scanCall(`fail({ code: "valid.code", message: badMessage() });`)).toEqual(["unreachable-recovery"]);
@@ -978,24 +978,24 @@ describe("refusal quality scanner", () => {
 
   test("checks every message arm and only proves a const message", () => {
     const scanSourceEngine = (source: string) => scanClasses(source, ENGINE);
-    expect(scanSourceEngine(`new CoordinationError("valid.code", flag ? "Run mstar status validate." : "Use mstar nonexistent --bad");`)).toEqual(["unreachable-recovery"]);
-    expect(scanSourceEngine(`new CoordinationError("valid.code", flag ? "Run mstar status validate." : "Run mstar plan status --plan p.");`)).toEqual([]);
-    expect(scanSourceEngine(`let message = "Run mstar status validate."; message = "Use mstar nonexistent --bad"; new CoordinationError("valid.code", message);`)).toEqual(["unreachable-recovery"]);
-    expect(scanSourceEngine(`const message = "Run mstar status validate."; new CoordinationError("valid.code", message);`)).toEqual([]);
+    expect(scanSourceEngine(`new CoordinationError("valid.code", flag ? "Run mstar status snapshot." : "Use mstar nonexistent --bad");`)).toEqual(["unreachable-recovery"]);
+    expect(scanSourceEngine(`new CoordinationError("valid.code", flag ? "Run mstar status snapshot." : "Run mstar verify status --run=p.");`)).toEqual([]);
+    expect(scanSourceEngine(`let message = "Run mstar status snapshot."; message = "Use mstar nonexistent --bad"; new CoordinationError("valid.code", message);`)).toEqual(["unreachable-recovery"]);
+    expect(scanSourceEngine(`const message = "Run mstar status snapshot."; new CoordinationError("valid.code", message);`)).toEqual([]);
     expect(scanSourceEngine(`
       function fail(facts: { code: string; message: string }) {
         return new CoordinationError(facts.code, facts.message);
       }
-      fail({ code: "valid.code", message: flag ? "Run mstar status validate." : "Use mstar nonexistent --bad" });
+      fail({ code: "valid.code", message: flag ? "Run mstar status snapshot." : "Use mstar nonexistent --bad" });
     `)).toEqual(["unreachable-recovery"]);
     expect(scanSourceEngine(`new CoordinationError("valid.code", flag ? "Use mstar nonexistent --bad" : dynamicMessage());`)).toEqual(["unreachable-recovery"]);
     expect(scanSourceEngine(`
       function fail(facts: { code: string; message: string }) {
         return new CoordinationError(facts.code, facts.message);
       }
-      fail({ code: "valid.code", message: flag ? "Run mstar status validate." : dynamicMessage() });
+      fail({ code: "valid.code", message: flag ? "Run mstar status snapshot." : dynamicMessage() });
     `)).toEqual(["unreachable-recovery"]);
-    expect(scanSourceEngine(`new CoordinationError("valid.code", flag ? "Run mstar status validate." : dynamicMessage());`)).toEqual(["unreachable-recovery"]);
+    expect(scanSourceEngine(`new CoordinationError("valid.code", flag ? "Run mstar status snapshot." : dynamicMessage());`)).toEqual(["unreachable-recovery"]);
     expect(scanSourceEngine(`
       function run() {
         const undefined = "Use mstar nonexistent --bad";
@@ -1007,11 +1007,11 @@ describe("refusal quality scanner", () => {
   test("carries the union shape through a resolved binding", () => {
     const scanSourceEngine = (source: string) => scanClasses(source, ENGINE);
     expect(scanSourceEngine(`
-      const message = flag ? "Run mstar status validate." : dynamicMessage();
+      const message = flag ? "Run mstar status snapshot." : dynamicMessage();
       new CoordinationError("valid.code", message);
     `)).toEqual(["unreachable-recovery"]);
     expect(scanSourceEngine(`
-      const message = flag ? "Run mstar status validate." : "Start the iteration with mstar iteration run --compass <compass.md>.";
+      const message = flag ? "Run mstar status snapshot." : "Start the iteration with mstar status snapshot.";
       new CoordinationError("valid.code", message);
     `)).toEqual([]);
   });

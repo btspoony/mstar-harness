@@ -6,7 +6,7 @@
  *   entries dropped, non-object input -> `[]`.
  * - `harnessDocKindOfTarget` over tmp-dir fixture harness trees: default
  *   `.mstar` layout (marker probe never mistakes the nested `plans/` rung
- *   for the root), `.mstarc` custom `workflow_dir` layout
+ *   for the root), `.mstarc` custom `runs_dir` layout
  *   (Phase-5 F1 — declared names canonical, default names not), W-REV-3
  *   pathological double harness (probe root hit + non-canonical rel ->
  *   declared-root re-classification of the inner sparse harness), and the
@@ -19,7 +19,7 @@
  * `resolveHarnessDir` classifies an unpopulated root; retired
  * `harness_dir` declarations are refused, never adopted.
  *
- * see packages/engine/src/domains/workflow/gates.ts
+ * see packages/engine/src/domains/run/gates.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
@@ -67,7 +67,7 @@ function buildDefaultTree(id: string): Tree {
   const root = mkdtempSync(join(tmpdir(), `${id}-`));
   const harness = join(root, ".mstar");
   mkdirSync(harness, { recursive: true });
-  mkdirSync(join(harness, "workflows"), { recursive: true });
+  mkdirSync(join(harness, "runs"), { recursive: true });
   mkdirSync(join(harness, "plans"), { recursive: true }); // nested rung — must NOT be probed as the root
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
   gitInit(root);
@@ -75,7 +75,7 @@ function buildDefaultTree(id: string): Tree {
     root,
     harness: realpathSync(harness),
     status: join(harness, "status.json"),
-    snapshot: join(harness, "workflows", "wf-g", "snapshot.json"),
+    snapshot: join(harness, "runs", "wf-g", "snapshot.json"),
   };
   mkdirParents(tree.snapshot);
   return tree;
@@ -87,7 +87,7 @@ function buildCustomTree(): Tree {
   mkdirSync(harness, { recursive: true });
   mkdirSync(join(harness, "cw-wf"), { recursive: true });
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
-  writeFileSync(join(harness, ".mstarc"), "[config]\nworkflow_dir=cw-wf\n");
+  writeFileSync(join(harness, ".mstarc"), "[config]\nruns_dir=cw-wf\n");
   gitInit(root);
   const tree: Tree = {
     root,
@@ -110,7 +110,7 @@ function buildUnpopulatedTree(): Tree {
     root: realpathSync(root),
     harness: realpathSync(harness),
     status: join(harness, "status.json"),
-    snapshot: join(harness, "workflows", "wf-g", "snapshot.json"),
+    snapshot: join(harness, "runs", "wf-g", "snapshot.json"),
   };
   mkdirParents(tree.snapshot);
   return tree;
@@ -162,13 +162,13 @@ describe("gates.harnessDocKindOfTarget", () => {
     // why: plans/ holds no canonical docs under the fixed root: a status.json see docs/specs/architecture/store-authority.md
     // directly inside it is not a harness root doc, and the snapshot rel
     // shape is not gated either.
-    expect(harnessDocKindOfTarget(join(tree.harness, "plans", "workflows", "wf-x", "snapshot.json"))).toBeNull();
+    expect(harnessDocKindOfTarget(join(tree.harness, "plans", "runs", "wf-x", "snapshot.json"))).toBeNull();
     expect(harnessDocKindOfTarget(join(tree.harness, "plans", "status.json"))).toBeNull();
   });
 
   test("non-canonical rel shapes stay ungated (never over-gate)", () => {
     const { tree } = trees[0]!;
-    expect(harnessDocKindOfTarget(join(tree.harness, "workflows", "snapshot.json"))).toBeNull();
+    expect(harnessDocKindOfTarget(join(tree.harness, "runs", "snapshot.json"))).toBeNull();
     expect(harnessDocKindOfTarget(join(tree.root, "status.json"))).toBeNull();
     expect(harnessDocKindOfTarget("unrelated.md")).toBeNull();
   });
@@ -177,7 +177,7 @@ describe("gates.harnessDocKindOfTarget", () => {
     const { tree } = trees[1]!;
     expect(harnessDocKindOfTarget(tree.status)).toEqual({ harnessDir: tree.harness, kind: "status" });
     expect(harnessDocKindOfTarget(tree.snapshot)).toEqual({ harnessDir: tree.harness, kind: "snapshot" });
-    expect(harnessDocKindOfTarget(join(tree.harness, "workflows", "wf-g", "snapshot.json"))).toBeNull();
+    expect(harnessDocKindOfTarget(join(tree.harness, "runs", "wf-g", "snapshot.json"))).toBeNull();
   });
 
   test("unpopulated fixed root: .mstar without markers still classifies via the fallback", () => {
@@ -260,7 +260,7 @@ describe("gates.validateStatusWriteDoc", () => {
     const { tree } = trees[0]!;
     const big = "x".repeat(MAX_STATUS_CONTENT_LENGTH + 1);
     expect(validateStatusWriteDoc(big, tree.status, "status", { oversized: "pass" })).toEqual([]);
-    const onDisk = join(tree.harness, "workflows", "wf-big-pass", "snapshot.json");
+    const onDisk = join(tree.harness, "runs", "wf-big-pass", "snapshot.json");
     mkdirSync(join(onDisk, ".."), { recursive: true });
     writeFileSync(onDisk, big);
     try {
@@ -281,7 +281,7 @@ describe("gates.validateStatusWriteDoc", () => {
     expect(contentViolations[0]!.code).toBe("status.oversized");
     expect(contentViolations[0]!.message).toContain(String(MAX_STATUS_CONTENT_LENGTH));
     expect(contentViolations[0]!.message).toContain("MSTAR_WRITE_GATE=off");
-    const onDisk = join(tree.harness, "workflows", "wf-big-violate", "snapshot.json");
+    const onDisk = join(tree.harness, "runs", "wf-big-violate", "snapshot.json");
     mkdirSync(join(onDisk, ".."), { recursive: true });
     writeFileSync(onDisk, big);
     try {
@@ -297,12 +297,12 @@ describe("gates.validateStatusWriteDoc", () => {
   test("edit path: valid on-disk doc -> no violations; nonexistent target -> fresh-scaffold pass", () => {
     const { tree } = trees[0]!;
     expect(validateStatusWriteDoc(undefined, tree.status, "status")).toEqual([]);
-    expect(validateStatusWriteDoc(undefined, join(tree.harness, "workflows", "wf-absent", "snapshot.json"), "snapshot")).toEqual([]);
+    expect(validateStatusWriteDoc(undefined, join(tree.harness, "runs", "wf-absent", "snapshot.json"), "snapshot")).toEqual([]);
   });
 
   test("edit path: unparseable on-disk snapshot -> status.invalid-json with the readJson message", () => {
     const { tree } = trees[0]!;
-    const bad = join(tree.harness, "workflows", "wf-bad", "snapshot.json");
+    const bad = join(tree.harness, "runs", "wf-bad", "snapshot.json");
     mkdirSync(join(bad, ".."), { recursive: true });
     writeFileSync(bad, "{ not json");
     try {
@@ -317,7 +317,7 @@ describe("gates.validateStatusWriteDoc", () => {
 
   test("edit path: oversized on-disk gated doc is skipped (edit-path size guard)", () => {
     const { tree } = trees[0]!;
-    const big = join(tree.harness, "workflows", "wf-big", "snapshot.json");
+    const big = join(tree.harness, "runs", "wf-big", "snapshot.json");
     mkdirSync(join(big, ".."), { recursive: true });
     writeFileSync(big, "x".repeat(MAX_STATUS_CONTENT_LENGTH + 1));
     try {

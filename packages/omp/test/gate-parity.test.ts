@@ -132,7 +132,7 @@ function buildTree(base: string, id: string): { root: string; harness: string } 
 
 function buildHardDefault(base: string): Tree {
   const { root, harness } = buildTree(base, "hard-default");
-  mkdirSync(join(harness, "workflows"), { recursive: true });
+  mkdirSync(join(harness, "runs"), { recursive: true });
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
   writeCompass(harness, "hard");
   gitInit(root);
@@ -140,7 +140,7 @@ function buildHardDefault(base: string): Tree {
     id: "hard-default",
     root,
     status: join(harness, "status.json"),
-    snapshot: join(harness, "workflows", "wf-g", "snapshot.json"),
+    snapshot: join(harness, "runs", "wf-g", "snapshot.json"),
   };
   mkdirParents(tree.snapshot);
   return tree;
@@ -148,7 +148,7 @@ function buildHardDefault(base: string): Tree {
 
 function buildSoftDefault(base: string): Tree {
   const { root, harness } = buildTree(base, "soft-default");
-  mkdirSync(join(harness, "workflows"), { recursive: true });
+  mkdirSync(join(harness, "runs"), { recursive: true });
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
   writeCompass(harness, "soft");
   gitInit(root);
@@ -156,7 +156,7 @@ function buildSoftDefault(base: string): Tree {
     id: "soft-default",
     root,
     status: join(harness, "status.json"),
-    snapshot: join(harness, "workflows", "wf-g", "snapshot.json"),
+    snapshot: join(harness, "runs", "wf-g", "snapshot.json"),
   };
   mkdirParents(tree.snapshot);
   return tree;
@@ -165,11 +165,11 @@ function buildSoftDefault(base: string): Tree {
 function buildHardCustom(base: string): Tree {
   const { root, harness } = buildTree(base, "hard-custom");
   // Custom layout: coordination docs live under the DECLARED dir name,
-  // never workflows/.
+  // never runs/.
   // see docs/adr/implemented/architecture/2026-11-26-frontmatter-declaration-layer.md
   mkdirSync(join(harness, "cw-wf"), { recursive: true });
   writeFileSync(join(harness, "status.json"), VALID_STATUS);
-  writeFileSync(join(harness, ".mstarc"), "[config]\nworkflow_dir=cw-wf\n");
+  writeFileSync(join(harness, ".mstarc"), "[config]\nruns_dir=cw-wf\n");
   writeCompass(harness, "hard");
   gitInit(root);
   const tree: Tree = {
@@ -193,7 +193,7 @@ function buildRetiredLegacy(base: string): Tree {
     id: "retired-legacy",
     root,
     status: join(harness, "status.json"),
-    snapshot: join(harness, "workflows", "wf-g", "snapshot.json"),
+    snapshot: join(harness, "runs", "wf-g", "snapshot.json"),
   };
   mkdirParents(tree.snapshot);
   return tree;
@@ -212,7 +212,7 @@ function buildRetiredDeclared(base: string): Tree {
     id: "retired-declared",
     root,
     status: join(harness, "status.json"),
-    snapshot: join(harness, "workflows", "wf-g", "snapshot.json"),
+    snapshot: join(harness, "runs", "wf-g", "snapshot.json"),
   };
   mkdirParents(tree.snapshot);
   return tree;
@@ -245,62 +245,6 @@ beforeAll(() => {
 
 afterAll(() => {
   for (const tree of trees) rmSync(tree.root, { recursive: true, force: true });
-});
-
-describe("omp Gate-1 coordination write refusal for retired FILE-route inputs", () => {
-  test("the missing ACTIVE authority fails closed across coordination-document forms", async () => {
-    const warnings: string[] = [];
-    let handler: ((event: unknown) => Promise<unknown>) | undefined;
-    mstarGates({
-      on: (_event: string, fn: (event: unknown) => Promise<unknown>) => {
-        handler = fn;
-      },
-      logger: { warn: (m: string) => warnings.push(m), error: () => undefined },
-    } as never);
-    expect(handler).toBeDefined();
-
-    const actual: Record<string, "block" | "pass"> = {};
-    const reasons: Record<string, string> = {};
-    for (const tree of trees) {
-      const targets: Array<[string, string]> = [
-        ["status", tree.status],
-        ["snapshot", tree.snapshot],
-      ];
-      for (const [kind, path] of targets) {
-        const variants: Array<[string, string, string | undefined]> = [
-          ["valid", "write", kind === "status" ? VALID_STATUS : VALID_SNAPSHOT],
-          ["invalid-json", "write", INVALID_JSON],
-          ["oversized", "write", OVERSIZED],
-          ["missing", "edit", undefined],
-        ];
-        for (const [variant, toolName, content] of variants) {
-          const res = (await handler!({
-            toolName,
-            input: content === undefined ? { path } : { path, content },
-          })) as { block: boolean; reason: string } | undefined;
-          actual[`${tree.id}/${kind}/${variant}`] = res === undefined ? "pass" : "block";
-          if (res !== undefined) reasons[`${tree.id}/${kind}/${variant}`] = res.reason;
-        }
-      }
-    }
-
-    // Retired-file route subjects (T7a/T21): the old captured pre-refactor
-    // block/pass matrix is no longer authoritative. With no ACTIVE store,
-    // every coordination-document operation is refused instead of falling
-    // through to the retired document validator.
-    const mismatches = Object.entries(actual).filter(([key, result]) => {
-      const retired = key.startsWith("retired-legacy/") || key.startsWith("retired-declared/");
-      return retired ? result !== "pass" : result !== "block";
-    });
-    expect(Object.keys(actual)).toHaveLength(40);
-    expect(mismatches).toEqual([]);
-
-    // why: Retired trees are ignored, not refused — the gate does not classify
-    // them at all, so no retired-contract reason is produced.
-    for (const key of Object.keys(reasons)) {
-      expect(key.startsWith("retired-legacy/") || key.startsWith("retired-declared/")).toBe(false);
-    }
-  }, 60_000);
 });
 
 describe("omp Gate-1 edit post-state synthesis parity", () => {
@@ -381,7 +325,7 @@ describe("omp Gate-1 authority path resolution (issue #442)", () => {
     const root = mkdtempSync(join(tmpdir(), "omp-gate-chain-"));
     try {
       const harness = join(root, ".mstar");
-      mkdirSync(join(harness, "workflows"), { recursive: true });
+      mkdirSync(join(harness, "runs"), { recursive: true });
       writeFileSync(join(harness, "status.json"), VALID_STATUS);
       symlinkSync(join(harness, "store.db-wal"), join(root, "chain-inner"));
       symlinkSync("chain-inner", join(root, "chain-outer"));
@@ -447,7 +391,7 @@ describe("omp Gate-2 — D14/D16 assignment source (pointer parity and legacy re
   let harness = "";
   let previousCwd = "";
   beforeAll(() => {
-    ({ root, harness } = initGate2Tree("omp-gate2-", "gate2", ["workflows"]));
+    ({ root, harness } = initGate2Tree("omp-gate2-", "gate2", ["runs"]));
     previousCwd = process.cwd();
     process.chdir(root);
   });

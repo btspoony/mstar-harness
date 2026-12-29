@@ -4,7 +4,6 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { AUDIT_VALIDATE_PAGE_SIZE } from "@mstar-harness/engine/kernel";
-import { setArtifactStore } from "@mstar-harness/engine/workflow";
 import { executeCommand, getCommandDefinitions } from "../src/definitions.js";
 import { getAuditCommandDefinitions } from "../src/index.js";
 import type { InvocationContext } from "../src/types.js";
@@ -13,7 +12,6 @@ import { assertFamilyInventory, assertWrapperOutcome } from "./navigation-family
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  setArtifactStore(undefined);
 });
 
 function tempRoot(prefix = "mstar-audit-"): string {

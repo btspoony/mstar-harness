@@ -70,6 +70,6 @@ describe("CLI-only declaration", () => {
       expect(refusal.message).toContain(cli);
       expect(String(refusal.details?.recovery)).toContain("mstar ");
     }
-    expect(cliOnlyRefusalFor("plan.progress")).toBeUndefined();
+    expect(cliOnlyRefusalFor("run.track")).toBeUndefined();
   });
 });

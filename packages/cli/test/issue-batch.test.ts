@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureCollaborationAuthority } from "@mstar-harness/engine/application";
-import { initializeStore } from "@mstar-harness/engine/kernel";
 import { runCli, writeFixtureRepoId } from "./harness";
 
 const roots: string[] = [];
@@ -19,7 +18,6 @@ async function runBatchManifest(body: unknown) {
   writeFixtureRepoId(root);
   const harness = join(root, ".mstar");
   mkdirSync(harness, { recursive: true });
-  await initializeStore({ harnessDir: harness }).then((handle) => handle.close());
   await ensureCollaborationAuthority({ harnessDir: harness });
   const manifest = join(root, "batch.json");
   writeFileSync(manifest, `${JSON.stringify(body)}\n`);
