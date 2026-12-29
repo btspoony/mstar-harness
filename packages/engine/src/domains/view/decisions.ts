@@ -160,7 +160,22 @@ function revisionOf(packet: ViewPacket): { contract: string; prototype: string }
   return { contract, prototype };
 }
 
+function skillDraftRevision(packet: ViewPacket): string {
+  const skillFile = packet.files.find((file) => file.relPath === "SKILL.md");
+  const skillPath = skillFile ? join(packet.bundleDir, skillFile.relPath) : "";
+  if (skillFile && isContainedPath(packet.bundleDir, skillPath) && existsSync(skillPath)) {
+    try {
+      const fm = frontmatterOf(readNoFollow(skillPath));
+      return nonEmptyString(fm.revision) ?? "r1";
+    } catch {
+      return "r1";
+    }
+  }
+  return "r1";
+}
+
 function targetRevisionFor(packet: ViewPacket): string {
+  if (isSkillDraftPacket(packet)) return skillDraftRevision(packet);
   const { contract, prototype } = revisionOf(packet);
   if (packet.root === "evidence") {
     const goal = nonEmptyString(packet.evidence?.goalContractRevision) ?? "";

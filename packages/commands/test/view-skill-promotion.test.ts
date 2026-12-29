@@ -150,5 +150,12 @@ describe("mstar view skill-promotion preview & decision card", () => {
       kind: "skill-promotion",
       decisionKey: "promote:broken-yaml",
     });
+
+    const revDir = path.join(roots.notes, "2026-12-29", "skill-drafts", "rev-two");
+    mkdirSync(revDir, { recursive: true });
+    writeFileSync(path.join(revDir, "SKILL.md"), "---\nname: rev-two\nrevision: r2\ndescription: Revised draft.\n---\n\n# Rev Two\n", "utf8");
+    const revCatalog = buildPacketCatalog(roots, "secret");
+    const revPacket = revCatalog.packets.find((p) => p.bundleId === "notes:2026-12-29/skill-drafts/rev-two");
+    expect(revPacket?.targetRevision).toBe("r2");
   });
 });
