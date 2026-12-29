@@ -8,6 +8,8 @@ type ParsedEvidenceCapture = {
 
 type PairedCaptures<C extends CaptureLike> = {
   scenario: string;
+  prototype: C | null;
+  prototypeAttempts: C[];
   base: C | null;
   baseAttempts: C[];
   checkpoints: Array<{ checkpoint: string; capture: C | null; attempts: C[] }>;
@@ -16,10 +18,12 @@ type PairedCaptures<C extends CaptureLike> = {
 const WRAPPER_DIR = /^(?:captures|screenshots)$/i;
 const ATTEMPT_ID_DIR = /^att-[a-z0-9][a-z0-9._-]*$/i;
 const BASE_ATTEMPT_DIR = /^base-[a-z0-9][a-z0-9._-]*$/i;
+const PROTO_ATTEMPT_DIR = /^proto(?:type)?-[a-z0-9][a-z0-9._-]*$/i;
 const CP_ATTEMPT_DIR = /^cp[-_]?(\d+)-[a-z0-9][a-z0-9._-]*$/i;
 
 function normalizeCheckpoint(raw: string): string | null {
   if (/^base$/i.test(raw)) return "Base";
+  if (/^(?:prototype|proto)$/i.test(raw)) return "Prototype";
   const match = /^cp[-_]?(\d+)$/i.exec(raw);
   return match ? `CP${match[1]}` : null;
 }
@@ -66,6 +70,11 @@ export function parseEvidenceCapturePath(bundleRelPath: string): ParsedEvidenceC
         attempt = segment;
         continue;
       }
+      if (PROTO_ATTEMPT_DIR.test(segment) && (checkpoint === null || checkpoint === "Prototype")) {
+        checkpoint = "Prototype";
+        attempt = segment;
+        continue;
+      }
       const cpAttempt = CP_ATTEMPT_DIR.exec(segment);
       if (cpAttempt) {
         const parsedCp = `CP${cpAttempt[1]}`;
@@ -97,7 +106,7 @@ export function parseEvidenceCapturePath(bundleRelPath: string): ParsedEvidenceC
     };
   }
 
-  const prefixed = /^(base|cp[-_]?\d+)[-_](.+)$/i.exec(stem);
+  const prefixed = /^(base|prototype|proto|cp[-_]?\d+)[-_](.+)$/i.exec(stem);
   if (prefixed) {
     const cp = normalizeCheckpoint(prefixed[1]!);
     if (cp) {
@@ -163,10 +172,12 @@ export function pairEvidenceCaptures<C extends CaptureLike>(
 ): PairedCaptures<C>[] {
   const checkpointSet = new Set<string>();
   for (const checkpoint of checkpoints) {
-    if (checkpoint && checkpoint !== "Base") checkpointSet.add(checkpoint);
+    if (checkpoint && checkpoint !== "Base" && checkpoint !== "Prototype") checkpointSet.add(checkpoint);
   }
   for (const capture of captures) {
-    if (capture.checkpoint && capture.checkpoint !== "Base") checkpointSet.add(capture.checkpoint);
+    if (capture.checkpoint && capture.checkpoint !== "Base" && capture.checkpoint !== "Prototype") {
+      checkpointSet.add(capture.checkpoint);
+    }
   }
   const orderedCheckpoints = [...checkpointSet].sort((a, b) =>
     a.localeCompare(b, "en", { numeric: true }),
@@ -183,10 +194,14 @@ export function pairEvidenceCaptures<C extends CaptureLike>(
 
   return scenarios.map((scenario) => {
     const rows = captures.filter((capture) => capture.scenario === scenario);
+    const prototypeAttempts = sortAttempts(rows.filter((capture) => capture.checkpoint === "Prototype"));
+    const prototype = pickAttempt(prototypeAttempts, lookupSelectedAttempt(selectedAttempts, "Prototype"));
     const baseAttempts = sortAttempts(rows.filter((capture) => capture.checkpoint === "Base"));
     const base = pickAttempt(baseAttempts, lookupSelectedAttempt(selectedAttempts, "Base"));
     return {
       scenario,
+      prototype,
+      prototypeAttempts,
       base,
       baseAttempts,
       checkpoints: orderedCheckpoints.map((checkpoint) => {

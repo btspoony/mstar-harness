@@ -166,10 +166,10 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
   const hasCp = pair.checkpoints.length > 0;
   const hasMultiCp = pair.checkpoints.length >= 2;
 
-  let defaultLeftSlot = "Base";
+  let defaultLeftSlot = pair.prototype !== null ? "Prototype" : "Base";
   let defaultRightCp =
     pair.checkpoints.find((e) => e.capture)?.checkpoint ?? pair.checkpoints[0]?.checkpoint ?? "";
-  if (isGreenfieldNoBase && hasMultiCp) {
+  if (pair.prototype === null && isGreenfieldNoBase && hasMultiCp) {
     const capturedCps = pair.checkpoints.filter((e) => e.capture);
     const firstCaptured = capturedCps[0]?.checkpoint ?? pair.checkpoints[0]!.checkpoint;
     const lastCaptured =
@@ -182,7 +182,7 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
         : (pair.checkpoints.find((e) => e.checkpoint !== firstCaptured)?.checkpoint ?? lastCaptured);
   }
 
-  const leftOptions = ["Base", ...pair.checkpoints.map((e) => e.checkpoint)];
+  const leftOptions = [...(pair.prototype !== null ? ["Prototype"] : []), "Base", ...pair.checkpoints.map((e) => e.checkpoint)];
   const leftSlot =
     state.evidLeftSlot && leftOptions.includes(state.evidLeftSlot)
       ? state.evidLeftSlot
@@ -192,9 +192,18 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
       ? state.activeCheckpoint
       : defaultRightCp;
 
-  const leftCpEntry = leftSlot === "Base" ? undefined : pair.checkpoints.find((e) => e.checkpoint === leftSlot);
-  const leftCapture = leftSlot === "Base" ? pair.base : (leftCpEntry?.capture ?? null);
-  const leftAttempts = leftSlot === "Base" ? pair.baseAttempts : (leftCpEntry?.attempts ?? []);
+  const leftCpEntry =
+    leftSlot === "Base" || leftSlot === "Prototype"
+      ? undefined
+      : pair.checkpoints.find((e) => e.checkpoint === leftSlot);
+  const leftCapture =
+    leftSlot === "Base" ? pair.base : leftSlot === "Prototype" ? pair.prototype : (leftCpEntry?.capture ?? null);
+  const leftAttempts =
+    leftSlot === "Base"
+      ? pair.baseAttempts
+      : leftSlot === "Prototype"
+        ? pair.prototypeAttempts
+        : (leftCpEntry?.attempts ?? []);
   const cpEntry = pair.checkpoints.find((e) => e.checkpoint === selectedCp);
   const rightCapture = cpEntry?.capture ?? null;
   const rightAttempts = cpEntry?.attempts ?? [];
@@ -217,18 +226,23 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
       </div>`
     : "";
 
-  const leftSlotBar = hasMultiCp
-    ? `<div class="evid-slot-group"><span class="evid-toolbar-label">${esc(dict.compareLeftLabel)}</span><div class="seg evid-left-bar" role="group" aria-label="${esc(dict.compareLeftLabel)}">${leftOptions
-        .map((option) => {
-          const hasShot =
-            option === "Base"
-              ? pair.base !== null
-              : Boolean(pair.checkpoints.find((e) => e.checkpoint === option)?.capture);
-          const suffix = hasShot || (option === "Base" && isGreenfieldNoBase) ? "" : " · —";
-          return `<button type="button" class="seg-btn" data-evid-left="${esc(option)}" aria-pressed="${option === leftSlot}">${esc(option)}${suffix}</button>`;
-        })
-        .join("")}</div></div>`
-    : "";
+  const optionLabel = (option: string): string =>
+    option === "Base" ? dict.baseLabel : option === "Prototype" ? dict.prototypeLabel : option;
+  const leftSlotBar =
+    leftOptions.length >= 2
+      ? `<div class="evid-slot-group"><span class="evid-toolbar-label">${esc(dict.compareLeftLabel)}</span><div class="seg evid-left-bar" role="group" aria-label="${esc(dict.compareLeftLabel)}">${leftOptions
+          .map((option) => {
+            const hasShot =
+              option === "Base"
+                ? pair.base !== null
+                : option === "Prototype"
+                  ? pair.prototype !== null
+                  : Boolean(pair.checkpoints.find((e) => e.checkpoint === option)?.capture);
+            const suffix = hasShot || (option === "Base" && isGreenfieldNoBase) ? "" : " · —";
+            return `<button type="button" class="seg-btn" data-evid-left="${esc(option)}" aria-pressed="${option === leftSlot}">${esc(optionLabel(option))}${suffix}</button>`;
+          })
+          .join("")}</div></div>`
+      : "";
 
   const rightLabel = hasMultiCp ? dict.compareRightLabel : dict.checkpointLabel;
   const cpBar = hasCp
@@ -252,7 +266,7 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
 
   const showGreenfieldBanner = isGreenfieldNoBase && (leftSlot !== "Base" || mode === "curtain");
   const greenfieldBanner = showGreenfieldBanner ? renderGreenfieldCardHtml(packet, state.locale, true) : "";
-  const leftDisplayLabel = leftSlot === "Base" ? dict.baseLabel : leftSlot;
+  const leftDisplayLabel = optionLabel(leftSlot);
   const rightDisplayLabel = cpEntry?.checkpoint ?? "CP";
   const leftMissingHtml =
     leftSlot === "Base" && isGreenfieldNoBase ? renderGreenfieldCardHtml(packet, state.locale) : undefined;
@@ -262,7 +276,7 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
   let body = "";
   if (mode === "curtain" && hasCp) {
     const pct = clampCurtainPosition(state.curtainPct);
-    const leftTag = leftSlot === "Base" ? "BASE" : leftSlot;
+    const leftTag = leftSlot === "Base" ? "BASE" : leftSlot === "Prototype" ? dict.prototypeLabel : leftSlot;
     const rightTag = rightDisplayLabel === "Base" ? "BASE" : rightDisplayLabel;
     body = `<div class="curtain-wrap">
       <div class="curtain-shell" data-curtain-shell="1" style="--curtain:${pct}%">

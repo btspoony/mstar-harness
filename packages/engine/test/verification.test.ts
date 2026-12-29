@@ -1004,6 +1004,10 @@ describe("verification runtime", () => {
       expect(readdirSync(join(harness, "evidence", wfId, planId, "packets"))).toEqual([]);
     }
 
+    writeText(join(harness, "evidence", "wf-vs", "p-visual-sync", "cp-1", "att-001", "captures", "cp.png"), "cp capture\n");
+    writeText(join(harness, "evidence", "wf-vs", "p-visual-sync", "cp-2", "att-002", "captures", "cp.png"), "cp capture 2\n");
+    writeText(join(harness, "evidence", "wf-va", "p-visual-async", "base", "att-001", "captures", "base.png"), "base capture\n");
+    writeText(join(harness, "evidence", "wf-va", "p-visual-async", "cp-1", "att-001", "captures", "cp.png"), "cp capture\n");
     const absentPkt = buildVerificationPacket({ harnessRoot: harness, workflowId: "wf-vs", planId: "p-visual-sync", cp: "CP1", observationPath: obsPath, baseStatus: "feature-absent", baseReason: "New visual route absent at base SHA" });
     expectContainsAll(readFileSync(absentPkt.packet_path, "utf8"), ["- base_status: feature-absent", "- base_reason: New visual route absent at base SHA"]);
     const vsStatus = inspectVerification({ harnessRoot: harness, workflowId: "wf-vs", planId: "p-visual-sync" });

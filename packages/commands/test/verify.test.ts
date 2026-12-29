@@ -544,6 +544,7 @@ describe("verify command family", () => {
     expectRefusal(blankReason, "verify.invalid-input");
     expect(String((blankReason as { message?: string }).message ?? "")).toContain('--base-reason "<proof>"');
 
+    writeText(path.join(f.harness, "evidence", "wf-vis-cli", "p-vis", "cp-1", "att-001", "captures", "cp.png"), "cp capture\n");
     expect((await executeCommand("verify.packet", { workflow: "wf-vis-cli", plan: "p-vis", cp: "CP1", observation: f.obsFile, baseStatus: "feature-absent", baseReason: "Brand new panel absent at base", harness: f.harness }, ctx)).status).toBe("ok");
     expect(dataOf(await executeCommand("verify.status", { workflow: "wf-vis-cli", plan: "p-vis", harness: f.harness }, ctx))).toMatchObject({
       base_status: "feature-absent",

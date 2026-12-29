@@ -32,6 +32,11 @@ Pick one `Primary` route per Assignment; attach gates as needed; conflicts/dev a
 
 | Task type | Default route |
 | --- | --- |
+| Docs / config / small fix | Direct Contract |
+| Feature / bug fix / refactor | Direct Contract; SDD or Coordination Ledger for multiple writers or stacked iterations |
+| UI / visual / design-system | Direct Contract + `mstar-prepare/references/visual-delivery.md` + owner-confirmed `visual` capture gate |
+| Hotfix / high-risk ops | Direct Contract + `mstar-phase-gates` safety |
+| Multi-plan iteration | `pm-iteration` |
 
 All task types default to Direct Contract; add RCA/architect/ops or SDD/Coordination Ledger only when the work requires them. Complexity alone never selects local static review.
 
@@ -65,6 +70,12 @@ Dev spread, non-bypass, host dispatch, PM NEVER, Task Board, Phase Gates and dis
 
 - Follow the two-lane language contract → `mstar-conventions` § 语言契约（双轨） (`tracked` default `en`; `process` precedence incl. `MSTAR_PROCESS_LANG`; machine keys, enums, paths and commands stay ASCII).
 - Keep all role references as plain role id (no `@`) in Assignment body; host binding field → active `mstar-host` reference.
+
+## References
+
+- When changing UI/visual delivery: `mstar-prepare/references/visual-delivery.md`, `mstar-design-md`, `mstar-design-system`.
+- When gating or verifying: `mstar-phase-gates/references/verification.md`, `mstar-verification`; when delivering: `mstar-delivery`.
+- When routing or accepting: `skills/pm/references/{operating-contract,routing-and-dev-allocation,acceptance}.md`.
 
 ## Evidence
 

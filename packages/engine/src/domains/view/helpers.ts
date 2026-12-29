@@ -70,6 +70,7 @@ export function isBundlePrototypeFile(
 ): boolean {
   if (file.kind !== "prototype") return false;
   const rel = packetRelativeFilePath(packetRelPath, file.relPath).replace(/\\/g, "/");
+  if (rel.includes("visual-compare/")) return false;
   return rel.startsWith("prototypes/");
 }
 
