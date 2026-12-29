@@ -358,15 +358,32 @@ function stripNonScriptComments(kind: ConsumerKind, text: string): string {
     );
 }
 
+function canStartRegex(prevChar: string, prevWord: string): boolean {
+  if (prevChar === "" || "=(,[{:;!&|?+-*/%^~<>".includes(prevChar)) return true;
+  return prevWord === "return" || prevWord === "case" || prevWord === "throw" || prevWord === "typeof" || prevWord === "in" || prevWord === "of";
+}
+
 function stripScriptComments(text: string): string {
   let out = "";
   let i = 0;
+  let prevNonSpace = "";
+  let prevWord = "";
+  const track = (ch: string) => {
+    if (/\s/.test(ch)) return;
+    prevNonSpace = ch;
+    if (/[A-Za-z0-9_$]/.test(ch)) {
+      prevWord = /[A-Za-z0-9_$]/.test(out.at(-2) ?? "") ? prevWord + ch : ch;
+    } else {
+      prevWord = "";
+    }
+  };
   while (i < text.length) {
     const ch = text[i] ?? "";
     const next = text[i + 1] ?? "";
     if (ch === '"' || ch === "'" || ch === "`") {
       const quote = ch;
       out += ch;
+      track(ch);
       i += 1;
       while (i < text.length) {
         const inner = text[i] ?? "";
@@ -394,6 +411,8 @@ function stripScriptComments(text: string): string {
         i += 1;
         if (inner === quote) break;
       }
+      prevNonSpace = quote;
+      prevWord = "";
       continue;
     }
     if (ch === "/" && next === "*") {
@@ -416,10 +435,68 @@ function stripScriptComments(text: string): string {
       }
       continue;
     }
+    if (ch === "/" && canStartRegex(prevNonSpace, prevWord)) {
+      out += ch;
+      i += 1;
+      let inClass = false;
+      while (i < text.length) {
+        const rc = text[i] ?? "";
+        if (rc === "\\" && i + 1 < text.length) {
+          out += rc + (text[i + 1] ?? "");
+          i += 2;
+          continue;
+        }
+        if (rc === "[") inClass = true;
+        else if (rc === "]") inClass = false;
+        out += rc;
+        i += 1;
+        if (rc === "/" && !inClass) break;
+        if (rc === "\n") break;
+      }
+      prevNonSpace = "/";
+      prevWord = "";
+      continue;
+    }
     out += ch;
+    track(ch);
     i += 1;
   }
   return out;
+}
+
+const STYLE_OBJ_CONTEXT_RE = /\bstyle\s*(?:=\s*\{|\:)\s*\{/g;
+
+function styleObjectSpans(text: string): Array<readonly [number, number]> {
+  const spans: Array<readonly [number, number]> = [];
+  for (const match of text.matchAll(STYLE_OBJ_CONTEXT_RE)) {
+    const openBrace = match.index! + match[0].length - 1;
+    let depth = 1;
+    let i = openBrace + 1;
+    while (i < text.length && depth > 0) {
+      const ch = text[i]!;
+      if (ch === '"' || ch === "'" || ch === "`") {
+        const quote = ch;
+        i += 1;
+        while (i < text.length) {
+          if (text[i] === "\\" && i + 1 < text.length) {
+            i += 2;
+            continue;
+          }
+          if (text[i] === quote) {
+            i += 1;
+            break;
+          }
+          i += 1;
+        }
+        continue;
+      }
+      if (ch === "{") depth += 1;
+      else if (ch === "}") depth -= 1;
+      i += 1;
+    }
+    spans.push([openBrace, i]);
+  }
+  return spans;
 }
 
 const CSS_QUOTED_OBJ_DECL_RE = /["'`](--[a-z0-9-]+)["'`]\s*:\s*(["'`])([^"'`]*)\2/g;
@@ -960,7 +1037,11 @@ export function checkSingleSource(options: {
     if (kind === null) continue;
     const cleaned = kind === "style"
       ? text.replace(BLOCK_COMMENT_RE, (m) => m.replace(/[^\n]/g, " "))
-      : stripLineAndBlockCommentsPreserveLines(text);
+      : kind === "script"
+        ? stripScriptComments(text)
+        : stripLineAndBlockCommentsPreserveLines(text);
+    const styleSpans = kind === "script" ? styleObjectSpans(cleaned) : [];
+    const inStyleSpan = (pos: number): boolean => styleSpans.some(([from, to]) => pos >= from && pos < to);
 
     if (isPrimitive) {
       checkedPrimitiveFiles += 1;
@@ -980,9 +1061,9 @@ export function checkSingleSource(options: {
       for (const match of cleaned.matchAll(PRIMITIVE_CSS_PX_RE)) {
         const prop = match[1]!;
         const val = match[2] ?? match[3]!;
-        if (match[3] !== undefined && kind !== "script") continue;
-        const key = `${prop}:${val}`;
         const propIndex = match.index! + match[0].indexOf(prop);
+        if (match[3] !== undefined && (kind !== "script" || !inStyleSpan(propIndex))) continue;
+        const key = `${prop}:${val}`;
         const line = lineNumberAt(cleaned, propIndex);
         const finding: SingleSourceFinding = {
           rule: "primitive-hardcode",
@@ -1018,8 +1099,8 @@ export function checkSingleSource(options: {
     for (const match of cleaned.matchAll(PRIMITIVE_CSS_PX_RE)) {
       const prop = match[1]!;
       const val = match[2] ?? match[3]!;
-      if (match[3] !== undefined && kind !== "script") continue;
       const propIndex = match.index! + match[0].indexOf(prop);
+      if (match[3] !== undefined && (kind !== "script" || !inStyleSpan(propIndex))) continue;
       const line = lineNumberAt(cleaned, propIndex);
       if (!inRanges(line, touched)) continue;
       const key = `${prop}:${val}`;

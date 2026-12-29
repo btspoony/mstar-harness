@@ -458,7 +458,7 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
     writeFile(
       repo,
       "src/app/ObjCycle.tsx",
-      'export const style = { "--loop": "url(https://example.com) var(--loop)" };\n',
+      'const quote = /"/;\nexport const style = { "--loop": "url(https://example.com) var(--loop)" };\nexport const photo = { width: 640, height: 480 };\n',
     );
     writeFile(
       repo,
@@ -478,6 +478,7 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
     const cssOverrideMsg = violations.find((v) => v.message.includes("inline.css"))?.message ?? "";
     expect(cssOverrideMsg).toContain("inline.css:2");
     expect(violations.some((v) => v.message.includes("height: 30"))).toBe(true);
+    expect(violations.some((v) => v.message.includes("height: 480"))).toBe(false);
 
     const typoRepo = makeTempRepo();
     writeFile(typoRepo, "DESIGN.md", validDesignMd(`designSystem:\n  consumerRoots:\n    - "src/missing-dir"\n`));
