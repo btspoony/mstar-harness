@@ -1,5 +1,5 @@
 /** see packages/engine/src/domains/collaboration/planboard.ts - planboard.ts \u2014 the `{HARNESS_DIR}/planboard.md` grammar and its findings. The board holds pointers only: an ordered list of captured issue ids, a list of not-yet-captured candidates with the evidence that names them, and one `review_after` date. It is gitignored local execution state, never mirrored and never sent to a provider, so nothing here is collaboration authority. This module parses the closed grammar and reports drift. It writes nothing, and the caller decides what to do with the findings \u2014 the verb that exposes it exits 0 for every finding class because a stale line is the normal state of a board between iterations, not a failure. */
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { resolveCollaborationLocation } from "../../kernel/collaboration-identity.js";
 import { openCollaborationStore, type CollaborationStoreHandle } from "../../kernel/collaboration-store.js";
@@ -511,48 +511,58 @@ function planboardPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
 function acquirePlanboardLock(harnessDir: string): () => void {
   const lockPath = join(harnessDir, PLANBOARD_LOCK_FILE);
   mkdirSync(dirname(lockPath), { recursive: true });
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const fd = openSync(lockPath, "wx");
-      writeFileSync(fd, JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }));
-      closeSync(fd);
-      return () => {
-        try {
-          unlinkSync(lockPath);
-        } catch {}
-      };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      let holderPid: number | null = null;
+  const tmpPath = `${lockPath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmpPath, JSON.stringify({ pid: process.pid, acquiredAt: new Date().toISOString() }));
+  try {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
-        const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown };
-        if (typeof parsed.pid === "number") holderPid = parsed.pid;
-      } catch {}
-      if (holderPid !== null && !planboardPidAlive(holderPid)) {
+        linkSync(tmpPath, lockPath);
         try {
-          unlinkSync(lockPath);
+          unlinkSync(tmpPath);
         } catch {}
-        continue;
+        return () => {
+          try {
+            const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown };
+            if (parsed.pid === process.pid) unlinkSync(lockPath);
+          } catch {}
+        };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        let holderPid: number | null = null;
+        try {
+          const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown };
+          if (typeof parsed.pid === "number") holderPid = parsed.pid;
+        } catch {}
+        if (holderPid === null || !planboardPidAlive(holderPid)) {
+          try {
+            unlinkSync(lockPath);
+          } catch {}
+          continue;
+        }
+        throw new PlanboardError("planboard.busy", `Another planboard writer (pid ${holderPid}) holds ${lockPath}. Nothing was changed.`, {
+          path: lockPath,
+          pid: holderPid,
+          recovery: "Wait for the competing planboard writer to finish, then retry the same `mstar planboard` command.",
+        });
       }
-      throw new PlanboardError("planboard.busy", `Another planboard writer (pid ${holderPid ?? "unknown"}) holds ${lockPath}. Nothing was changed.`, {
-        path: lockPath,
-        pid: holderPid,
-        recovery: "Wait for the competing planboard writer to finish, then retry the same `mstar planboard` command.",
-      });
     }
+    throw new PlanboardError("planboard.busy", `Could not acquire ${lockPath}. Nothing was changed.`, {
+      path: lockPath,
+      recovery: "Wait for the competing planboard writer to finish, then retry the same `mstar planboard` command.",
+    });
+  } finally {
+    try {
+      unlinkSync(tmpPath);
+    } catch {}
   }
-  throw new PlanboardError("planboard.busy", `Could not acquire ${lockPath}. Nothing was changed.`, {
-    path: lockPath,
-    recovery: "Wait for the competing planboard writer to finish, then retry the same `mstar planboard` command.",
-  });
 }
 
 function assertRepresentableEntry(

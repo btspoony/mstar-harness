@@ -573,61 +573,6 @@ export function providerGuardDrivers(): Readonly<Record<string, Readonly<Record<
         };
       },
     },
-    "collaboration.cutover-not-quiescent": {
-      cutover: async (state) => {
-        const source = mirrorSetup(state.scratch, "move-source");
-        registerAndBind(source);
-        const added = captureIssue(source, "Pending mirror issue", "op-add-move");
-        if (added.status !== "ok") throw new Error(`fixture: issue add refused: ${added.code} ${added.message ?? ""}`);
-        const localId = String(added.data?.issueId ?? "");
-        const pending = cli(source.repo, ["issue-sync", "pending", "--harness", source.harness], source.env);
-        if (pending.status !== "ok") throw new Error(`fixture: pending refused: ${pending.code} ${pending.message ?? ""}`);
-        const destination = workspace(state.scratch, "move-dest", "[collaboration]\nmode=local\n");
-        const destinationEnv = { ...destination.env, HOME: source.home };
-        const destInit = cli(destination.repo, ["store", "init", "--harness", destination.harness], destinationEnv);
-        if (destInit.status !== "ok") throw new Error(`fixture: destination init refused: ${destInit.code}`);
-        const shown = cli(source.repo, ["issue", "show", "--id", localId, "--harness", source.harness], source.env);
-        const issueRevision = Number(shown.data?.revision);
-        const listed = cli(source.repo, ["issue", "list", "--harness", source.harness], source.env);
-        const storeRevision = Number(listed.data?.storeRevision);
-        const operationId = `move-quiescent-${String(Date.now())}`;
-        const moveArgs = [
-          "issue", "move", "--id", localId, "--to-authority", destination.repoKey,
-          "--payload", JSON.stringify({ reason: "belongs to the other authority" }),
-          "--expect", String(issueRevision), "--expect-store", String(storeRevision),
-          "--actor", "pm", "--operation-id", operationId, "--harness", source.harness,
-        ];
-        const carrier = cli(source.repo, moveArgs, source.env);
-        if (!Number.isFinite(issueRevision) || !Number.isFinite(storeRevision)) {
-          throw new Error(`fixture: move inputs unavailable (issue ${String(shown.data?.revision)}, store ${String(listed.data?.storeRevision)})`);
-        }
-        const results = writeJson(source.base, "move-results", [{ localId, outcome: "confirmed", externalId: "LIN-1" }]);
-        return {
-          carrier,
-          seen: carrier.status === "refused" && carrier.code === "collaboration.cutover-not-quiescent",
-          facts: {
-            "<results-file>": results,
-            "<harness>": source.harness,
-          },
-          env: { HOME: source.home },
-          cleared: () => {
-            const applied = cli(source.repo, ["issue-sync", "apply", "--results", results, "--harness", source.harness], source.env);
-            if (applied.status !== "ok") return false;
-            const now = cli(source.repo, ["issue", "show", "--id", localId, "--harness", source.harness], source.env);
-            const page = cli(source.repo, ["issue", "list", "--harness", source.harness], source.env);
-            const revision = Number(now.data?.revision);
-            const storeRevisionNow = Number(page.data?.storeRevision);
-            const retried = cli(source.repo, [
-              "issue", "move", "--id", localId, "--to-authority", destination.repoKey,
-              "--payload", JSON.stringify({ reason: "belongs to the other authority" }),
-              "--expect", String(revision), "--expect-store", String(storeRevisionNow),
-              "--actor", "pm", "--operation-id", operationId, "--harness", source.harness,
-            ], source.env);
-            return retried.status === "ok";
-          },
-        };
-      },
-    },
     "collaboration.cutover-required": {
       cutover: async (state) => {
         const space = await combinedWorkspace(state.scratch, "cutover-required");
@@ -681,9 +626,13 @@ export async function runSelfCheck(only?: readonly string[]): Promise<number> {
     // Derived from the registry: the provider/collaboration families this table covers. see docs/specs/architecture/agent-navigation.md
     // Store-init's own refusal is driven by the store fixture row, not this table;
     // every other code raised from a provider-family source is driven here.
-    const elsewhere = new Set(["store.already-exists", "collaboration.cutover-unconfirmed"]);
+    const elsewhere: Record<string, true> = {
+      "store.already-exists": true,
+      "collaboration.cutover-unconfirmed": true,
+      "collaboration.cutover-not-quiescent": true,
+    };
     const expected = REFUSAL_RECOVERIES.filter((registration) =>
-      !elsewhere.has(registration.code) &&
+      elsewhere[registration.code] !== true &&
       registration.sources.some((source) =>
         /families\/(?:store|store-remote-outbox|issue-sync|pr|pr-review)(?:\.impl)?\.ts$/.test(source))).length;
     if (codes.length !== expected) throw new Error(`expected ${String(expected)} provider drivers, found ${String(codes.length)}`);

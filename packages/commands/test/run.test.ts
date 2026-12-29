@@ -120,6 +120,8 @@ describe("run commands", () => {
     const dotConflict = await executeCommand("run.track", { run: "r1", track: "t3", worktree: "/tmp/wt-c", branch: "feat/c", paths: "docs/../src/file.txt", harness }, ctx);
     expect(dotConflict).toMatchObject({ status: "refused", code: "run.ownership-conflict" });
     okData(await executeCommand("run.track", { run: "r1", track: "t1", status: "landed", head: "abc123", harness }, ctx));
+    const implicitEdit = await executeCommand("run.track", { run: "r1", track: "t1", head: "def456", harness }, ctx);
+    expect(implicitEdit).toMatchObject({ status: "refused", code: "run.track-reopen-required" });
     const reopened = okData<{ tracks: Array<{ id: string; status: string; landed: unknown }> }>(
       await executeCommand("run.track", { run: "r1", track: "t1", status: "active", harness }, ctx),
     );

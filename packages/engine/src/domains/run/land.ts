@@ -1,5 +1,5 @@
 import { existsSync, statSync } from "node:fs";
-import { gitAncestry, gitObjectExists, gitRead } from "../../kernel/git-probe.js";
+import { gitIsAncestor, gitObjectExists, gitRead } from "../../kernel/git-probe.js";
 import { RunError } from "./errors.js";
 import { acquireMergeLock, releaseMergeLock } from "./lock.js";
 import {
@@ -107,7 +107,7 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
     const mergeCommit = input.mergeCommit?.trim();
     let targetSha: string | undefined;
     if (mergeCommit !== undefined && mergeCommit !== "") {
-      if (!gitObjectExists(checkout, mergeCommit) || branchTarget === undefined) {
+      if (!gitObjectExists(checkout, mergeCommit) || branchTarget === undefined || !gitObjectExists(checkout, branchTarget)) {
         throw new RunError(
           "run.target-missing",
           `Cannot resolve target ${targetBranch} or commit ${mergeCommit} in ${checkout}. Nothing was written.`,
@@ -120,17 +120,7 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
           },
         );
       }
-      const contained = gitAncestry(checkout, mergeCommit, branchTarget);
-      if (contained === undefined) {
-        throw new RunError("run.target-missing", `Cannot read history between ${mergeCommit} and ${targetBranch} in ${checkout}. Nothing was written.`, {
-          run: ledger.id,
-          track: track.id,
-          target: targetBranch,
-          merge_commit: mergeCommit,
-          recovery: `Fetch ${targetBranch} and ${mergeCommit} with their full history into ${checkout}, then retry.`,
-        });
-      }
-      if (!contained) {
+      if (!gitIsAncestor(checkout, mergeCommit, branchTarget)) {
         throw new RunError(
           "run.merge-commit-not-on-target",
           `Merge commit ${mergeCommit} is not contained in ${targetBranch}; a landing commit must belong to the target branch history. Nothing was written.`,

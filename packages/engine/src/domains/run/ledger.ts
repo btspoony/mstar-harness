@@ -242,8 +242,15 @@ function upsertRunTrackLocked(input: TrackInput): RunLedger {
   const inputsChanged = (input.worktree !== undefined && input.worktree !== base.worktree)
     || (input.branch !== undefined && input.branch !== base.branch)
     || (input.head !== undefined && input.head !== base.head);
+  if (base.status === "landed" && inputsChanged && (input.status === undefined || input.status === "landed")) {
+    throw new RunError("run.track-reopen-required", `Track '${base.id}' is landed; changing its worktree, branch or head requires an explicit reopen. Nothing was changed.`, {
+      run: input.runId,
+      track: input.trackId,
+      recovery: `Reopen it first with \`mstar run track --run ${input.runId} --track ${input.trackId} --status active\`, then edit and land it again.`,
+    });
+  }
   const reopened = input.status !== undefined && input.status !== "landed";
-  const nextStatus = input.status ?? (inputsChanged && base.status === "landed" ? "active" : base.status);
+  const nextStatus = input.status ?? base.status;
   const candidate: RunTrack = {
     ...base,
     ...(input.worktree === undefined ? {} : { worktree: input.worktree }),

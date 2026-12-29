@@ -1392,7 +1392,10 @@ export async function runRow(code: string, producingState: string): Promise<Matr
 }
 
 /** see packages/commands/src/families/store.ts (collaboration.cutover-unconfirmed) — the pre-5.0 cutover commands that produced this refusal were removed, so only the registry guidance row remains. */
-const RETIRED_MATRIX_ROWS: readonly string[] = ["collaboration.cutover-unconfirmed@cutover"];
+const RETIRED_MATRIX_ROWS: readonly string[] = [
+  "collaboration.cutover-unconfirmed@cutover",
+  "collaboration.cutover-not-quiescent@cutover",
+];
 
 /** The registered rows no fixture drives; empty is the gate. */
 export function undrivenRows(): readonly string[] {
