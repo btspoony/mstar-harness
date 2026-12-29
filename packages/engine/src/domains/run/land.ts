@@ -146,10 +146,10 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
         recovery: `Fetch ${targetBranch} into ${checkout}, then retry \`mstar run land --run ${ledger.id} --track ${track.id}\`.`,
       });
     }
-    const accepted = track.head
-      ?? localLayerRefCommit(checkout, deliveryBranch)
-      ?? gitRead(checkout, ["rev-parse", "--verify", `refs/heads/${deliveryBranch}^{commit}`])
-      ?? gitRead(checkout, ["rev-parse", "HEAD"]);
+    const deliveryTip = localLayerRefCommit(checkout, deliveryBranch)
+      ?? gitRead(checkout, ["rev-parse", "--verify", `refs/heads/${deliveryBranch}^{commit}`]);
+    const recordedHead = track.head;
+    const accepted = deliveryTip ?? recordedHead ?? gitRead(checkout, ["rev-parse", "HEAD"]);
     if (accepted === undefined || accepted === "") {
       throw new RunError("run.head-missing", `Track '${track.id}' has no readable head commit in ${checkout}.`, {
         run: ledger.id,
@@ -187,7 +187,16 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
         },
       );
     }
-    const landed = { mergeCommit: targetSha, target: targetBranch, route: outcome.route ?? "ancestor", landedAt: new Date().toISOString() };
+    const rewrittenHead = recordedHead !== undefined
+      && deliveryTip !== undefined
+      && recordedHead !== deliveryTip
+      && gitRead(checkout, ["rev-parse", `${recordedHead}^{tree}`]) === gitRead(checkout, ["rev-parse", `${deliveryTip}^{tree}`]);
+    const landed = {
+      mergeCommit: targetSha,
+      target: targetBranch,
+      route: rewrittenHead ? "rewritten" : outcome.route ?? "ancestor",
+      landedAt: new Date().toISOString(),
+    };
     const updatedTrack: RunTrack = { ...track, status: "landed", head: accepted, landed };
     const updated = writeRunLedger(input.harnessDir, {
       ...ledger,

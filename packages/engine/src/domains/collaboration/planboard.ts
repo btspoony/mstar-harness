@@ -542,9 +542,49 @@ function acquirePlanboardLock(harnessDir: string): () => void {
           if (typeof parsed.pid === "number") holderPid = parsed.pid;
         } catch {}
         if (holderPid === null || !planboardPidAlive(holderPid)) {
+          const guardPath = `${lockPath}.recover`;
+          let guardHeld = false;
           try {
-            unlinkSync(lockPath);
-          } catch {}
+            try {
+              linkSync(tmpPath, guardPath);
+              guardHeld = true;
+            } catch (guardError) {
+              if ((guardError as NodeJS.ErrnoException).code !== "EEXIST") throw guardError;
+              let guardPid: number | null = null;
+              try {
+                const parsed = JSON.parse(readFileSync(guardPath, "utf8")) as { pid?: unknown };
+                if (typeof parsed.pid === "number") guardPid = parsed.pid;
+              } catch {}
+              if (guardPid !== null && !planboardPidAlive(guardPid)) {
+                try {
+                  unlinkSync(guardPath);
+                } catch {}
+              }
+              continue;
+            }
+            let freshPid: number | null = null;
+            try {
+              const parsed = JSON.parse(readFileSync(lockPath, "utf8")) as { pid?: unknown };
+              if (typeof parsed.pid === "number") freshPid = parsed.pid;
+            } catch {}
+            if (freshPid === null || !planboardPidAlive(freshPid)) {
+              try {
+                unlinkSync(lockPath);
+              } catch {}
+            } else {
+              throw new PlanboardError("planboard.busy", `Another planboard writer (pid ${freshPid}) holds ${lockPath}. Nothing was changed.`, {
+                path: lockPath,
+                pid: freshPid,
+                recovery: "Wait for the competing planboard writer to finish, then retry the same `mstar planboard` command.",
+              });
+            }
+          } finally {
+            if (guardHeld) {
+              try {
+                unlinkSync(guardPath);
+              } catch {}
+            }
+          }
           continue;
         }
         throw new PlanboardError("planboard.busy", `Another planboard writer (pid ${holderPid}) holds ${lockPath}. Nothing was changed.`, {
