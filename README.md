@@ -36,7 +36,7 @@ Morning Star is a deterministic multi-agent delivery harness for supported AI co
 
 ## Install
 
-Install through each host's native plugin manager, or run `@mstar-harness/cli init` where CLI initialization applies. After host install, run `@mstar-harness/cli setup` for the repo-local readiness report and host-agnostic Git hooks in `.mstar/hooks`. Skills default to the `core` tier (four method-core skills — `mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `drt` — plus nine companion skills); `--level full` exposes all bundled skill directories, including the orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`), and full-only topic skills remain package-readable. Default installs expose 0 MCP tools; opt in with `--with-mcp` (optional `--mcp-profile runtime|full`). See [`INSTALL.md`](INSTALL.md) for prerequisites, scopes, and full verification steps.
+Install through each host's native plugin manager, or run `@mstar-harness/cli init` where CLI initialization applies. After host install, run `@mstar-harness/cli setup` for the repo-local readiness report and host-agnostic Git hooks in `.mstar/hooks`. Skills default to the `core` tier (six method-core skills — `mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, `drt` — plus nine companion skills); `--level full` exposes all bundled skill directories, including the orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`), and full-only topic skills remain package-readable. Default installs expose 0 MCP tools; opt in with `--with-mcp` (optional `--mcp-profile runtime|full`). See [`INSTALL.md`](INSTALL.md) for prerequisites, scopes, and full verification steps.
 
 | Host | MCP (opt-in) | Role Subagents | Runtime Hooks & Gates | Cross-Session `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
@@ -109,7 +109,7 @@ Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 | --- | --- | --- |
 | `orche` | `orche` skill | Faces the Owner: produces Wish Reports, launches and patrols parallel `pm` / `mgr` / `drt` tracks, aggregates progress and evidence, steers on confirmed drift, relays bounded messages, and issues opt-in Owner-delegated PR merge sign-off over passed deterministic gates. |
 | `mgr` | `mgr` skill | Persistent multi-`drt` orchestration for independent verification, async shadow checks, multi-seat codebase/PR audits, multi-scenario E2E, and cross-repo research. |
-| `pm` (entries: `pm`, `pm-iteration`) | `pm` or `pm-iteration` skill (full tier) | Software delivery lifecycle: Prepare, Goal Contract, worktrees, structured execution dispatch, `Review-Once` verification, PM Acceptance, layered PR delivery, Workflow Close Out, plan execution rows, and Done. |
+| `pm` (entries: `pm`, `pm-iteration`) | `pm` or `pm-iteration` skill (full tier) | Software delivery lifecycle: Prepare, Goal Contract, worktrees, structured execution dispatch, `Review-Once` verification, PM Acceptance, layered PR delivery, file-native `mstar run` ledger and Run Close Out, and Done. |
 | `drt` | `drt` skill | Single-seat execution of one bounded unit, completing at a report, `AC \| Evidence \| Result` table, or authorized verification report. |
 
 ### Delivery lead entries
@@ -117,7 +117,7 @@ Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 | Entry | When |
 | --- | --- |
 | `pm` skill | One request or hotfix — clarify gaps, lock a plan, implement on a feature branch, and drive one bounded read-only `verifier`, PM Acceptance, and Done. Iteration-sized scope hands off to `pm-iteration`. |
-| `pm-iteration` skill | Selects the `pm` identity for a full iteration — lock direction in Phase 1 (or run autonomously with explicit opt-in or scale `S`/`M`/`L`/`XL`), ship layered PRs, and finish through iteration-close and Workflow Close Out. |
+| `pm-iteration` skill | Selects the `pm` identity for a full iteration — lock direction in Phase 1 (or run autonomously with explicit opt-in or scale `S`/`M`/`L`/`XL`), ship layered PRs, and finish through iteration-close and Run Close Out. |
 
 ### Direct entries
 
@@ -160,10 +160,10 @@ See [`ATTRIBUTION.md`](ATTRIBUTION.md) for third-party provenance (including `ps
 
 ## Workflow
 
-![Morning Star workflow: one Wish fans out into parallel tracks with Checkpoints and Verification, layered PRs merge, whole-chain proof completes, and Workflow Close Out finishes delivery](assets/workflow.svg)
+![Morning Star workflow: one Wish fans out into parallel tracks with Checkpoints and Verification, layered PRs merge, whole-chain proof completes, and Run Close Out archives the run ledger](assets/workflow.svg)
 
-- Open `assets/workflow.html` locally for the interactive view from Wish through parallel tracks, Checkpoints, Verification, layered PRs, and Workflow Close Out.
-- Development plans run Prepare (`Goal Contract`, prototype/tests-first), `Review-Once` verification, evidence-backed **PM Acceptance**, and explicit merge authorization (`owner-gated`, `reviewed-auto`, or `reviewed-bot`), closing at verified merge plus Workflow Close Out.
+- Open `assets/workflow.html` locally for the interactive view from Wish through parallel tracks, Checkpoints, Verification, layered PRs, and Run Close Out.
+- Development plans run Prepare (`Goal Contract`, prototype/tests-first), `Review-Once` verification, evidence-backed **PM Acceptance**, and explicit merge authorization (`owner-gated`, `reviewed-auto`, or `reviewed-bot`), closing at verified merge plus Run Close Out; multi-track runs keep file-native ledgers under `{HARNESS_DIR}/runs/<run-id>/` (`mstar run init|track|status|land|archive`), and Direct Contract single-track work never creates `runs/`.
 - The deterministic engine validates state transitions, branch/worktree alignment, and dispatch gates inside `.mstar/`, paired with opt-in `enforcement: hard`, runtime hooks, and repository CI.
 
 ## Review Workbench & Process Language
@@ -195,16 +195,18 @@ Read [`docs/commands.md#process-language-configuration-mstar-harness-config`](do
 
 ## Planning, Issues & Views
 
-Supporting tracking runs alongside `orche` and Goal/Checkpoints/Verification: `planboard.md` holds short-term priority pointers, and repository-scoped Issues support `local`, `mirror`, and `remote` modes alongside milestones. For GitHub or Linear sync, `mstar issue-sync pending|apply|ingest` runs host-mediated one-step sync for `local` and `mirror` checkouts, and `pending --bundle <bundle.tar.gz>` appends an optional Artifact Bundle pointer to the issue marker. Under `remote`, the bound provider is the authority and the local database is a read-only observation cache. Run `mstar-harness view serve` and open the printed URL on `127.0.0.1` for the workbench and read-only collaboration views (Issues and Milestones) ([`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)).
+Supporting tracking runs alongside `orche` and Goal/Checkpoints/Verification: top-level `mstar planboard show|add|done|prune` maintains `{HARNESS_DIR}/planboard.md` for short-term priority pointers (the first tier of the `planboard.md` / dated notes / `collaboration.db` memory architecture), and repository-scoped Issues support `local`, `mirror`, and `remote` modes alongside milestones. For GitHub or Linear sync, `mstar issue-sync pending|apply|ingest` runs host-mediated one-step sync for `local` and `mirror` checkouts, and `pending --bundle <bundle.tar.gz>` appends an optional Artifact Bundle pointer to the issue marker. Under `remote`, the bound provider is the authority and the local database is a read-only observation cache. Run `mstar-harness view serve` and open the printed URL on `127.0.0.1` for the workbench and read-only collaboration views (Issues and Milestones) ([`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)).
 
 ## CLI, MCP & CI Lint
 
-Inspect command flags and machine-readable schemas directly via `--help`, draft redacted issue reports with `harness report`, and attach the stdio MCP server only when you opt in. CLI-first is the default: `init`/`setup` and the default host packages expose 0 MCP tools (`--with-mcp`, optional `--mcp-profile runtime|full`, writes the host launch config); `mstar mcp` remains available directly, and its default `runtime` profile publishes the five control-plane families `status`, `plan`, `verify`, `view`, and `schema` as five folded tools (`mstar_status`, `mstar_run`, `mstar_verify`, `mstar_view`, `mstar_schema`), while `--profile full` adds the remaining command families and maintenance actions. See [`INSTALL.md#installing-the-mcp-tools`](INSTALL.md#installing-the-mcp-tools) and [`docs/runtime-reference.md#mcp`](docs/runtime-reference.md#mcp):
+Inspect command flags and machine-readable schemas directly via `--help`, draft redacted issue reports with `harness report`, and attach the stdio MCP server only when you opt in. CLI-first is the default: `init`/`setup` and the default host packages expose 0 MCP tools (`--with-mcp`, optional `--mcp-profile runtime|full`, writes the host launch config); `mstar mcp` remains available directly, and its default `runtime` profile publishes the six control-plane families `status`, `run`, `planboard`, `verify`, `view`, and `schema` as six folded tools (`mstar_status`, `mstar_run`, `mstar_planboard`, `mstar_verify`, `mstar_view`, `mstar_schema`), while `--profile full` adds the remaining command families and maintenance actions. See [`INSTALL.md#installing-the-mcp-tools`](INSTALL.md#installing-the-mcp-tools) and [`docs/runtime-reference.md#mcp`](docs/runtime-reference.md#mcp):
 
 ```text
 mstar-harness --help                        # command families
 mstar-harness issue close --help            # options and payload fields for one verb
 mstar-harness schema --command issue.close  # the same contract as machine-readable JSON
+mstar-harness run --help                    # init, track, status, land, archive (file-native run ledgers)
+mstar-harness planboard --help              # show, add, done, prune ({HARNESS_DIR}/planboard.md)
 mstar-harness verify --help                 # verify, lock-tests, unlock-tests, bootstrap, doctor, journey
 mstar-harness lint --help                   # test-hygiene, locked-paths, arch-boundary (.mstarc rules)
 mstar-harness harness report                # redacted issue report draft

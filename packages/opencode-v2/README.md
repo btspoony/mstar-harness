@@ -30,7 +30,7 @@ See [`INSTALL.md`](./INSTALL.md) for the full setup flow and the installer's wri
 
 | Path in package | Contents |
 |-----------------|----------|
-| `harness-skills/` | Default **core** tier registered at startup: the four method-core skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `drt`) plus all nine companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`) |
+| `harness-skills/` | Default **core** tier registered at startup: the six method-core skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, `drt`) plus all nine companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`) |
 | `harness-skills-full/` | Explicit **full** tier: every remaining `mstar-*` topic skill, shipped in the package and readable by path; registered only when full selection is set |
 | `harness-agents/` | Role shells (`fullstack-dev`, `code-reviewer`, …); the single OpenCode-only primary overlay (`orchestrator`) is merged in at build |
 | `harness-commands/` | The 12 bundled commands — `/amazing-*` and `/codebase-*`; iteration is the `pm-iteration` skill entry; full set → `docs/commands.md` |
@@ -39,7 +39,7 @@ The plugin resolves **only paths inside this package** — never `process.cwd()/
 
 ## Skill tiers
 
-Default registration exposes the **core** tier from `harness-skills/`: the four method-core skills plus all nine companion skills. The orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`) and full-only `mstar-*` topic skills live in `harness-skills-full/` and stay readable by path without being registered.
+Default registration exposes the **core** tier from `harness-skills/`: the six method-core skills plus all nine companion skills. The orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`) and full-only `mstar-*` topic skills live in `harness-skills-full/` and stay readable by path without being registered.
 
 Select the full tier explicitly with `MSTAR_SKILL_LEVEL=full` in the OpenCode host environment (the plugin also accepts `MSTAR_SKILL_LEVEL=core` or unset for the core default); an invalid value fails closed naming `core` and `full`. `mstar init --target opencode --level full` prints the same hint because `opencode.json` has no skill-directory surface.
 
@@ -74,15 +74,15 @@ The V2 SDK types `execute.before` as a hook that **may fail with a typed `Tool.E
 
 Claimed coverage is exactly:
 
-- **`write`** `{path, content}` and **`edit`** `{path, oldString, newString, replaceAll}` — authority-route classification first (direct `store.db`/WAL/SHM writes, unreadable authority), then coordination-document validation. The `edit` branch validates the synthesized post-state when the literal replacement composes (a single hit, or `replaceAll`), falling back to the on-disk document otherwise (a non-existent target has nothing to validate).
+- **`write`** `{path, content}` and **`edit`** `{path, oldString, newString, replaceAll}` — authority-route classification first (direct runtime-owned database writes: `collaboration.db` and its sidecars anywhere, or `store.db` and its sidecars at a harness root; plus symlink-chain refusal), then retired coordination-document validation. The `edit` branch validates the synthesized post-state when the literal replacement composes (a single hit, or `replaceAll`), falling back to the on-disk document otherwise (a non-existent target has nothing to validate).
 - **`subagent`** dispatch — Assignment validation on `input.prompt` through the shared engine `DISPATCH_MATRIX`. Caller resolution: `orchestrator` resolves to `orche`; `build`/`plan` read `MSTAR_SESSION_IDENTITY=<orche|mgr|pm|drt|pm+orche>` or default to `pm` (`pm+orche` is dispatch-only, NOT a wire actor — wire actor remains `pm|mgr|orche`); the spawn target is `input.agent` and neither is inferred from the other. Leaf/`drt`/empty-binding callers refuse **terminally before Assignment shape checks in every enforcement mode**.
-- **Authority-class refusals** (`store.direct-write-refused`, `store.authority-unavailable`, `execution.direct-write-refused`) refuse unconditionally in both enforcement modes; document-validity violations follow the repo's enforcement axis (hard → typed refusal, soft → logged warning). A missing or malformed required input on a claimed seam is a typed refusal naming the field and the recovery, never a silent skip.
+- **Authority-class refusals** (`store.direct-write-refused`, `write.symlink-resolution-refused`) refuse unconditionally in both enforcement modes; document-validity violations follow the repo's enforcement axis (hard → typed refusal, soft → logged warning). A missing or malformed required input on a claimed seam is a typed refusal naming the field and the recovery, never a silent skip.
 
 Explicit **non-claims**: **`patch`** (its input shape at the pinned SDK tag is not contract-verified, so no interception or enforcement claim is made), and **`shell`** / Code Mode's `execute` / `opencode` / `browser` namespaces (arbitrary-execution surfaces outside structured-write interception — there is no arbitrary shell-write protection claim). The coverage statement is “any call that reaches `execute.before` with tool name `write`/`edit`/`subagent`”, and nothing broader.
 
 ## Runtime floors
 
-- **Node floor declared in `packages/opencode-v2/package.json#engines`** (the installer CLI shares the floor in `packages/cli/package.json#engines`) — both entries on this host: the OpenCode v2 process runs the plugin bundle, and the installer CLI is the same Node entrypoint. The engine store API uses in-process `node:sqlite` and is loaded lazily, so an engine without that surface still mounts the plugin while a store-backed check refuses with upgrade guidance.
+- **Node floor declared in `packages/opencode-v2/package.json#engines`** (the installer CLI shares the floor in `packages/cli/package.json#engines`) — both entries on this host: the OpenCode v2 process runs the plugin bundle, and the installer CLI is the same Node entrypoint. The collaboration store API uses in-process `node:sqlite` and is loaded lazily, so an engine without that surface still mounts the plugin while a collaboration-backed check refuses with upgrade guidance.
 - **Development only**: the monorepo's own build and `bundle-assets` scripts run under the repository's development toolchain; installing or running the published plugin does not need it.
 
 ## Verification status

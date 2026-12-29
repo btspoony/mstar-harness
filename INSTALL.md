@@ -40,7 +40,7 @@ node node_modules/@mstar-harness/cli/dist/mstar-harness.js init
 
 `init` reads and writes no `.gitignore`: host-specific install paths (`.cursor/plugins/morning-star-harness`, `.codex/agents/*.toml`, `.agents/skills/<name>`, `.zcode/plugin-checkout`) stay untracked until you ignore them yourself. Add the entries you want by hand, or run `npx @mstar-harness/cli harness init` to create the harness tree and append the canonical `.mstar/` snippet.
 
-`init` also accepts `--level core|full` (default `core`, listed in `init --help`) for skill exposure level. `core` exposes the pure method core: the 4 core entry skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `drt`) plus the 9 curated companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`). `--level full` exposes all bundled skill directories in `skills/`, including the orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`) and the remaining `mstar-*` topic skills. Full-only topic skills remain package-readable in either tier.
+`init` also accepts `--level core|full` (default `core`, listed in `init --help`) for skill exposure level. `core` exposes the pure method core: the 6 core entry skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, `drt`) plus the 9 curated companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`). `--level full` exposes all bundled skill directories in `skills/`, including the orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`) and the remaining `mstar-*` topic skills. Full-only topic skills remain package-readable in either tier.
 
 Hosts apply the level as follows:
 - `omp` registers the plugin's `skills-full` directory in project `.omp/settings.json` `skills.customDirectories` under `--level full` and removes it again under `--level core` (`core` keeps the entry unchanged when no settings file exists). It never writes global `~/.omp` settings.
@@ -177,9 +177,9 @@ The marketplace entry carries `icon` + `displayName`, so the plugin card shows t
 
 **ZCode hooks (bundled):** the plugin ships `hooks/hooks.json` with four gates, launched by the CLI hook surface — a desktop interface that does not launch plugin process hooks runs none of them, so use the CLI session for gated work there:
 
-- **SessionStart (`session-context.mjs`)** — in a harness-managed workspace (`.mstar/` discovered per `mstar-conventions`), injects a one-line context: harness dir, an ACTIVE execution-authority summary read from `store.db` (or the refusal/recovery line when the store is absent, unsupported or the engine runtime is unavailable), and the `mstar-harness-core` load pointer. Silent no-op outside harness workspaces.
+- **SessionStart (`session-context.mjs`)** — in a harness-managed workspace (`.mstar/` discovered per `mstar-conventions`), injects a one-line context: harness dir, an active file-native runs summary read from `{RUNS_DIR}/*/ledger.json` (bounded to the first five active runs), and the entry-skill load pointer. Silent no-op outside harness workspaces.
 - **PreToolUse (Bash, `git-guard.mjs`)** — deterministic backstop for `mstar-branch-worktree`: blocks `git commit` on the default protected branch (`MSTAR_ALLOW_DEFAULT_BRANCH_COMMIT=1`), bare `git push --force` (use `--force-with-lease=<branch>:<oid>`), irreversible destructive Git commands (`git reset --hard`, `git checkout -- <path>`, working-tree `git restore`, `git stash drop`/`clear`, `git clean -f`; override with `MSTAR_ALLOW_DESTRUCTIVE_GIT=1`), PR merges (`gh pr merge`, `gh api` merge endpoints; override with `MSTAR_ALLOW_PR_MERGE=1`), and direct package publishes (`npm publish`, `bun publish`; override with `MSTAR_ALLOW_PUBLISH=1`). Disable the whole guard with `MSTAR_BRANCH_GUARD=off`.
-- **PreToolUse (Write|Edit, `mstar-write-gate.mjs`)** — engine-backed coordination-write and tamper-lock gate: in repos with opt-in hard enforcement (`.mstarc`/compass), blocks writes to harness coordination documents (`status.json`, workflow snapshots) with an actionable reason; soft-enforced and non-harness writes pass silently. When `.mstar/locked-paths.json` or `MSTAR_LOCKED_PATHS` is active, blocks writes to declared tamper-locked paths (`write.tamper-lock`) and self-protects the manifest itself; invalid manifests fail closed (`write.tamper-lock.manifest-invalid`), and unresolved symlinks refuse fail-closed (`write.symlink-resolution-refused`). Unlock narrowly by clearing `MSTAR_LOCKED_PATHS` or updating `.mstar/locked-paths.json` outside the implementation turn; `MSTAR_WRITE_GATE=off` disables the **entire** write gate (including authority invariants and tamper-lock) for the session. Independently of the enforcement axis it **always** refuses direct writes to `{HARNESS_DIR}/store.db`, `-wal`, `-shm`, retired coordination documents while the store is ACTIVE, and unreadable authority (fails closed). Note that `Write|Edit` hooks do not intercept shell writes.
+- **PreToolUse (Write|Edit, `mstar-write-gate.mjs`)** — engine-backed authority and tamper-lock gate: refuses direct writes to runtime-owned databases (`collaboration.db` and its sidecars, `store.db` at a harness root) unconditionally, and in repos with opt-in hard enforcement (`.mstarc`/compass) blocks writes to retired coordination documents (`status.json`, run `snapshot.json`) with an actionable reason; soft-enforced and non-harness writes pass silently. When `.mstar/locked-paths.json` or `MSTAR_LOCKED_PATHS` is active, blocks writes to declared tamper-locked paths (`write.tamper-lock`) and self-protects the manifest itself; invalid manifests fail closed (`write.tamper-lock.manifest-invalid`), and unresolved symlinks refuse fail-closed (`write.symlink-resolution-refused`). Unlock narrowly by clearing `MSTAR_LOCKED_PATHS` or updating `.mstar/locked-paths.json` outside the implementation turn; `MSTAR_WRITE_GATE=off` disables the **entire** write gate (including authority invariants and tamper-lock) for the session. Independently of the enforcement axis it **always** refuses direct writes to runtime-owned database files (`collaboration.db` and its sidecars anywhere, `store.db` and its sidecars at a harness root). Note that `Write|Edit` hooks do not intercept shell writes.
 - **Stop (`mstar-verify-stop.mjs`)** — opt-in autonomous verification hook: runs `scripts/check.sh` only when `CLAUDE_CODE_REMOTE=true`, `MSTAR_AUTONOMOUS_STOP=1`, or `.mstar-autonomous-stop` is present; silent no-op in local interactive sessions. Blocks stopping on the first 3 failed attempts (`MAX_TRIES = 3`) using a per-worktree/session counter and trips the circuit breaker on the 4th failure (clearing the counter, emitting a `systemMessage`, and allowing stop). Opt out with `MSTAR_AUTONOMOUS_STOP=0` or `MSTAR_AUTONOMOUS_STOP=off`.
 
 These are process hooks, so ZCode desktop sessions — which do not launch plugin process hooks — run none of the four gates; use a CLI session where they must apply.
@@ -193,7 +193,7 @@ Native-only installation (no `init --target devin`):
 - Web: **Customize > Plugins**, add `btspoony/mstar-harness`.
 - CLI: `devin plugins install btspoony/mstar-harness`.
 - Enter via **`/morning-star-harness:{orche,pm,pm-iteration,mgr,drt}`** (for example, **`/morning-star-harness:pm`** for a single plan); no automatic session-start entry is declared.
-- CLI/Desktop loads shared role shells as `morning-star-harness:<role>` subagents. Cloud does not load plugin subagents: the PM dispatches role-bound board tickets to child sessions instead. Children run on separate VMs; only PM writes workflow/store state, and children return pushed refs/PRs and final reports.
+- CLI/Desktop loads shared role shells as `morning-star-harness:<role>` subagents. Cloud does not load plugin subagents: the PM dispatches role-bound board tickets to child sessions instead. Children run on separate VMs; only PM writes run-ledger and collaboration state, and children return pushed refs/PRs and final reports.
 - No Devin hooks ship. Full dispatch, approval and isolation rules: **`mstar-host`** → `references/hosts/devin.md`.
 
 #### Using with a Devin Bot (cloud)
@@ -202,7 +202,7 @@ Native-only installation (no `init --target devin`):
 2. In **Customize > Plugins**, add `btspoony/mstar-harness` and enable **morning-star-harness** for the Bot.
 3. Give the Bot access to your repository, open its conversation, and enter **`/morning-star-harness:pm`**, then describe the work.
 
-The PM dispatches role tickets on the Bot's tasks board to child sessions. Direct Contract is the default; Coordination Ledger activates only for concurrent writers, stacked iterations, or cross-session recovery. Strict Review-Once gives PR-bot repositories zero local static seats after writing and prohibits local static re-review of bot-fix deltas after PR open; without a PR bot/offline, one unified `code-reviewer` round is optional. The owner approves merges through the Bot's Inbox. Child VMs do not share harness state: report files travel through never-merged handoff refs, and only PM writes workflow state. Follow the [Devin host adapter](skills/mstar-host/references/hosts/devin.md) for the isolation, artifact-import and approval contracts. CLI/Desktop instead uses the plugin's named role subagents.
+The PM dispatches role tickets on the Bot's tasks board to child sessions. Direct Contract is the default; Coordination Ledger activates only for concurrent writers, stacked iterations, or cross-session recovery. Strict Review-Once gives PR-bot repositories zero local static seats after writing and prohibits local static re-review of bot-fix deltas after PR open; without a PR bot/offline, one unified `code-reviewer` round is optional. The owner approves merges through the Bot's Inbox. Child VMs do not share harness state: report files travel through never-merged handoff refs, and only PM writes run-ledger state. Follow the [Devin host adapter](skills/mstar-host/references/hosts/devin.md) for the isolation, artifact-import and approval contracts. CLI/Desktop instead uses the plugin's named role subagents.
 
 ### Kimi
 
@@ -404,7 +404,7 @@ There is no separate MCP package, committed per-host stdio bundle, or native bri
 
 The MCP context contract is host-neutral: optional `host` selects context validated against existing supported-host definitions; it is not a role or authority grant. `sessionId` denotes the main conversation session. The interface neither requires nor provides per-call child-agent attribution; existing shared-handler workflow ownership, path, state-transition, and CAS checks remain authoritative.
 
-Use `npx @mstar-harness/cli doctor --target <opencode|cursor|codex|zcode|omp|dsh|kimi|agy>` to inspect the selected target (Codex and `agy` also support `--scope <global|project>`). **Aligned** means the host's MCP config launches the CLI subcommand with the expected arguments; **mismatch** means those launch settings or the detected runtime (Node.js floor) differ; **unavailable** means the MCP config is missing or unreadable. Doctor does not spawn the MCP server, open `store.db`, refresh an installed plugin, or prove that the host loaded it.
+Use `npx @mstar-harness/cli doctor --target <opencode|cursor|codex|zcode|omp|dsh|kimi|agy>` to inspect the selected target (Codex and `agy` also support `--scope <global|project>`). **Aligned** means the host's MCP config launches the CLI subcommand with the expected arguments; **mismatch** means those launch settings or the detected runtime (Node.js floor) differ; **unavailable** means the MCP config is missing or unreadable. Doctor does not spawn the MCP server, open the collaboration database, refresh an installed plugin, or prove that the host loaded it.
 OpenCode's installer writes the server definition into `opencode.json` (`mcp.servers`); DSH's row ships in its bundle patch and loads through the `@deepseek-ai/dsh-mcp-client` bridge plugin. JSON-backed host configs use host-native shapes.
 
 The `drt` **direct entry** is skill-only, so its per-host surface is the same plugin/agent install listed above. Assert it with `npx @mstar-harness/cli roles direct --role <id> --host <host>` (resolves that host's corpus and closure) and `npx @mstar-harness/cli host skill-root --host <host> --skill drt` (resolves the skill root). Host runtime floors are not repeated here: the Node floor is the [prerequisite](#prerequisites), and each host plugin's own minimum host version lives in its manifest — `packages/omp/package.json` (`peerDependencies` for `@oh-my-pi/pi-coding-agent`), `packages/opencode-v2/package.json` (the `@opencode/plugin` pin), `packages/dsh/package.json` (`peerDependencies` for the `@deepseek-ai/*` hosts). A non-interactive session (`omp -p`, `opencode run`, `codex exec`) loads that same installed surface; these commands assert the installed bytes and resolvers, not the host's print-mode runtime.
@@ -680,7 +680,7 @@ Hooks are host-agnostic POSIX shell scripts: Git runs them on `git commit` and `
    - Claude Code: invoke the `orche`, `pm`, `pm-iteration`, `mgr`, or `drt` skill (plugin loading is unverified by mstar checks).
 
 2. **Run an iteration** (see [README — Lead entries](README.md#delivery-lead-entries)) with the `pm-iteration` skill (`/skill:pm-iteration` where skills are slash-invoked)
-   - **Deep / first iteration (default):** interactive Phase 1 direction lock (grill-me) → continues through execute, close and the delivery chain to Workflow Close Out; stop after Phase 1 when you choose and resume later through the same entry.
+   - **Deep / first iteration (default):** interactive Phase 1 direction lock (grill-me) → continues through execute, close and the delivery chain to Run Close Out; stop after Phase 1 when you choose and resume later through the same entry.
    - **Resume interrupted iteration:** invoke `pm-iteration` again; an active locked iteration resumes execute, close and the delivery chain.
    - **Fast autonomous loop:** invoke `pm-iteration` with an explicit autonomous opt-in or a `scale` (`S` / `M` / `L` / `XL`).
 
@@ -755,7 +755,7 @@ The complete list of 4-series entry changes is the release's entry in [CHANGELOG
 
 5.0 moves issues, findings, projects, roadmaps, milestones, and portable catalog identity out of `{HARNESS_DIR}/store.db` into one user-level database per repository, and adds `[collaboration]` mode selection in `.mstarc` (an absent mode selects `local`; `mirror` and `remote` are declared). The move is a reviewed cutover — `store upgrade`, then `store collaboration plan`, `apply`, and `activate` with the operator's stop attestation — not an ordinary upgrade, and a combined store refuses runtime collaboration traffic until it runs. The last released 4.9-series CLI cannot read a cut-over repository's collaboration data: install and reload the 5.0 CLI before you activate.
 
-A combined store at an earlier generation (the last 4.9-series CLI refuses it only after the fence; the current CLI refuses it before) is not published by this build at all. Use the published 5.0 bridge line named in [the migration record](docs/migration-5.0.md) for the upgrade and the cutover, then this build to adopt and upgrade the lane, and finish with `store init` when no file-era input remains. Leftover file-era inputs block a fresh `store init`: bridge them on the 5.0 release line or move them aside deliberately first — the 6.0 build retires no legacy inputs itself. See [the 6.0 migration guide](docs/migration-6.0.md) and [the versioned runbook](docs/migration-5.0.md#bridge-from-a-legacy-combined-store).
+A combined store at an earlier generation (the last 4.9-series CLI refuses it only after the fence; the current CLI refuses it before) is not published by this build at all. Use the published 5.0 bridge line named in [the migration record](docs/migration-5.0.md) for the upgrade and the cutover, then this build to adopt and upgrade the lane with `mstar store collaboration adopt` and `mstar store upgrade --operator <name>` when no file-era input remains. Leftover file-era inputs are never imported by the current build: bridge them on the 5.0 release line or move them aside deliberately first. See [the 6.0 migration guide](docs/migration-6.0.md) and [the versioned runbook](docs/migration-5.0.md#bridge-from-a-legacy-combined-store).
 
 Step-by-step guide, including remote binding, rebind, backup and restore, and the recovery path for the refusal classes the migration can produce: [docs/migration-5.0.md](docs/migration-5.0.md).
 
@@ -795,11 +795,13 @@ Verify read-only before writing anything: `mstar-harness harness paths --check`,
 <a id="upgrading-from-6x"></a>
 ## Upgrading from the 6-series
 
-7.0 is a clean cut across skills, review, MCP exposure, and scoring; the full change list and recovery steps are in [`docs/migration-7.0.md`](docs/migration-7.0.md). Before upgrading, finish or stop active sessions, keep a recovery copy of the control checkout's `{HARNESS_DIR}/store.db`, and update the CLI and every host plugin to one exact published version.
+7.0 is a clean cut across skills, review, MCP exposure, scoring, visual delivery, and execution state; the full change list and recovery steps are in [`docs/migration-7.0.md`](docs/migration-7.0.md). Before upgrading, finish or stop active sessions, keep a recovery copy of your collaboration lane (`mstar store backup --out <abs-manifest>`), and update the CLI and every host plugin to one exact published version.
 
+- The execution-state `store.db` stack and the `plan`, `workflow`, `session`, `iteration`, `sdd`, and `persist` command families are retired with no aliases. Multi-track runs use file-native ledgers under `{HARNESS_DIR}/runs/<run-id>/` via `mstar run init|track|status|land|archive`; `mstar verify --run` replaces `--workflow`. Collaboration data in `collaboration.db` is retained unchanged.
+- `{HARNESS_DIR}/planboard.md` is managed by top-level `mstar planboard show|add|done|prune`; dated notes and `collaboration.db` form the other two tiers of the memory architecture.
 - The legacy `qc-specialist` stack and its commands are retired. `mstar init` moves recognized retired Codex and Antigravity role shells to `.bak` files outside discovery; `mstar doctor` reports any remaining shell and names the matching `init` command. Remove custom copies yourself after reviewing them.
-- The default `core` skill tier exposes 13 skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `drt`, plus the nine companion skills). Select `--level full` at init for `orche`, `pm`, `pm-iteration`, `mgr`, and the full topic corpus.
-- Default installs expose 0 MCP tools. Opt in with `mstar init --with-mcp` (optional `--mcp-profile runtime|full`).
+- The default `core` skill tier exposes 15 skills: six method-core skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, `drt`) plus the nine companion skills. Select `--level full` at init for `orche`, `pm`, `pm-iteration`, `mgr`, and the full topic corpus.
+- Default installs expose 0 MCP tools. Opt in with `mstar init --with-mcp` (optional `--mcp-profile runtime|full`). The default MCP `runtime` profile publishes `status`, `run`, `planboard`, `verify`, `view`, and `schema`.
 - The retired `design-md validate` subcommand is removed; use `mstar lint --type design-md <dir>` instead.
 - Verify with `mstar doctor --target <host>` and inspect authored decisions with `mstar view decisions --pending --bundle <id>`.
 
@@ -813,10 +815,10 @@ CLI example (all values are synthetic):
 mstar-harness harness report \
   --title "Synthetic example" \
   --command "mstar status" \
-  --arguments '["--workflow","wf-synthetic"]' \
-  --expected "workflow is listed" \
-  --actual "workflow is missing" \
-  --stable-code "workflow.not-found" \
+  --arguments '["--run","run-synthetic"]' \
+  --expected "run is listed" \
+  --actual "run is missing" \
+  --stable-code "run.not-found" \
   --exit-status 1
 ```
 
@@ -827,10 +829,10 @@ The CLI prints a version-1 JSON envelope containing `issueUrl`, the review promp
   "action": "report",
   "title": "Synthetic example",
   "command": "mstar status",
-  "arguments": ["--workflow", "wf-synthetic"],
-  "expected": "workflow is listed",
-  "actual": "workflow is missing",
-  "stableCode": "workflow.not-found",
+  "arguments": ["--run", "run-synthetic"],
+  "expected": "run is listed",
+  "actual": "run is missing",
+  "stableCode": "run.not-found",
   "exitStatus": 1
 }
 ```
@@ -844,3 +846,4 @@ Redaction uses a finite pattern set; its count is distinct matched line/type fin
 - User guide (narrative): [`README.md`](README.md) / [`README_CN.md`](README_CN.md)
 - Migration guide (6-series → 7.0): [`docs/migration-7.0.md`](docs/migration-7.0.md)
 - Migration guide (5-series → 6.0): [`docs/migration-6.0.md`](docs/migration-6.0.md)
+- Migration guide (pre-5.0 cutover): [`docs/migration-5.0.md`](docs/migration-5.0.md)

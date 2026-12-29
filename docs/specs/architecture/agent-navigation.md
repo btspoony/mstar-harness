@@ -2,7 +2,7 @@
 
 ## Scope
 
-This page describes the current agent-facing command envelope, failure facts, replay behavior, executable navigation, and ceremony-free bind shape shared by CLI and MCP. It covers every live command in the catalogue: producer-owned `plan.*`/`workflow.*` navigation and the explicit outcome classification applied to every other family. Engine domain packaging and host tool profiles are outside this page.
+This page describes the current agent-facing command envelope, failure facts, replay behavior, executable navigation, and ceremony-free run/planboard shape shared by CLI and MCP. It covers every live command in the catalogue: producer-owned `run.*`/`planboard.*`/`verify.*` navigation and the explicit outcome classification applied to every other family. Engine domain packaging and host tool profiles are outside this page.
 
 ## Current state
 
@@ -18,7 +18,7 @@ The failure taxonomy is a pure engine leaf exported through the engine entry poi
 
 ### Replay and next-step navigation
 
-For coordinator holder rebind, a target state already held by the calling identity returns `ok` with `replayed: true`, regardless of whether the host tool or CLI reached that state first. Replay proves that the identity already holds the target; it does not prove that this invocation acquired it. This promise is limited to holder rebind: other writes retain their existing idempotency and refusal contracts. Foreign holders, suspended rows, stale CAS tokens, and unauthorized effects still refuse.
+Idempotent replay is per operation: issue and milestone writes replay under the same operation id with the same request hash, and `mstar issue batch` returns the recorded batch receipt with `replayed: true` when re-run with the same manifest and operation id; a changed request under a recorded id refuses instead of replaying. Other writes retain their own idempotency and refusal contracts, and stale revision tokens still refuse.
 
 For every live command, an `ok` or `refused` envelope carries executable top-level `next[]`, or a terminal rejection reason when no lawful argv step exists. Producer-owned navigation is preserved. A refused outcome without producer navigation derives `next[]` from its actual code and details through the shared recovery registry; when no recovery applies, the per-command classification publishes a terminal reason. A refusal caused by an already-held state names the continuation rather than another bind. Recovery commands are checked against the CLI grammar and executed against fixture stores; prose-only recovery is not sufficient evidence.
 
@@ -26,9 +26,9 @@ For every live command, an `ok` or `refused` envelope carries executable top-lev
 
 `OUTCOME_CLASSIFICATION` in `packages/commands/src/navigation-coverage.ts` is an explicit per-command inventory, validated at catalogue construction in `definitions.ts` so a missing or stale command id fails closed. Its `refused` cells are terminal reasons only: static refused argv defaults are rejected by the gate and refusals always derive argv from the recovery registry when available. Terminal reasons are `root-unresolved`, `caller-decides`, `usage-correction`, `external-action-required`, and `peer-owned-surface`. The wrapper fills only genuinely missing navigation, never overwrites a producer's `next[]`, and never invents ok argv.
 
-### Bind and ceremony flags
+### Run and ceremony shape
 
-The active coordinator bind is `mstar workflow resume --workflow <id>`. The single-value `--execution` and `--coordinator` flags are removed from schemas, help, adapters, and callers. Retired fields are refused rather than accepted as aliases. Per-host route selection remains: a managed host advertises its tool, while a local operator uses the CLI.
+The execution families (`plan`, `workflow`, `session`, `iteration`, `sdd`, `persist`) and their coordinator-bind flags are retired with no aliases. Multi-track run state is addressed by `mstar run <verb> --run <id>` over `{RUNS_DIR}/<run-id>/`, the short-term board by top-level `mstar planboard <verb>`, and verification by `mstar verify <verb> --run <id>`. Retired fields and flags are refused rather than accepted as aliases. Per-host route selection remains: a managed host advertises its tool, while a local operator uses the CLI.
 
 ### Decision boundary
 
@@ -41,8 +41,8 @@ The four self-navigation rules and the rejection of prose-derived recovery are r
 - Omitted navigation and empty navigation have different meanings; producers never emit an empty array.
 - Unexpected no-code failures retain category, cause, commit state, retryability, and diagnostic identity.
 - Typed domain refusals keep their established mappings.
-- Holder rebind is identity-scoped replay and never bypasses ownership, suspension, CAS, or authorization checks; other writes make no general replay promise.
-- Retired ceremony flags have no compatibility path.
+- Operation-id replay is scoped to the recorded request hash and never bypasses ownership, revision CAS, or authorization checks; other writes make no general replay promise.
+- Retired execution commands and ceremony flags have no compatibility path.
 - The error taxonomy remains a pure leaf with no transport or persistence dependency.
 
 ## Where it lives
@@ -58,8 +58,7 @@ The four self-navigation rules and the rejection of prose-derived recovery are r
 | Command admission and execution | `packages/commands/src/admission.ts` |
 | Lazy family catalogue and loaders | `packages/commands/src/lazy.ts` |
 | CLI/MCP projections | `packages/cli/src/command-adapter.ts`, `packages/cli/src/mcp/outcome.ts` |
-| Plan/workflow navigation producers | `packages/commands/src/families/plan.ts`, `packages/commands/src/families/workflow.ts` |
-| Plan/workflow execution half | `packages/commands/src/families/workflow.impl.ts` |
+| Run/planboard/verify navigation producers | `packages/commands/src/families/run.ts`, `packages/commands/src/families/planboard.ts`, `packages/commands/src/families/verify.ts`, `packages/commands/src/families/navigation.ts` |
 | Full-surface outcome inventory and gate | `packages/commands/src/navigation-coverage.ts`, called from `packages/commands/src/definitions.ts` |
 | Refusal recovery registry and matrix | `packages/engine/src/kernel/refusal-recovery.ts`, `packages/commands/src/refusal-recovery.ts`, `scripts/generate-refusal-recovery-matrix.ts`, `scripts/lint-refusal-recovery.ts` |
 | Operational risk gate registry | `packages/engine/src/kernel/gate-registry.ts`, `packages/commands/src/gate-registry.ts`, `scripts/lint-gate-registry.ts` |

@@ -30,7 +30,7 @@
     },
     {
       "id": "land",
-      "label": "Integration · Close Out"
+      "label": "Integration · Run Close Out"
     }
   ],
   "phases": [
@@ -49,7 +49,7 @@
     },
     {
       "id": "deliver",
-      "label": "Multi-PR Merge & Close Out",
+      "label": "Multi-PR Merge & Run Close Out",
       "fromCol": 4,
       "toCol": 5,
       "variant": "dashed"
@@ -146,7 +146,7 @@
       "col": 5,
       "type": "external",
       "label": "Whole-Chain Proof",
-      "sublabel": "reconcile · Close Out"
+      "sublabel": "reconcile · Run Close Out"
     }
   ],
   "edges": [
@@ -242,7 +242,7 @@
       "items": [
         "Layered PRs clear CI checks, resolved threads, and policy authorization",
         "Stack-ordered merges land against the live predecessor commit",
-        "Whole-chain proof and Close Out confirm the full outcome on target"
+        "Whole-chain proof and Run Close Out confirm the full outcome on target"
       ]
     }
   ]

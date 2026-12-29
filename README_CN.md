@@ -37,7 +37,7 @@ Morning Star 是一款面向已支持 AI 编程工具的确定性多代理交付
 
 ## 安装
 
-可通过各宿主原生插件管理器安装，或在支持 CLI 初始化的宿主上运行 `@mstar-harness/cli init`。完成宿主安装后，运行 `@mstar-harness/cli setup` 获取仓库本地就绪报告，并将宿主无关的 Git hooks 安装到 `.mstar/hooks`。技能默认使用 `core` 层级（四个方法核技能——`mstar-prepare`、`mstar-coding-behavior`、`mstar-verification`、`drt`——加 9 个精选辅助技能）；`--level full` 暴露全部内置技能目录，包括编排入口（`orche`、`pm`、`pm-iteration`、`mgr`、`mstar-harness-core`），仅在 full 层级可用的主题技能仍可在包内读取。默认安装暴露 0 个 MCP tools；用 `--with-mcp`（可选 `--mcp-profile runtime|full`）显式开启。前置要求、作用域与完整校验步骤见 [`INSTALL.md`](INSTALL.md)。
+可通过各宿主原生插件管理器安装，或在支持 CLI 初始化的宿主上运行 `@mstar-harness/cli init`。完成宿主安装后，运行 `@mstar-harness/cli setup` 获取仓库本地就绪报告，并将宿主无关的 Git hooks 安装到 `.mstar/hooks`。技能默认使用 `core` 层级（六个方法核技能——`mstar-prepare`、`mstar-coding-behavior`、`mstar-verification`、`mstar-design-md`、`mstar-design-system`、`drt`——加 9 个精选辅助技能）；`--level full` 暴露全部内置技能目录，包括编排入口（`orche`、`pm`、`pm-iteration`、`mgr`、`mstar-harness-core`），仅在 full 层级可用的主题技能仍可在包内读取。默认安装暴露 0 个 MCP tools；用 `--with-mcp`（可选 `--mcp-profile runtime|full`）显式开启。前置要求、作用域与完整校验步骤见 [`INSTALL.md`](INSTALL.md)。
 
 | 宿主 | MCP（需显式 opt-in） | 角色子代理 | 运行时门禁与 Hooks | 跨会话 `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
@@ -110,7 +110,7 @@ Morning Star 是一款面向已支持 AI 编程工具的确定性多代理交付
 | --- | --- | --- |
 | `orche` | `orche` skill | 面向 Owner：产出 Wish Report，拉起并巡检并行的 `pm` / `mgr` / `drt` 轨道，汇总进度与证据，针对已确认偏移进行纠偏，中继有界消息，并在确定性门禁全部通过且获得显式 Owner 委托时签发 PR 合并放行。 |
 | `mgr` | `mgr` skill | 面向独立验证的持久多 `drt` 编排：异步 shadow 验证、多席位 codebase/PR 审计、多场景 E2E 与跨仓调研。 |
-| `pm`（入口：`pm`、`pm-iteration`） | `pm` 或 `pm-iteration` skill（full 层级） | 软件交付生命周期：Prepare、Goal Contract、worktree 隔离、结构化执行派发、`Review-Once` 验证、PM Acceptance、分层 PR 交付、Workflow Close Out，并唯一负责计划执行行与 Done 签核。 |
+| `pm`（入口：`pm`、`pm-iteration`） | `pm` 或 `pm-iteration` skill（full 层级） | 软件交付生命周期：Prepare、Goal Contract、worktree 隔离、结构化执行派发、`Review-Once` 验证、PM Acceptance、分层 PR 交付、文件原生 `mstar run` 账本与 Run Close Out，并唯一负责 Done 签核。 |
 | `drt` | `drt` skill | 单席位执行单个有界单元，止于报告、`AC \| Evidence \| Result` 表或已授权的验证报告。 |
 
 ### 交付 lead 入口
@@ -118,7 +118,7 @@ Morning Star 是一款面向已支持 AI 编程工具的确定性多代理交付
 | 入口 | 何时 |
 | --- | --- |
 | `pm` skill | 单个需求或热修复 — 澄清缺口、锁定计划、在功能分支实现，并推进 1 轮有界只读 `verifier`、PM Acceptance 与 Done。迭代规模范围交由 `pm-iteration` 承接。 |
-| `pm-iteration` skill | 为完整迭代选择 `pm` 身份 — 在 Phase 1 锁定方向（或通过显式开启及 `S`/`M`/`L`/`XL` 规模全自动运行），交付分层 PR，并完成 iteration-close 与 Workflow Close Out。 |
+| `pm-iteration` skill | 为完整迭代选择 `pm` 身份 — 在 Phase 1 锁定方向（或通过显式开启及 `S`/`M`/`L`/`XL` 规模全自动运行），交付分层 PR，并完成 iteration-close 与 Run Close Out。 |
 
 ### 直达入口
 
@@ -161,10 +161,10 @@ lead 审查轮次在获得 Owner 明确授权时发布 GitHub `COMMENT` 审查�
 
 ## 工作流
 
-![Morning Star 工作流：一次愿望展开为带 Checkpoints 与 Verification 的并行轨道，各分层 PR 合并后完成整链证明与 Workflow Close Out](assets/workflow.zh.svg)
+![Morning Star 工作流：一次愿望展开为带 Checkpoints 与 Verification 的并行轨道，各分层 PR 合并后完成整链证明并由 Run Close Out 归档运行账本](assets/workflow.zh.svg)
 
-- 在本地打开 `assets/workflow.zh.html`，交互式浏览从愿望到并行轨道、Checkpoints、Verification、分层 PR 与 Workflow Close Out 的完整流程。
-- 开发计划依次完成 Prepare（`Goal Contract`、原型与测试先行）、`Review-Once` 验证、基于真实证据的 **PM Acceptance** 与显式合并授权（`owner-gated`、`reviewed-auto` 或 `reviewed-bot`），在验证合并与 Workflow Close Out 后收尾。
+- 在本地打开 `assets/workflow.zh.html`，交互式浏览从愿望到并行轨道、Checkpoints、Verification、分层 PR 与 Run Close Out 的完整流程。
+- 开发计划依次完成 Prepare（`Goal Contract`、原型与测试先行）、`Review-Once` 验证、基于真实证据的 **PM Acceptance** 与显式合并授权（`owner-gated`、`reviewed-auto` 或 `reviewed-bot`），在验证合并与 Run Close Out 后收尾；多轨运行在 `{HARNESS_DIR}/runs/<run-id>/` 维护文件原生账本（`mstar run init|track|status|land|archive`），Direct Contract 单轨任务永不创建 `runs/`。
 - 确定性引擎在 `.mstar/` 内校验状态流转、分支与 worktree 对齐以及派发门禁，并与可选的 `enforcement: hard`、运行时 Hooks 及仓库 CI 协同工作。
 
 ## 审查工作台与过程文档语言
@@ -196,16 +196,18 @@ mstar-harness harness config --scope global --process-lang zh
 
 ## 计划看板、多模式 Issues 与本地工作台
 
-辅助跟踪机制与 `orche` 及 Goal/Checkpoints/Verification 协同运行：`planboard.md` 维护短期优先级指针，仓库级 Issues 与里程碑协同支持 `local`、`mirror` 与 `remote` 三种模式。GitHub 或 Linear 同步由 `mstar issue-sync pending|apply|ingest` 为 `local` 与 `mirror` 检出执行宿主中介的一步式同步，`pending --bundle <bundle.tar.gz>` 可在 issue 标记中追加可选的 Artifact Bundle 指针。在 `remote` 模式下，绑定的 provider 是权威来源，本地数据库只是只读观察缓存。运行 `mstar-harness view serve` 并打开输出的 `127.0.0.1` URL，即可查看工作台与只读协作视图（Issues 与 Milestones）（[`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)）。
+辅助跟踪机制与 `orche` 及 Goal/Checkpoints/Verification 协同运行：顶层 `mstar planboard show|add|done|prune` 维护 `{HARNESS_DIR}/planboard.md` 中的短期优先级指针（`planboard.md` / 按天笔记 / `collaboration.db` 三层记忆架构的第一层），仓库级 Issues 与里程碑协同支持 `local`、`mirror` 与 `remote` 三种模式。GitHub 或 Linear 同步由 `mstar issue-sync pending|apply|ingest` 为 `local` 与 `mirror` 检出执行宿主中介的一步式同步，`pending --bundle <bundle.tar.gz>` 可在 issue 标记中追加可选的 Artifact Bundle 指针。在 `remote` 模式下，绑定的 provider 是权威来源，本地数据库只是只读观察缓存。运行 `mstar-harness view serve` 并打开输出的 `127.0.0.1` URL，即可查看工作台与只读协作视图（Issues 与 Milestones）（[`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)）。
 
 ## 命令行、MCP 与 CI Lint
 
-通过 `--help` 与机器可读 schema 直接查看命令参数与恢复路径，使用 `harness report` 生成脱敏问题草稿，仅在显式 opt-in 时接入 stdio MCP 服务。默认遵循 CLI-First：`init`/`setup` 与默认宿主包暴露 0 个 MCP tools（`--with-mcp` 与可选 `--mcp-profile runtime|full` 写入宿主启动配置）；`mstar mcp` 命令仍可直接使用，其默认 `runtime` profile 将五个控制平面族 `status`、`plan`、`verify`、`view` 与 `schema` 发布为五个折叠工具（`mstar_status`、`mstar_run`、`mstar_verify`、`mstar_view`、`mstar_schema`），`--profile full` 在此基础上增加其余命令族与维护动作。见 [`INSTALL.md#installing-the-mcp-tools`](INSTALL.md#installing-the-mcp-tools) 与 [`docs/runtime-reference.md#mcp`](docs/runtime-reference.md#mcp)：
+通过 `--help` 与机器可读 schema 直接查看命令参数与恢复路径，使用 `harness report` 生成脱敏问题草稿，仅在显式 opt-in 时接入 stdio MCP 服务。默认遵循 CLI-First：`init`/`setup` 与默认宿主包暴露 0 个 MCP tools（`--with-mcp` 与可选 `--mcp-profile runtime|full` 写入宿主启动配置）；`mstar mcp` 命令仍可直接使用，其默认 `runtime` profile 将六个控制平面族 `status`、`run`、`planboard`、`verify`、`view` 与 `schema` 发布为六个折叠工具（`mstar_status`、`mstar_run`、`mstar_planboard`、`mstar_verify`、`mstar_view`、`mstar_schema`），`--profile full` 在此基础上增加其余命令族与维护动作。见 [`INSTALL.md#installing-the-mcp-tools`](INSTALL.md#installing-the-mcp-tools) 与 [`docs/runtime-reference.md#mcp`](docs/runtime-reference.md#mcp)：
 
 ```text
 mstar-harness --help                        # 命令族
 mstar-harness issue close --help            # 单个动词的选项与 payload 字段
 mstar-harness schema --command issue.close  # 同一份契约的机器可读 JSON
+mstar-harness run --help                    # init、track、status、land、archive（文件原生运行账本）
+mstar-harness planboard --help              # show、add、done、prune（{HARNESS_DIR}/planboard.md）
 mstar-harness verify --help                 # verify、lock-tests、unlock-tests、bootstrap、doctor、journey
 mstar-harness lint --help                   # test-hygiene、locked-paths、arch-boundary（.mstarc 规则）
 mstar-harness harness report                # 脱敏问题报告草稿
