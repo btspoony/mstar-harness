@@ -252,6 +252,12 @@ describe("buildQuickNotes", () => {
       "rcpt-old",
     ]);
     expect(model.priorRecorded.map((item) => item.receiptId)).not.toContain("rcpt-current");
+    expect(model.priorRecorded[0]).toMatchObject({
+      receiptId: "rcpt-prior",
+      title: "request-changes",
+      targetRevision: "r1+p1",
+      receiptTargetRevision: "r1+p1",
+    });
     expect(model.pending).toEqual([]);
   });
 

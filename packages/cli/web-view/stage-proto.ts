@@ -248,7 +248,7 @@ function renderSlotPins(slot: ProtoSlot, state: AppState, packet: PacketItem | u
   layer.dataset.slot = slot.key;
   layer.title = state.pinModeArmed ? dictionaries[state.locale].pinClickHint : "";
 
-  const currentRevisions = currentBundleRevisions(state.decisions, packet?.bundleId ?? "");
+  const currentRevisions = currentBundleRevisions(state.decisions, packet?.bundleId ?? "", packet?.targetRevision);
   const markers: string[] = [];
   state.pins.forEach((pin) => {
     if (!isCurrentRoundPin(pin, currentRevisions)) return;

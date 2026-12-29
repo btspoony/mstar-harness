@@ -169,8 +169,8 @@ export function buildQuickNotes(input: QuickNotesInput): QuickNotesModel {
       toRecordedFromReceipt(
         r.id,
         owner?.kind ?? "receipt",
-        owner?.title ?? r.action,
-        owner?.targetRevision ?? r.targetRevision,
+        r.action,
+        r.targetRevision,
         r,
       ),
     );

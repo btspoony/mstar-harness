@@ -1153,7 +1153,7 @@ async function copyOrcheSummary(): Promise<void> {
     })
     .filter((cmd): cmd is string => cmd !== null);
 
-  const currentRevisions = currentBundleRevisions(state.decisions, pkt.bundleId);
+  const currentRevisions = currentBundleRevisions(state.decisions, pkt.bundleId, pkt.targetRevision);
   const markdown = formatOrcheSummary({
     packet: pkt,
     link,
@@ -1349,7 +1349,8 @@ function savePinDraft(): void {
           slot: state.pinDraft.slot!,
         }
       : undefined;
-    const revision = currentBundleRevision(state.decisions, activePacket()?.bundleId ?? "");
+    const pkt = activePacket();
+    const revision = currentBundleRevision(state.decisions, pkt?.bundleId ?? "", pkt?.targetRevision);
     state.pins = addPin(sessionStore, {
       id,
       target: state.pinDraft.target,

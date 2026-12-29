@@ -279,16 +279,21 @@ export function clearPins(storage: KeyValueStorage): ReviewPin[] {
 export function currentBundleRevisions(
   decisions: readonly { bundleId: string; targetRevision: string }[] | undefined,
   bundleId: string,
+  packetRevision?: string,
 ): Set<string> {
-  return new Set(
+  const revisions = new Set(
     (decisions ?? []).filter((d) => d.bundleId === bundleId).map((d) => d.targetRevision),
   );
+  if (packetRevision) revisions.add(packetRevision);
+  return revisions;
 }
 
 export function currentBundleRevision(
   decisions: readonly { bundleId: string; targetRevision: string }[],
   bundleId: string,
+  packetRevision?: string,
 ): string | undefined {
+  if (packetRevision) return packetRevision;
   const counts = new Map<string, number>();
   for (const d of decisions) {
     if (d.bundleId !== bundleId) continue;
@@ -1248,6 +1253,7 @@ export type FormatOrcheSummaryInput = {
     title: string;
     root: ViewRoot;
     relPath: string;
+    targetRevision?: string;
     evidence?: ViewEvidenceSummary;
   };
   link?: string;
@@ -1308,7 +1314,11 @@ export function formatOrcheSummary(input: FormatOrcheSummaryInput): string {
     }
   }
 
-  const currentRevisions = currentBundleRevisions(input.decisions, input.packet.bundleId);
+  const currentRevisions = currentBundleRevisions(
+    input.decisions,
+    input.packet.bundleId,
+    input.packet.targetRevision,
+  );
   const currentPins = input.pins.filter((pin) => isCurrentRoundPin(pin, currentRevisions));
   lines.push("", "## Pins");
   if (currentPins.length === 0) {

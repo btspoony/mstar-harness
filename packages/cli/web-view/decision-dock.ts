@@ -384,7 +384,7 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
       : "";
 
     const packetPins = filterPinsForPacket(state.pins, packet);
-    const currentRevisions = currentBundleRevisions(state.decisions, packet.bundleId);
+    const currentRevisions = currentBundleRevisions(state.decisions, packet.bundleId, packet.targetRevision);
     const currentPins = packetPins.filter((pin) => isCurrentRoundPin(pin, currentRevisions));
     const priorPins = packetPins.filter((pin) => !isCurrentRoundPin(pin, currentRevisions));
     const priorPinsHtml =

@@ -200,6 +200,7 @@ describe("read API", () => {
     expect(field(packet, "bundleId")).toBe("notes:2026-12-23/demo");
     expect(typeof field(packet, "pendingCount")).toBe("number");
     expect(field(packet, "pendingCount")).toBeGreaterThan(0);
+    expect(typeof field(packet, "targetRevision")).toBe("string");
     expect(field(packet, "approvedCount")).toBe(0);
     expect(field(packet, "changesRequestedCount")).toBe(0);
     expect(field(packet, "sandboxCapability")).toBeUndefined();

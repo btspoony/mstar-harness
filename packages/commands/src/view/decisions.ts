@@ -8,6 +8,7 @@ import {
   extractDecisions,
   extractPendingDecisions,
   packetRelativeFilePath,
+  packetTargetRevision,
   pickPrimaryViewFile,
   readOwnerDecisions,
   type OwnerDecisionRecord,
@@ -30,6 +31,7 @@ export type ClientViewFile = {
 };
 
 export type ClientPacket = Omit<ViewPacket, "files" | "bundleDir"> & {
+  targetRevision?: string;
   pendingCount: number;
   approvedCount: number;
   changesRequestedCount: number;
@@ -528,6 +530,7 @@ export function buildPacketCatalog(roots: ViewRoots, secret: string): PacketCata
       bundleId: packet.bundleId,
       title: packet.title,
       relPath: packet.relPath,
+      targetRevision: packetTargetRevision(packet),
       ...(packet.standalone === true ? { standalone: true as const } : {}),
       ...(packet.evidence !== undefined ? { evidence: packet.evidence } : {}),
       ...(packet.openMemoCount !== undefined ? { openMemoCount: packet.openMemoCount } : {}),

@@ -172,6 +172,11 @@ function targetRevisionFor(packet: ViewPacket): string {
   return prototype ? `${contract}+${prototype}` : contract;
 }
 
+/** Current target revision of a packet, independent of whether it has pending decisions. */
+export function packetTargetRevision(packet: ViewPacket): string {
+  return targetRevisionFor(packet);
+}
+
 function activeDecisions(packet: ViewPacket): OwnerDecisionRecord[] {
   return readOwnerDecisions(packet.bundleDir).active.filter((record) => record.bundleId === packet.bundleId);
 }

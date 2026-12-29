@@ -38,6 +38,7 @@ import {
   SIDEBAR_PAGE_SIZE,
   adjacentFilteredPacket,
   buildCanonicalPacketPath,
+  currentBundleRevision,
   filterPackets,
   formatOrcheSummary,
   groupPacketFiles,
@@ -1416,6 +1417,41 @@ describe("quick-notes.ts, formatOrcheSummary, and decision-dock.ts pin composer"
         expect(html).toContain(label);
         expect(folded).not.toContain("OD-CUR-1");
       }
+    });
+  });
+
+  test("pins saved on a confirmed no-decision packet carry the packet revision and fold once targetRevision advances", () => {
+    const pinTarget = `${samplePacket.relPath}/prototypes/p2.html`;
+    const savedRevision = currentBundleRevision([], samplePacket.bundleId, "r1+p1");
+    expect(savedRevision).toBe("r1+p1");
+    const pin: ReviewPin = { id: "pin-no-decision", target: pinTarget, text: "无决策轮次批注", revision: savedRevision };
+
+    withDocumentStub((get) => {
+      const packetV1: PacketItem = { ...samplePacket, targetRevision: "r1+p1" };
+      renderDecisionDock(
+        makeAppState({
+          packets: [packetV1],
+          activePacketId: packetV1.bundleId,
+          decisions: [],
+          pins: [pin],
+        }),
+        packetV1,
+      );
+      expect(get("dock-pins-panel").innerHTML).toContain(pin.text);
+
+      const packetV2: PacketItem = { ...samplePacket, targetRevision: "r2+p1" };
+      renderDecisionDock(
+        makeAppState({
+          packets: [packetV2],
+          activePacketId: packetV2.bundleId,
+          decisions: [],
+          pins: [pin],
+        }),
+        packetV2,
+      );
+      const { expanded, folded } = splitDetails(get("dock-pins-panel").innerHTML);
+      expect(expanded).not.toContain(pin.text);
+      expect(folded).toContain(pin.text);
     });
   });
 
