@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { bootPackets, loadBundleManifest, loadIssueDetail, loadIssues, loadMilestones } from "./api";
+import { bootPackets, loadBundleManifest, loadDecisions, loadIssueDetail, loadIssues, loadMilestones } from "./api";
 import { assertOffline } from "./build";
 import { createCollabLoader } from "./collab-loader";
 import { dictionaries } from "./locale";
@@ -286,6 +286,35 @@ describe("parsePacketsResponse scope and capabilities metadata", () => {
       "/api/milestones?scope=locked",
       "/api/bundle?scope=locked",
     ]);
+  });
+
+  test("refresh option appends refresh=1 preserving scope lock while default URLs stay unchanged", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      urls.push(url);
+      const body = url.startsWith("/api/packets")
+        ? { packets: [], readOnly: false, scope: { mode: "all" }, capabilities: NO_CAPS }
+        : { decisions: [], allDecisions: [], records: [], readOnly: false };
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+
+    globalScope.window = { location: { pathname: "/", search: "" } };
+    delete globalScope.document;
+    await bootPackets();
+    await loadDecisions();
+    expect(urls).toEqual(["/api/packets", "/api/decisions"]);
+
+    urls.length = 0;
+    await bootPackets({ refresh: true });
+    await loadDecisions({ refresh: true });
+    expect(urls).toEqual(["/api/packets?refresh=1", "/api/decisions?refresh=1"]);
+
+    urls.length = 0;
+    globalScope.window = { location: { pathname: "/p/notes/demo/prototypes/p2.html", search: "" } };
+    await bootPackets({ refresh: true });
+    await loadDecisions({ refresh: true });
+    expect(urls).toEqual(["/api/packets?scope=locked&refresh=1", "/api/decisions?scope=locked&refresh=1"]);
   });
 
   test("parses bundle scope mode and explicit capabilities", () => {

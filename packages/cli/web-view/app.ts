@@ -52,6 +52,7 @@ import {
 } from "./stage-evidence";
 import { renderHistoryPane } from "./stage-history";
 import {
+  reconcileProtoSlotsAfterRefresh,
   renderProtoStage,
   renderSplitDocPane,
   syncProtoSlotsForPacket,
@@ -1195,7 +1196,8 @@ async function copyDeeplink(): Promise<void> {
 
 async function refreshFromServer(): Promise<void> {
   if (!state.apiMode) return;
-  const pOutcome = await bootPackets();
+  const prevPacket = activePacket();
+  const pOutcome = await bootPackets({ refresh: true });
   if (pOutcome.kind === "api") {
     state.packets = pOutcome.packets;
     state.readOnly = pOutcome.readOnly;
@@ -1208,7 +1210,7 @@ async function refreshFromServer(): Promise<void> {
     renderAll();
     return;
   }
-  const dOutcome = await loadDecisions();
+  const dOutcome = await loadDecisions({ refresh: true });
   if (dOutcome.ok) {
     state.serverPending = new Set(dOutcome.pending.map((d) => d.id));
     const refreshed = applyDecisionRefresh(
@@ -1243,6 +1245,7 @@ async function refreshFromServer(): Promise<void> {
   state.activePacketId = next.activePacketId ?? state.packets[0]?.bundleId ?? "";
   state.activeFileRel = next.activeFileRel ?? "";
   state.pins = next.pins;
+  reconcileProtoSlotsAfterRefresh(state, prevPacket, activePacket());
   const survivingPinIds = new Set(state.pins.map((pin) => pin.id));
   for (const id of Array.from(state.pinAnchors.keys())) {
     if (!survivingPinIds.has(id)) state.pinAnchors.delete(id);

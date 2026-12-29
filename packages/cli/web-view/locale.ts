@@ -23,7 +23,7 @@ export const dictionaries: Record<Locale, Record<string, string>> = {
     approve: "批准",
     revise: "修订",
     pins: "审查批注",
-    requestChanges: "请求修改",
+    requestChanges: "要求修改",
     confirmChoice: "确认选择",
     recordSteering: "记录方向决策",
     optionalNote: "补充说明（可选）…",

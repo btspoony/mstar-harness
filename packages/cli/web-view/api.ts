@@ -112,9 +112,11 @@ async function fetchWithTimeout(
   }
 }
 
-export async function bootPackets(): Promise<BootPacketsOutcome> {
+export async function bootPackets(options: { refresh?: boolean } = {}): Promise<BootPacketsOutcome> {
   try {
-    const res = await fetchWithTimeout(withScopeLockParam("/api/packets"));
+    const basePath = withScopeLockParam("/api/packets");
+    const path = options.refresh ? `${basePath}${basePath.includes("?") ? "&" : "?"}refresh=1` : basePath;
+    const res = await fetchWithTimeout(path);
     const body = await res.json().catch(() => null);
     return parsePacketsResponse(res.status, res.ok, body);
   } catch (error) {
@@ -132,9 +134,11 @@ type LoadDecisionsOutcome =
     }
   | { ok: false; status: number; error?: string };
 
-export async function loadDecisions(): Promise<LoadDecisionsOutcome> {
+export async function loadDecisions(options: { refresh?: boolean } = {}): Promise<LoadDecisionsOutcome> {
   try {
-    const res = await fetchWithTimeout("/api/decisions");
+    const basePath = withScopeLockParam("/api/decisions");
+    const path = options.refresh ? `${basePath}${basePath.includes("?") ? "&" : "?"}refresh=1` : basePath;
+    const res = await fetchWithTimeout(path);
     if (!res.ok) return { ok: false, status: res.status };
     const body = await res.json();
     const lists = decisionListsFromResponse<DecisionItem>(body);

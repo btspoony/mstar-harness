@@ -7,6 +7,7 @@ import {
   resolveSessionLocale,
   type KeyValueStorage,
 } from "./locale";
+import { actionDisplayLabel } from "./stage-history";
 
 function memoryStorage(initial: Record<string, string> = {}): KeyValueStorage {
   const values = new Map(Object.entries(initial));
@@ -208,5 +209,13 @@ describe("R3: session locale override", () => {
       expect(zh).not.toBe(dictionaries.en[key]);
       expect(/[\u4e00-\u9fff]/.test(zh)).toBe(true);
     }
+  });
+
+  test("unifies zh request-changes label as 要求修改 across locale and history display", () => {
+    expect(dictionaries.zh.requestChanges).toBe("要求修改");
+    expect(dictionaries.en.requestChanges).toBe("Request changes");
+    expect(actionDisplayLabel("request-changes", "zh")).toBe("要求修改");
+    expect(actionDisplayLabel("request-changes", "en")).toBe("Request changes");
+    expect(Object.keys(dictionaries.zh).sort()).toEqual(Object.keys(dictionaries.en).sort());
   });
 });

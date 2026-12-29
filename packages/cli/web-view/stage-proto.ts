@@ -5,6 +5,7 @@ import {
   computeProtoScale,
   filterVisiblePacketFiles,
   isBundlePrototypeFile,
+  rankPrototypeFile,
   shortProtoBadge,
   sortPrototypesByRank,
 } from "./state";
@@ -153,26 +154,36 @@ export function syncProtoSlotsForPacket(
     return;
   }
 
-  const validP1 = state.slotP1Rel && protos.some((p) => p.relPath === state.slotP1Rel);
-  const validP2 = state.slotP2Rel && protos.some((p) => p.relPath === state.slotP2Rel);
-  if (validP1 || validP2) {
-    if (!validP2) state.slotP2Rel = protos[protos.length - 1]!.relPath;
-    if (!validP1 && protos.length >= 2) {
-      const alt = protos.filter((p) => p.relPath !== state.slotP2Rel).at(-1);
-      state.slotP1Rel = alt?.relPath ?? null;
-    }
+  state.slotP2Rel = protos[protos.length - 1]!.relPath;
+  state.slotP1Rel = protos.length >= 2 ? protos[protos.length - 2]!.relPath : null;
+  state.activeProtoSlot = "p2";
+}
+
+/** Advance prototype slots on server refresh without overriding explicit selection when no new rank appears. */
+export function reconcileProtoSlotsAfterRefresh(
+  state: AppState,
+  prevPacket: PacketItem | undefined,
+  packet: PacketItem | undefined,
+): void {
+  if (state.stageView !== "proto" || !packet) return;
+  const prevProtos = prevPacket
+    ? sortPrototypesByRank(prevPacket.files.filter((f) => isBundlePrototypeFile(prevPacket.relPath, f)))
+    : [];
+  const nextProtos = sortPrototypesByRank(
+    packet.files.filter((f) => isBundlePrototypeFile(packet.relPath, f)),
+  );
+  const latest = nextProtos[nextProtos.length - 1];
+  const prevLatest = prevProtos[prevProtos.length - 1];
+  if (latest && (!prevLatest || rankPrototypeFile(latest) > rankPrototypeFile(prevLatest))) {
+    state.activeFileRel = latest.relPath;
+    state.slotP1Rel = nextProtos.length >= 2 ? nextProtos[nextProtos.length - 2]!.relPath : null;
+    state.slotP2Rel = latest.relPath;
+    state.activeProtoSlot = "p2";
+    syncProtoSlotsForPacket(state, packet, latest.relPath);
     return;
   }
-
-  if (protos.length === 1) {
-    state.slotP1Rel = null;
-    state.slotP2Rel = protos[0]!.relPath;
-    state.activeProtoSlot = "p2";
-  } else {
-    state.slotP1Rel = protos[protos.length - 2]!.relPath;
-    state.slotP2Rel = protos[protos.length - 1]!.relPath;
-    state.activeProtoSlot = "p2";
-  }
+  const activeSlotRel = state.activeProtoSlot === "p1" ? state.slotP1Rel : state.slotP2Rel;
+  syncProtoSlotsForPacket(state, packet, activeSlotRel ?? undefined);
 }
 
 function ensureSlotIframe(slot: ProtoSlot): HTMLIFrameElement {
@@ -255,10 +266,12 @@ function syncOneSlot(
 ): void {
   const dict = dictionaries[state.locale];
   const file = packet && relPath ? packet.files.find((f) => f.relPath === relPath) : undefined;
-  const targetSrc =
+  const baseSrc =
     packet && file
       ? buildSandboxUrl(file.sandboxCapability, bundleRelative(packet, file.relPath))
       : null;
+  const targetSrc =
+    baseSrc && file?.mtimeMs !== undefined ? `${baseSrc}?mtime=${file.mtimeMs}` : baseSrc;
 
   if (slot.iframe && !slot.iframe.isConnected) {
     slot.iframe = null;
@@ -301,10 +314,21 @@ export function renderStageTools(state: AppState, packet: PacketItem | undefined
   }
 
   const canCompare = protos.length >= 2;
+  const slotPrev = protos.find((p) => p.relPath === state.slotP1Rel);
+  const slotLatest = protos.find((p) => p.relPath === state.slotP2Rel);
+  const comparePair =
+    slotPrev && slotLatest && slotPrev.relPath !== slotLatest.relPath
+      ? ([slotPrev, slotLatest] as const)
+      : canCompare
+        ? ([protos[protos.length - 2]!, protos[protos.length - 1]!] as const)
+        : null;
+  const compareLabel = comparePair
+    ? `${shortProtoBadge(comparePair[0])} ↔ ${shortProtoBadge(comparePair[1])}`
+    : dict.splitProtoCompare;
   const splitButtons: Array<[SplitMode, string, boolean]> = [
     ["single", dict.splitSingle, false],
     ["doc-proto", dict.splitContractProto, false],
-    ["compare", dict.splitProtoCompare, !canCompare],
+    ["compare", compareLabel, !canCompare],
   ];
   const splitHtml = `<div class="seg" role="group" aria-label="${esc(dict.splitView)}">${splitButtons
     .map(
