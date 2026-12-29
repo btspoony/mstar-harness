@@ -748,5 +748,56 @@ describe("verify visual surface hard gates", () => {
       attemptId: "att-b1",
     });
     expect(readFileSync(behPkt.packet_path, "utf8")).toContain("## Live Feature Invariants (Preserve Over Mock Data)");
+
+    prepareCaptures(harness, "wf-metrics", "att-rgba-border", { prototype: true });
+    writeText(join(harness, "evidence", "wf-metrics", "prototype", "att-rgba-border", "design-metrics.json"), JSON.stringify(baseMetrics));
+    writeText(
+      join(harness, "evidence", "wf-metrics", "cp-1", "att-rgba-border", "design-metrics.json"),
+      JSON.stringify({
+        ...baseMetrics,
+        card: { borderRadiusPx: 6, borders: ["1px solid rgba(0, 0, 0, 0)", "1px solid #00000000", "1px solid rgb(0 0 0 / 0)", "1px solid #333"] },
+      }),
+    );
+    const invisibleBorders = expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          runId: "wf-metrics",
+          cp: "CP1",
+          observationPath: obs,
+          attemptId: "att-rgba-border",
+          prototypeFile: proto,
+          prototypeRevision: "p1",
+          baseStatus: "feature-absent",
+          baseReason: "New UI",
+        }),
+      "verify.design-metrics-failed",
+    );
+    expect((invisibleBorders.details.failures as Array<{ metric: string }>).map((row) => row.metric)).toEqual([
+      "card.borders.top",
+      "card.borders.right",
+      "card.borders.bottom",
+    ]);
+
+    prepareCaptures(harness, "wf-metrics", "att-string-metric", { prototype: true });
+    writeText(
+      join(harness, "evidence", "wf-metrics", "cp-1", "att-string-metric", "design-metrics.json"),
+      JSON.stringify({ controls: { inputPx: "36px" } }),
+    );
+    expectVerificationError(
+      () =>
+        buildVerificationPacket({
+          harnessRoot: harness,
+          runId: "wf-metrics",
+          cp: "CP1",
+          observationPath: obs,
+          attemptId: "att-string-metric",
+          prototypeFile: proto,
+          prototypeRevision: "p1",
+          baseStatus: "feature-absent",
+          baseReason: "New UI",
+        }),
+      "verify.invalid-input",
+    );
   });
 });

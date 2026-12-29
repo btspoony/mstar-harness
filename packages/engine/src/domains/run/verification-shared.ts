@@ -445,10 +445,20 @@ function formatDeltaPx(delta: number): string {
   return rounded > 0 ? `+${rounded}px` : `${rounded}px`;
 }
 
+function hasZeroAlphaColor(value: string): boolean {
+  if (/\btransparent\b/.test(value)) return true;
+  if (/#[0-9a-f]{3}0\b/.test(value) || /#[0-9a-f]{6}00\b/.test(value)) return true;
+  const slashAlpha = /\/\s*(\d+(?:\.\d+)?|\.\d+)(%?)\s*\)/.exec(value);
+  if (slashAlpha !== null) return Number(slashAlpha[1]) <= 0;
+  const legacyAlpha = /\b(?:rgba|hsla)\([^,]+,[^,]+,[^,]+,\s*(\d+(?:\.\d+)?|\.\d+)(%?)\s*\)/.exec(value);
+  if (legacyAlpha !== null) return Number(legacyAlpha[1]) <= 0;
+  return false;
+}
+
 function isVisibleBorder(value: unknown): boolean {
   if (typeof value !== "string") return false;
   const trimmed = value.trim().toLowerCase();
-  if (trimmed === "" || trimmed === "none" || trimmed === "hidden" || /\btransparent\b/.test(trimmed)) return false;
+  if (trimmed === "" || trimmed === "none" || trimmed === "hidden" || hasZeroAlphaColor(trimmed)) return false;
   const widthMatch = /^(\d+(?:\.\d+)?)(?:px|rem|em|pt)?\b/.exec(trimmed);
   if (widthMatch !== null) return Number(widthMatch[1]) > 0;
   return true;
@@ -465,6 +475,29 @@ function pushRow(rows: DesignMetricDiffRow[], hardFailures: DesignMetricDiffRow[
   else if (row.status === "advisory") advisories.push(row);
 }
 
+function assertNumericSection(obj: Record<string, unknown>, section: string, sourcePath: string, skipKey?: string): void {
+  const raw = obj[section];
+  if (raw === undefined || raw === null) return;
+  const rec = asRecord(raw);
+  if (rec === null) {
+    throw new VerificationError(
+      "verify.invalid-input",
+      `design-metrics.json field "${section}" must be an object (${sourcePath}). Fix or regenerate ${DESIGN_METRICS_FILENAME} and retry mstar verify packet.`,
+      { field: "designMetrics", path: sourcePath, section },
+    );
+  }
+  for (const [key, value] of Object.entries(rec)) {
+    if (key === skipKey) continue;
+    if (asFiniteNumber(value) === null) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `design-metrics.json field "${section}.${key}" must be a finite number (${sourcePath}). Fix or regenerate ${DESIGN_METRICS_FILENAME} and retry mstar verify packet.`,
+        { field: "designMetrics", path: sourcePath, metric: `${section}.${key}` },
+      );
+    }
+  }
+}
+
 /** Validate a parsed JSON value as a design-metrics snapshot object. */
 export function parseDesignMetricsObject(raw: unknown, sourcePath: string): DesignMetricsSnapshot {
   const obj = asRecord(raw);
@@ -474,6 +507,19 @@ export function parseDesignMetricsObject(raw: unknown, sourcePath: string): Desi
       `design-metrics.json must be a JSON object (${sourcePath}). Fix or regenerate ${DESIGN_METRICS_FILENAME} and retry mstar verify packet.`,
       { field: "designMetrics", path: sourcePath },
     );
+  }
+  for (const section of ["overflow", "controls", ...ADVISORY_SECTIONS] as const) {
+    assertNumericSection(obj, section, sourcePath, section === "card" ? "borders" : undefined);
+  }
+  const card = asRecord(obj.card);
+  if (card !== null && card.borders !== undefined && card.borders !== null) {
+    if (!Array.isArray(card.borders) || card.borders.some((item) => typeof item !== "string")) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `design-metrics.json field "card.borders" must be an array of CSS border strings (${sourcePath}). Fix or regenerate ${DESIGN_METRICS_FILENAME} and retry mstar verify packet.`,
+        { field: "designMetrics", path: sourcePath, metric: "card.borders" },
+      );
+    }
   }
   return obj as DesignMetricsSnapshot;
 }
