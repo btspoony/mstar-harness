@@ -102,8 +102,8 @@ Validate bot/peer comments before acting. At Stage 3, the main agent folds valid
 ## Batch sibling PRs
 
 - **One session = one PR:** review only the **first** PR in caller mention order (never re-sorted) at its resolved tier; do not process the rest here.
-- **Track deferred PRs before starting:** capture each remaining PR as an open issue (`mstar issue add`, plus `--run <id>` when scoped to the active run, per `mstar-collaboration`「Issue capture」) with `<owner>/<repo>#<n>` or PR URL in `title`. Capture is idempotent; **capture failure halts the session (`Blocked`)** before reviewing PR #1.
-- **Backlog close:** on completing review of a previously deferred PR, close its tracking issue via closure authority (`mstar issue close <issue-id> --run <id>` when run-scoped, otherwise `mstar issue close <issue-id>`).
+- **Track deferred PRs before starting:** capture each remaining PR as an open issue (`mstar issue add`, optionally linked to the active run/plan via `mstar issue link`, per `mstar-collaboration`「Issue capture」) with `<owner>/<repo>#<n>` or PR URL in `title`. Capture is idempotent; **capture failure halts the session (`Blocked`)** before reviewing PR #1.
+- **Backlog close:** on completing review of a previously deferred PR, close its tracking issue via closure authority (`mstar issue close --id <issue-id> --expect <revision>`, reading the current revision with `mstar issue show --id <issue-id>` first).
 - Note in `- notes:` that each deferred PR gets its own session and issue; note sibling interactions without fixing them. No worktree, seats, or capture seats for deferred PRs.
 
 ## Comment posting

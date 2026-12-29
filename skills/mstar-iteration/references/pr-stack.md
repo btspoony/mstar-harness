@@ -4,14 +4,14 @@ Extends `mstar-delivery/references/pr-delivery.md`, which owns publish, push cad
 
 ## Layer
 
-- A layer is one coherent task-reviewed range with one accountable plan; not every commit is a layer. A plan-scoped layer lands only after that plan is `Done`; its final layer carries tracked compound output.
+- A layer is one coherent task-reviewed range with one accountable plan; not every commit is a layer. A plan-scoped layer is published before the plan is `Done`; after merge, `mstar run land` proves the landing and then the plan is marked `Done`; its final layer carries tracked compound output.
 - Close layers carry corpus promotion, split by document owner when oversized. A close layer requires the Phase 3 exit checklist and `completed`/`end_date`.
 - Refs use `iteration-stack/<run-id>/sNN`, never a child of `branch.target`. The coordinator alone writes compass `## PR stack`.
 
 ## Sizing
 
 - Measure with `mstar review size --base <previous-layer> --head <layer>` and read `changedLines`. Below 2,500 publishes; 2,500–5,000 publishes with a written split/coherence assessment; above 5,000 stops unless the owner records a written exception in `Size`.
-- Before creating a ref, run the declared build (`cargo check`, manifest `typecheck`/`build`, or `go build ./...`) and `mstar worktree verify --run <id> --delivery-check <json>` on the final tree against its predecessor. The JSON test command installs dependencies, builds and runs scoped tests in one temporary detached checkout.
+- Before creating a ref, run the declared build (`cargo check`, manifest `typecheck`/`build`, or `go build ./...`) and `mstar worktree verify --delivery-check <json>` on the final tree against its predecessor. The JSON test command installs dependencies, builds and runs scoped tests in one temporary detached checkout.
 - Both gates pass before writing `Build: pass (<command>)` and pushing. Pending/red blocks publication. A failing probe merges the adjacent compile unit and remeasures; an unsplittable `Done` task needs the written size exception.
 - No silent base-versus-target absorption: reconcile anchors or make prerequisite work explicit.
 

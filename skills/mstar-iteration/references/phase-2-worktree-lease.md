@@ -17,7 +17,7 @@ Applies after Phase 1 via `pm-iteration`. Worktree isolation remains active unle
 ## 2.3 Branch anchors and delivery worktree
 - base/target 以 run ledger 为准，并与 compass 对齐；缺失时回 Phase 1 确认，不猜默认分支。
 - 在主 checkout 按需 `git fetch`，从 base（首次）或已 landed predecessor 建 detached checkout：`git worktree add --detach <delivery-path> '<commit>'`。恢复时先核验既有 checkout，HEAD 必须等于预期 commit；不新建第二个。
-- 用 `mstar run track --run <id> --track <delivery-track> --worktree <abs> --branch <delivery-ref>` 记录 delivery checkout 与 layer ref。
+- 用 `mstar run track --run <id> --track <delivery-track> --worktree <abs> --branch <delivery-ref>` 记录 delivery checkout 与 layer ref。`mstar run init` 必须带 `--plan <plan-id>`（或让首个 track id 等于 plan id）：`worktree verify --run <id> --entry` 以 `ledger.plan ?? tracks[0].id` 解析 `{PLAN_DIR}/<planId>.md` 的 `main_worktree_branch` 声明，缺失会拒绝 `worktree.entry.plan-not-found`。
 - `mstar worktree verify --run <id> --entry` 校验存在、detached、HEAD 与干净度。所有控制面路径从 `{HARNESS_DIR}` 解析。
 - Phase 1 路线只建立并记录 checkout，不 push。后续 accepted layer 落地后，在 clean checkout detach 到新 commit。
 ## 2.4 Per-plan loop（直到全部 Done）
