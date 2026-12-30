@@ -6,6 +6,22 @@
 
 ## [Unreleased]
 
+## [7.0.0-rc.9] - 2026-12-30
+
+### Fixed
+
+- **在 `renderVerdictHead` 中强制执行覆盖不变量**：`renderVerdictHead`（及 `renderReviewMarkdown`）现在要求同时满足 `verdict === "ship it"` 且 `incomplete === undefined` 才渲染 `Gate <floor> passed`，避免 `needs fixes`、`blocked` 和 `incomplete` 评审在分数达线时仍显示矛盾的门禁通过标记。
+- 在 `RenderReviewMarkdownOptions` 中新增可选字段 `gatePassed?: boolean`，允许调用方传入已计算的门禁结果（如包含 `minConfidence` 判定的 `evaluateReviewGate(...).pass`），同时仍强制受非阻断结论不变量约束。
+- **防护 `scaffoldHarness` 中的 `.agents/skills` 符号链接越界**：提取共享的符号链接路径段检查并在创建任何目录或文件前执行（普通 `harness init` 返回 `harness.init-skill.symlink-refused`，`harness init --compass` 返回 `compass.init-skill.symlink-refused`），并在命令拒绝时返回指向 `mstar harness init` 的静态恢复指令。
+- **在决策覆写扫描中排除合成 fixture 与验证目录**：在 `notes/` 与 `evidence/` 双通道跳过 `.mstar`、`_fixture`、`fixture`、`fixtures`、`__fixtures__`、`harness-template`、`packets` 与 `sealed`，并在 `evidence/` 下额外跳过 `notes`、`evidence`、`base`、`captures`、`steering` 以及 `cp-*` / `_*` 子目录，同时保留真实的 `owner-decisions.md` 记录。
+- **收紧 `decision-eval` 的 `l1Eligible` 门禁**：除原有区分性样本门槛（`total >= 5` 且 `rate >= 0.85`）外，要求双臂对比且非饱和的 `PASS` 结论（存在 `armA`、`!saturated`、`verdict === "PASS"`）。
+- **保留脱敏覆写上下文并告警 `under-specified` 草案**：`init --from-overrides` 在保持 `packets/cases.json` 中立无泄漏的同时，为密封 `rationale` 补充经脱敏的 `selectedOption`、`recommendedOption`、`signals` 与 `decidedAt`；`lint` 在存在 `under-specified` 记录时输出非阻塞的 `decision-eval.draft-under-specified` 告警。
+- **刷新仓库本地 skill 元数据**：更新 `.agents/skills/skills-routing-eval/SKILL.md`（补齐 `sync_commit` 与 `covered_paths`、删除重复短语并拆分超 600 字符行）与 `.agents/skills/verify-mstar/SKILL.md` 的 `sync_commit` 与 `covered_paths`，使 `mstar lint --type repo-skills` 在全部仓库 skill 上通过。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.0.0-rc.9**。
+
 ## [7.0.0-rc.8] - 2026-12-30
 
 ### Added

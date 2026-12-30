@@ -6,6 +6,22 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.0.0-rc.9] - 2026-12-30
+
+### Fixed
+
+- **Override invariant in `renderVerdictHead`**: `renderVerdictHead` (and `renderReviewMarkdown`) now requires both `verdict === "ship it"` and `incomplete === undefined` before rendering `Gate <floor> passed`, preventing `needs fixes`, `blocked`, and `incomplete` reviews from displaying a contradictory passing gate label.
+- Added optional `gatePassed?: boolean` to `RenderReviewMarkdownOptions` so callers can pass a computed gate decision (for example `evaluateReviewGate(...).pass` incorporating `minConfidence`) while still enforcing the non-blocking verdict invariant.
+- **Guard `scaffoldHarness` against symlinked `.agents/skills` paths**: extract a shared symlink-segment check run before any directory or file creation (`harness.init-skill.symlink-refused` for plain `harness init`, `compass.init-skill.symlink-refused` for `harness init --compass`) and return a static recovery pointing to `mstar harness init` from command refusals.
+- **Exclude synthetic fixture and verification directories from decision-override scanning**: skip `.mstar`, `_fixture`, `fixture`, `fixtures`, `__fixtures__`, `harness-template`, `packets`, and `sealed` across `notes/` and `evidence/`, plus `notes`, `evidence`, `base`, `captures`, `steering`, `cp-*`, and `_*` subdirectories under `evidence/`, while preserving real `owner-decisions.md` bundles.
+- **Tighten `decision-eval` `l1Eligible` gating**: require a dual-arm, non-saturated `PASS` verdict (`armA` present, `!saturated`, `verdict === "PASS"`) in addition to the discriminating threshold (`total >= 5`, `rate >= 0.85`).
+- **Preserve redacted override context and warn on `under-specified` drafts**: enrich sealed `rationale` in `init --from-overrides` with redacted `selectedOption`, `recommendedOption`, `signals`, and `decidedAt` while keeping `packets/cases.json` neutral, and emit a non-blocking `decision-eval.draft-under-specified` lint warning until draft records are curated.
+- **Refresh repository skill metadata**: pin `sync_commit` and `covered_paths` on `.agents/skills/skills-routing-eval/SKILL.md` (removing a duplicate phrase and splitting the over-600-character scoring line) and `.agents/skills/verify-mstar/SKILL.md` so `mstar lint --type repo-skills` passes across all repo skills.
+
+- Version alignment with harness **7.0.0-rc.9**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.0.0-rc.9**.
+
 ## [7.0.0-rc.8] - 2026-12-30
 
 ### Added
