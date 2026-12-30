@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
@@ -1899,9 +1899,66 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             }
           }
 
+          let generatedStylesheetCss: string | undefined;
+          let generatedStylesheetFailed = false;
+          if (dsGenerated !== undefined) {
+            const generatedAbs = path.resolve(dir, dsGenerated);
+            const generatedRel = path.relative(path.resolve(dir), generatedAbs);
+            const escapesDir = generatedRel === "" || generatedRel === ".." || generatedRel.startsWith(`..${path.sep}`) || path.isAbsolute(generatedRel);
+            let symlinked = false;
+            let cursor = path.resolve(dir);
+            if (!escapesDir) {
+              for (const segment of generatedRel.split(path.sep)) {
+                cursor = path.join(cursor, segment);
+                try {
+                  if (lstatSync(cursor).isSymbolicLink()) {
+                    symlinked = true;
+                    break;
+                  }
+                } catch {
+                  break;
+                }
+              }
+            }
+            if (escapesDir || symlinked) {
+              generatedStylesheetFailed = true;
+              violations.push({
+                ok: false,
+                severity: "medium",
+                code: "design-md.css.generated-stylesheet-unreadable",
+                message: escapesDir
+                  ? `declared designSystem.generatedStylesheet escapes the design directory: ${dsGenerated}`
+                  : `declared designSystem.generatedStylesheet resolves through a symlink: ${dsGenerated}`,
+                fix: "declare a relative path to a regular file inside the design directory in designSystem.generatedStylesheet",
+              });
+            } else if (!existsSync(generatedAbs)) {
+              generatedStylesheetFailed = true;
+              violations.push({
+                ok: false,
+                severity: "medium",
+                code: "design-md.css.generated-stylesheet-missing",
+                message: `declared designSystem.generatedStylesheet not found: ${dsGenerated}`,
+                fix: "generate the stylesheet at the declared path or update designSystem.generatedStylesheet in DESIGN.md",
+              });
+            } else {
+              try {
+                generatedStylesheetCss = readFileSync(generatedAbs, "utf8");
+              } catch (error) {
+                generatedStylesheetFailed = true;
+                violations.push({
+                  ok: false,
+                  severity: "medium",
+                  code: "design-md.css.generated-stylesheet-unreadable",
+                  message: `could not read designSystem.generatedStylesheet (${dsGenerated}): ${error instanceof Error ? error.message : String(error)}`,
+                  fix: "restore read permissions on the declared stylesheet or update designSystem.generatedStylesheet in DESIGN.md",
+                });
+              }
+            }
+          }
+
           let cssVars: ReturnType<typeof scanDanglingCssVars> | undefined;
           let consumerFiles: ReturnType<typeof collectDesignConsumerFiles> = [];
-          if (dsConsumerRoots.length > 0) {
+          if (dsConsumerRoots.length > 0 || dsGenerated !== undefined) {
             const walkDiag = { missingRoots: [] as string[], failures: [] as string[] };
             consumerFiles = collectDesignConsumerFiles(dir, dsConsumerRoots, dsGenerated, walkDiag);
             for (const missing of walkDiag.missingRoots) {
@@ -1922,8 +1979,10 @@ export async function executeValidation(id: string, input: Input, context: Invoc
                 fix: "restore read permissions on the reported path or remove it from designSystem.consumerRoots",
               });
             }
-            cssVars = scanDanglingCssVars(consumerFiles, knownTokensByTheme(fixture, fm, darkFm));
-            violations.push(...cssVars.violations);
+            if (!generatedStylesheetFailed) {
+              cssVars = scanDanglingCssVars(consumerFiles, knownTokensByTheme(fixture, fm, darkFm, generatedStylesheetCss));
+              violations.push(...cssVars.violations);
+            }
           }
 
           const contrast = checkDesignContrast(light, dark, fixture);

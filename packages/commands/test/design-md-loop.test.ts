@@ -497,4 +497,118 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
       expect(typoCodes.has("design-md.css.consumer-root-missing")).toBe(true);
     }
   });
+
+  test("resolves generatedStylesheet tokens and still rejects undeclared consumer variables", async () => {
+    const repo = makeTempRepo();
+    writeFile(
+      repo,
+      "DESIGN.md",
+      validDesignMd(`designSystem:\n  consumerRoots:\n    - "src/app"\n  generatedStylesheet: "src/app/tokens.css"\n`),
+    );
+    writeFile(
+      repo,
+      "src/app/tokens.css",
+      `:root {\n  --ms-bg-surface: #ffffff;\n  --ms-space-2: 8px;\n  /* --ms-commented: 1px; */\n}\n[data-ms-theme="dark"] {\n  --ms-bg-surface: #14171b;\n  --ms-dark-only: #123456;\n}\n`,
+    );
+    writeFile(repo, "src/app/view.css", ".panel { background: var(--ms-bg-surface); gap: var(--ms-space-2); }\n");
+    writeFile(repo, "src/app/View.tsx", 'export const View = () => <div style={{ gap: "var(--ms-space-2)" }} />;\n');
+
+    const clean = await executeCommand("lint", { target: repo, type: "design-md" }, makeContext(repo));
+    expect(clean.status).toBe("ok");
+    if (clean.status !== "ok") return;
+    const data = clean.data as Record<string, unknown>;
+    expect((data.cssVars as { ok: boolean }).ok).toBe(true);
+    expect((data.cssVars as { checkedFiles: number }).checkedFiles).toBe(2);
+
+    writeFile(repo, "src/app/bad.css", ".bad { color: var(--ms-nonexistent); }\n");
+    const bad = await executeCommand("lint", { target: repo, type: "design-md" }, makeContext(repo));
+    expect(bad.status).toBe("refused");
+    if (bad.status !== "refused") return;
+    const violations = ((bad.details?.results as { violations: { code: string; message: string }[] }[]) ?? []).flatMap((r) => r.violations);
+    const dangling = violations.find((v) => v.code === "design-md.css.dangling-var");
+    expect(dangling?.message).toContain("--ms-nonexistent");
+  });
+
+  test("refuses a missing generatedStylesheet even without consumer roots and does not cascade dangling-var violations", async () => {
+    const repo = makeTempRepo();
+    writeFile(repo, "DESIGN.md", validDesignMd(`designSystem:\n  generatedStylesheet: "design-system/missing.css"\n`));
+
+    const res = await executeCommand("lint", { target: repo, type: "design-md" }, makeContext(repo));
+    expect(res.status).toBe("refused");
+    if (res.status !== "refused") return;
+    const violations = ((res.details?.results as { violations: { code: string; fix?: string }[] }[]) ?? []).flatMap((r) => r.violations);
+    const missing = violations.find((v) => v.code === "design-md.css.generated-stylesheet-missing");
+    expect(missing).toBeDefined();
+    expect(missing?.fix).toBeTruthy();
+
+    const consumerRepo = makeTempRepo();
+    writeFile(
+      consumerRepo,
+      "DESIGN.md",
+      validDesignMd(`designSystem:\n  consumerRoots:\n    - "src/app"\n  generatedStylesheet: "design-system/missing.css"\n`),
+    );
+    writeFile(consumerRepo, "src/app/view.css", ".panel { color: var(--ms-bg-surface); }\n");
+    const consumerRes = await executeCommand("lint", { target: consumerRepo, type: "design-md" }, makeContext(consumerRepo));
+    expect(consumerRes.status).toBe("refused");
+    if (consumerRes.status !== "refused") return;
+    const consumerViolations = ((consumerRes.details?.results as { violations: { code: string }[] }[]) ?? []).flatMap((r) => r.violations);
+    expect(consumerViolations.some((v) => v.code === "design-md.css.generated-stylesheet-missing")).toBe(true);
+    expect(consumerViolations.some((v) => v.code === "design-md.css.dangling-var")).toBe(false);
+  });
+
+  test("runs the cssVars check for a present generatedStylesheet with no consumer roots", async () => {
+    const repo = makeTempRepo();
+    writeFile(
+      repo,
+      "DESIGN.md",
+      validDesignMd(`designSystem:\n  generatedStylesheet: "design-system/tokens.css"\n`),
+    );
+    writeFile(repo, "design-system/tokens.css", ":root { --ms-bg-surface: #ffffff; }\n");
+
+    const res = await executeCommand("lint", { target: repo, type: "design-md" }, makeContext(repo));
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    const cssVars = (res.data as Record<string, unknown>).cssVars as { ok: boolean; checkedFiles: number };
+    expect(cssVars.ok).toBe(true);
+    expect(cssVars.checkedFiles).toBe(0);
+  });
+
+  test("refuses symlink-escaped and root-escaped generatedStylesheet paths", async () => {
+    const repo = makeTempRepo();
+    const outside = makeTempRepo();
+    writeFile(outside, "tokens.css", ":root { --ms-outside: #ffffff; }\n");
+    writeFile(
+      repo,
+      "DESIGN.md",
+      validDesignMd(`designSystem:\n  consumerRoots:\n    - "src/app"\n  generatedStylesheet: "src/app/tokens.css"\n`),
+    );
+    writeFile(repo, "src/app/view.css", ".panel { color: var(--ms-bg-surface); }\n");
+    fs.mkdirSync(path.join(repo, "src/app"), { recursive: true });
+    fs.symlinkSync(path.join(outside, "tokens.css"), path.join(repo, "src/app/tokens.css"));
+
+    const linked = await executeCommand("lint", { target: repo, type: "design-md" }, makeContext(repo));
+    expect(linked.status).toBe("refused");
+    if (linked.status === "refused") {
+      const violations = ((linked.details?.results as { violations: { code: string; message: string; fix?: string }[] }[]) ?? []).flatMap((r) => r.violations);
+      const unreadable = violations.find((v) => v.code === "design-md.css.generated-stylesheet-unreadable");
+      expect(unreadable?.message).toContain("symlink");
+      expect(unreadable?.fix).toBeTruthy();
+      expect(violations.some((v) => v.code === "design-md.css.dangling-var")).toBe(false);
+    }
+
+    const escapeRepo = makeTempRepo();
+    writeFile(
+      escapeRepo,
+      "DESIGN.md",
+      validDesignMd(`designSystem:\n  consumerRoots:\n    - "src/app"\n  generatedStylesheet: "../outside.css"\n`),
+    );
+    writeFile(escapeRepo, "src/app/view.css", ".panel { color: var(--ms-bg-surface); }\n");
+    const escaped = await executeCommand("lint", { target: escapeRepo, type: "design-md" }, makeContext(escapeRepo));
+    expect(escaped.status).toBe("refused");
+    if (escaped.status === "refused") {
+      const violations = ((escaped.details?.results as { violations: { code: string; message: string }[] }[]) ?? []).flatMap((r) => r.violations);
+      expect(violations.some((v) => v.code === "design-md.css.generated-stylesheet-unreadable" && v.message.includes("escapes"))).toBe(true);
+      expect(violations.some((v) => v.code === "design-md.css.dangling-var")).toBe(false);
+    }
+  });
 });
