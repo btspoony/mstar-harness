@@ -314,9 +314,11 @@ See [guide](../../../docs/guide.md) and [spaced](../../../docs/my%20guide.md).
     expect(codes).toContain("repo-skills.structure");
     expect(codes).toContain("repo-skills.sync-commit-missing");
     expect(codes).toContain("repo-skills.sync-commit-invalid");
-    expect(codes).toContain("repo-skills.sync-commit-stale");
+    expect(codes).not.toContain("repo-skills.sync-commit-stale");
     expect(codes).toContain("repo-skills.broken-link");
     expect(codes).toContain("repo-skills.budget");
+    const resWarnings = ((res.details as { warnings?: Array<{ code?: string }> } | undefined)?.warnings ?? []);
+    expect(resWarnings.some((w) => w.code === "repo-skills.sync-commit-stale")).toBe(true);
 
     const staleRows = ((res.details as { results?: Array<{ file?: string; violations?: Array<{ code?: string; line?: number; message?: string }> }> }).results ?? []);
     const brokenLinks = staleRows.flatMap((row) => row.violations ?? []).filter((v) => v.code === "repo-skills.broken-link");
@@ -335,6 +337,49 @@ See [guide](../../../docs/guide.md) and [spaced](../../../docs/my%20guide.md).
 
     const markers = allMarkers(res);
     expect(markers.some((m) => m.includes("repo-skills.agents-index-drift"))).toBe(true);
+    expect(markers.some((m) => m.includes("repo-skills.sync-commit-stale"))).toBe(true);
+  });
+
+  test("treats stale sync_commit drift as a non-blocking advisory and keeps missing/unreachable hard", async () => {
+    const repo = makeTempRepo("mstar-repo-skills-stale-");
+    writeFile(repo, "src/core.ts", "export const v = 1;\n");
+    const oldSha = commitAll(repo, "initial");
+    writeFile(repo, "src/core.ts", "export const v = 2;\n");
+    commitAll(repo, "change core");
+    writeFile(
+      repo,
+      ".agents/skills/stale-only/SKILL.md",
+      `---\nname: stale-only\ndescription: Stale but valid.\nsync_commit: "${oldSha}"\ncovered_paths:\n  - "src/core.ts"\n---\n\n# Stale only\n`,
+    );
+    writeFile(
+      repo,
+      ".agents/skills/missing-sync/SKILL.md",
+      `---\nname: missing-sync\ndescription: Missing sync commit.\n---\n\n# Missing sync\n`,
+    );
+    writeFile(
+      repo,
+      ".agents/skills/unreachable-sync/SKILL.md",
+      `---\nname: unreachable-sync\ndescription: Unreachable sync commit.\nsync_commit: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"\n---\n\n# Unreachable sync\n`,
+    );
+    commitAll(repo, "add skills");
+
+    const missingRes = await executeCommand("lint", { type: "repo-skills", target: path.join(repo, ".agents/skills/missing-sync/SKILL.md") }, makeContext(repo));
+    expect(missingRes.exitCode).toBe(1);
+    expect(allViolationCodes(missingRes)).toContain("repo-skills.sync-commit-missing");
+
+    const invalidRes = await executeCommand("lint", { type: "repo-skills", target: path.join(repo, ".agents/skills/unreachable-sync/SKILL.md") }, makeContext(repo));
+    expect(invalidRes.exitCode).toBe(1);
+    expect(allViolationCodes(invalidRes)).toContain("repo-skills.sync-commit-invalid");
+
+    fs.rmSync(path.join(repo, ".agents/skills/missing-sync"), { recursive: true, force: true });
+    fs.rmSync(path.join(repo, ".agents/skills/unreachable-sync"), { recursive: true, force: true });
+    commitAll(repo, "keep only stale skill");
+    const staleRes = await executeCommand("lint", { type: "repo-skills", target: repo }, makeContext(repo));
+    expect(staleRes.exitCode).toBe(0);
+    expect(allViolationCodes(staleRes)).toEqual([]);
+    const staleWarnings = ((staleRes.data as { warnings?: Array<{ code?: string; message?: string }> } | undefined)?.warnings ?? []);
+    expect(staleWarnings.some((w) => w.code === "repo-skills.sync-commit-stale" && (w.message ?? "").includes("src/core.ts"))).toBe(true);
+    expect(allMarkers(staleRes).some((m) => m.includes("repo-skills.sync-commit-stale") && m.includes("src/core.ts"))).toBe(true);
   });
 
   test("emits non-blocking retire-advisory for old unreferenced promoted-* skill without failing", async () => {
