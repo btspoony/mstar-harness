@@ -13,7 +13,8 @@ This guide covers the operator path from the 6-series line to 7.0. It lists the 
 | Execution `store.db` retired for file-native `mstar run` | The `plan`, `workflow`, `session`, `iteration`, `sdd`, and `persist` command families and the execution `store.db` stack are removed with no aliases. Runs are file-native ledgers under `{HARNESS_DIR}/runs/<run-id>/`. | [Execution store retired for file-native runs](#execution-store-retired-for-file-native-runs) |
 | Top-level `mstar planboard` and three-tier memory | `{HARNESS_DIR}/planboard.md` is managed by top-level `mstar planboard show\|add\|done\|prune`; dated notes and `collaboration.db` form the other two memory tiers. | [Top-level planboard and three-tier memory](#top-level-planboard-and-three-tier-memory) |
 | Decision bundle SSOT and cross-round Clean Cut | `goal-contract.md` frontmatter `decisions[]` owns authored Owner questions. Round N+1 requires cleaning terminal and abandoned items, bumping `revision`, and superseding prior receipts by canonical `decisionId`. | [Decision bundle SSOT and cross-round Clean Cut](#decision-bundle-ssot-and-cross-round-clean-cut) |
-| Scoring V2 single delivery score | Gate Card head and metadata print one `0–100` delivery score (`scoring-v2.0-beta.3`). Sufficiency caps limit the score to `85` or `80` instead of multiplying by confidence. | [Scoring V2 single delivery score](#scoring-v2-single-delivery-score) |
+| Scoring V2 single delivery score | Gate Card head and metadata print one `0–100` delivery score (`scoring-v2.0-beta.4`). Sufficiency caps limit the score to `85` or `80` instead of multiplying by confidence; `Gate <floor> passed` requires a non-incomplete `ship it` verdict. | [Scoring V2 single delivery score](#scoring-v2-single-delivery-score) |
+| Decision OS v2 and four-corpus governance | Tracked `{DECISIONS_DIR}` joins specs, knowledge, and ADRs as the fourth corpus. `mstar harness init --decisions` seeds the static `project-decision` router; lint, audit, and `skill-draft promote` validate and route normative decisions. | [Decision OS v2 and four-corpus governance](#decision-os-v2-and-four-corpus-governance) |
 | Frontend visual delivery chain restored | `mstar-design-md` and `mstar-design-system` remain in the bundled skill set; `mstar verify` enforces visual captures, tracked fixtures, Owner waiver receipts, and offline `visual-compare/index.html`; `mstar view` renders `Prototype vs CP` comparisons. | [Frontend visual delivery chain restored](#frontend-visual-delivery-chain-restored) |
 | Retired `design-md` command | `mstar design-md validate` is removed with no alias; use `mstar lint --type design-md <dir>` instead. | [Retired design-md command](#retired-design-md-command) |
 
@@ -160,7 +161,7 @@ Submitting a decision key that already has an active receipt without `--supersed
 
 ## Scoring V2 single delivery score
 
-Scoring V2 moves to `scoring-v2.0-beta.3` (`SCORING_V2_SCORE_VERSION`) with one delivery score. The review payload schema stays `mstar.review/v1`: the change is additive and requires no D1 database migration.
+Scoring V2 moves to `scoring-v2.0-beta.4` (`SCORING_V2_SCORE_VERSION`) with one delivery score. The review payload schema stays `mstar.review/v1`: the change is additive and requires no D1 database migration.
 
 On Gate Cards, the card head and metadata line print only the single `0–100` delivery score. The side-by-side confidence percentage no longer appears in the head or metadata. The exports `computeReviewConfidence`, `confidenceTitleTier`, `readTallyConfidence`, and `evaluateReviewGate` remain exported with unchanged behavior.
 
@@ -178,6 +179,24 @@ On Gate Cards, the card head and metadata line print only the single `0–100` d
 When several caps are active at once, the lowest ceiling applies. `DeliveryScoreResult.caps` lists the active cap codes in canonical `SCORING_V2_CAP_CODES` order, and the score band is recomputed from the capped score.
 
 The collapsed `Score breakdown` section keeps the 4-dimension table and the confidence and calibration notes. It adds one line, `Delivery score cap: <ceiling> (see confidence limits).`, only when caps are active on a capped score version.
+
+### Gate head Override Invariant
+
+`renderVerdictHead` enforces an Override Invariant: the `Gate <floor> passed` suffix renders only when `verdict` is `ship it` and `incomplete` is undefined. A `needs fixes`, `blocked`, or `incomplete` review never renders `passed`, even when its score meets the floor. Callers may pass `RenderReviewMarkdownOptions.gatePassed` (for example `evaluateReviewGate(...).pass`) to supply a computed gate decision; a non-`ship it` or incomplete review still never renders `passed`.
+
+## Decision OS v2 and four-corpus governance
+
+The document corpus now has four tracked layers: knowledge (`{KNOWLEDGE_DIR}`), specs (`{SPECS_DIR}`), ADRs (`{ADR_DIR}`), and decisions (`{DECISIONS_DIR}`). `{DECISIONS_DIR}` carries the normative tie-breakers, subsystem goals, autonomy tiers, and boundary precedents; [mstar-doc-corpus](../skills/mstar-doc-corpus/SKILL.md) owns the layer boundaries. Resolution order is `.mstarc` `[config] decisions_dir`, then `.agents/decisions/`, then `docs/decisions/`; a non-empty `docs/decisions/` wins when the `.agents/` default is absent or empty. Resolve the path with `mstar harness paths` before writing.
+
+`mstar harness init --decisions` opts in to the corpus. It seeds the fixed, read-only `.agents/skills/project-decision/SKILL.md` router and `{DECISIONS_DIR}/` starter documents (`principles.md`, `goals.md`, `autonomy.md`, `precedents/README.md`), pinning only unpinned opening `sync_commit` frontmatter on rerun. `--compass` and the retired `.agents/skills/{design-principles,project-goals}/SKILL.md` seeds are removed with no alias; `mstar lint --type repo-skills` treats `project-decision` as a static built-in router skill.
+
+| Command | What it does |
+| --- | --- |
+| `mstar lint --type decisions` | Validates the resolved `{DECISIONS_DIR}` corpus: frontmatter `kind`/`sync_commit`/`covered_paths`, balanced fences, zero local-harness leaks, `sync_commit` drift, the subsystem goals table, `L0`/`L1`/revocation declarations, precedent filename and frontmatter, and a non-blocking 80-line advisory. Symlinked paths refuse `decisions.symlink-refused`. |
+| `mstar audit health [--project-dir <abs>] [--harness <abs>]` | Read-only decision-corpus and subsystem health miner: checks `{DECISIONS_DIR}/{principles.md,goals.md,autonomy.md}` and active `precedents/*.md` for `sync_commit` drift, line budget, autonomy tiers, and subsystem goals; advises `decisions.router-missing` when the router is absent and refuses `audit.health.decisions-missing` when the corpus is absent; summarizes active `owner-decisions.md` overrides and `planboard.md` counts, and emits zero-write `mstar planboard add` suggestions. |
+| `mstar audit decision-eval init\|lint\|score` | File-native close-call decision calibration evaluation. `init` scaffolds blind `packets/` separated from `sealed/` ground truth (optional `--from-overrides`, `--force`); `lint` runs read-only leakage, schema, and balance pre-flight checks; `score` scores Arm B (`--arm-b <file>`, required) and optional Arm A (`--arm-a <file>`). `--dir <abs>` defaults to `{HARNESS_DIR}/evals/decisions`. |
+| `mstar audit drift --include-decisions` | Scans `{HARNESS_DIR}/{notes,evidence}` for active `owner-decisions.md` overrides, revisions, and sanitized notes and emits `decisionOverrides[]`; target sketches point at `{DECISIONS_DIR}/precedents/` or the core files. |
+| `mstar skill-draft promote` | CLI-only: re-lints and budget-checks a draft, then writes it only to an explicit destination — `--to precedent` (`{DECISIONS_DIR}/precedents/`, requires `--principles <P1,P2>` and `--source-type <owner-decision\|override\|adr\|pr-disagreement>`), `--to knowledge` (`{KNOWLEDGE_DIR}/`), `--to workflow-skill` (`.agents/skills/<name>/`), or exclusive `--target <dir>`. Omitting both refuses `skill-draft.destination-required`; an existing target requires `--force`. |
 
 ## Execution store retired for file-native runs
 
@@ -244,6 +263,8 @@ The frontend visual delivery chain returns to the default install and gains hard
 - **Verification flags:** `verify init` and `verify packet` accept `--surface <visual|behavioral|none>`; `verify init`, `verify packet`, and `verify record` accept `--fixture-file <abs-path>`; `verify packet` also accepts `--owner-waiver-receipt <OD-NNN|dec-...>` (with optional `--owner-decision-file`). Under the visual surface with a confirmed prototype, both prototype and CP renders are required (`verify.visual-captures-missing`); a fixture must be readable and tracked (`git ls-files`; a newly staged file passes; else `verify.fixture-not-tracked`); an in-slice prototype waiver needs an active Owner decision receipt (`verify.prototype-waiver-unattested`).
 - **Blind packets** carry deterministic `## Visual Captures` sections and a self-contained offline `visual-compare/index.html` comparison bundle.
 - **`mstar view`** renders native `Prototype vs CP` side-by-side and curtain comparisons with EN/ZH labels.
+- **Conditional design-system skill seeding:** `mstar harness init` seeds `.agents/skills/design-system/SKILL.md` only when `DESIGN.md` or `design-system/` exists (backend and CLI repositories receive no file). `mstar design-md init-skill [--project-dir <abs>] [--force]` seeds or refreshes that read-only, zero-CLI skill with `sync_commit` set to `HEAD` and refreshes only the interior of an existing root `AGENTS.md` `mstar:repo-skills` marker block (never `CLAUDE.md`).
+- **Design-system CSS checks:** `DESIGN.md` frontmatter `designSystem.generatedStylesheet` and `designSystem.consumerRoots` make `mstar lint --type design-md` resolve custom properties declared in the generated stylesheet (inheriting `:root` tokens into the dark theme), scan consumer files for dangling `var(--*)` and Tailwind `bg-(--*)`, and refuse missing, unreadable, or symlink-escaped stylesheet declarations with recovery text. `.mstarc` `[config] design_system_check=<cmd>` records a repo-owned check command that lint surfaces and never auto-executes.
 
 ## `mstar view` visual-compare fixes
 
