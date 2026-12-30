@@ -375,13 +375,15 @@ export function lintRepoSkills(
             fix: "Ensure git history is available (for example git fetch --unshallow) and rerun mstar lint --type repo-skills.",
           });
         } else if (sync.status === "stale") {
-          violations.push({
+          const warning: RepoSkillFinding = {
             ok: false,
-            severity: "medium",
+            severity: "low",
             code: "repo-skills.sync-commit-stale",
             message: `${sync.detail}: ${sync.driftedFiles.slice(0, 5).join(", ")}`,
-            fix: "Review the changed covered_paths, update SKILL.md guidance if needed, and bump sync_commit to HEAD.",
-          });
+            fix: "Review the changed covered_paths, update SKILL.md guidance if needed, and bump sync_commit to HEAD (non-blocking advisory).",
+          };
+          warnings.push(warning);
+          markers.push(`repo-skills.sync-commit-stale: ${warning.message}`);
         }
 
         const bodyIdx = body === "" ? content.length : content.lastIndexOf(body);

@@ -141,20 +141,39 @@ describe("lint --type decisions", () => {
     expect(codes).toContain("decisions.precedent-frontmatter");
   });
 
-  test("reports stale sync_commit drift and missing core files", async () => {
+  test("reports stale sync_commit drift as a non-blocking advisory and missing core files as hard", async () => {
     const repo = makeRepo();
     writeFiles(repo, coreFiles(git(repo, "rev-parse", "HEAD")));
     commitAll(repo, "seed decisions");
     writeFileSync(path.join(repo, "README.md"), "# Changed\n");
     commitAll(repo, "change covered readme");
     const stale = await runLint(repo, { type: "decisions" });
-    expect(stale.status).toBe("refused");
-    expect(codesOf(stale)).toContain("decisions.sync-commit-stale");
+    expect(stale.status).toBe("ok");
+    expect(stale.exitCode).toBe(0);
+    expect(codesOf(stale)).not.toContain("decisions.sync-commit-stale");
+    expect((payloadOf(stale).warnings ?? []).some((w) => w.code === "decisions.sync-commit-stale")).toBe(true);
+    expect(markersOf(stale).some((m) => m.includes("decisions.sync-commit-stale"))).toBe(true);
 
     rmSync(path.join(repo, ".agents", "decisions", "autonomy.md"));
     const missing = await runLint(repo, { type: "decisions" });
     expect(missing.status).toBe("refused");
+    expect(missing.exitCode).toBe(1);
     expect(codesOf(missing)).toContain("decisions.file-missing");
+  });
+
+  test("keeps missing and unreachable sync_commit as hard decisions violations", async () => {
+    const repo = makeRepo();
+    const sha = git(repo, "rev-parse", "HEAD");
+    const files = coreFiles(sha);
+    files[".agents/decisions/principles.md"] = `---\nkind: "principles"\ncovered_paths:\n  - "README.md"\n---\n\n# Principles\n\n## P1\n- Scope: tests.\n`;
+    files[".agents/decisions/autonomy.md"] = `---\nkind: "autonomy"\nsync_commit: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"\ncovered_paths:\n  - "README.md"\n---\n\n# Autonomy\n\n## L0\n\n## L1\n\n## Single-override revocation ledger\n`;
+    writeFiles(repo, files);
+    commitAll(repo, "seed invalid sync commits");
+    const result = await runLint(repo, { type: "decisions" });
+    expect(result.status).toBe("refused");
+    expect(result.exitCode).toBe(1);
+    expect(codesOf(result)).toContain("decisions.sync-commit-missing");
+    expect(codesOf(result)).toContain("decisions.sync-commit-invalid");
   });
 
   test("emits a non-blocking length advisory above 80 lines and refuses symlinked paths", async () => {

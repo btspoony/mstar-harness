@@ -207,13 +207,14 @@ function validateCommon(
           ),
         );
       } else if (drift.status === "stale") {
-        row.violations.push(
-          finding(
-            "decisions.sync-commit-stale",
-            `${sourceName}: ${drift.detail}: ${drift.driftedFiles.slice(0, 5).join(", ")}`,
-            `Review the changed covered_paths and bump sync_commit to HEAD in ${sourceName}.`,
-          ),
+        const warning = finding(
+          "decisions.sync-commit-stale",
+          `${sourceName}: ${drift.detail}: ${drift.driftedFiles.slice(0, 5).join(", ")}`,
+          `Review the changed covered_paths and bump sync_commit to HEAD in ${sourceName} (non-blocking advisory).`,
+          "low",
         );
+        warnings.push(warning);
+        row.markers.push(`decisions.sync-commit-stale: ${warning.message}`);
       }
     }
   }

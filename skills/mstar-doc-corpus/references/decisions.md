@@ -34,7 +34,7 @@ A page never duplicates another layer's body; cross-layer links are one-way poin
 - `autonomy.md` (`kind: "autonomy"`): `L0` mandatory-stop boundaries, `L1` opt-in reversible autonomy with Decision Log duties, and the single-override revocation ledger.
 - `precedents/yyyy-mm-dd-<slug>.md`: `status` (`active | superseded | archived`), `principles` (non-empty `P#` list), `subsystems` (string list), `reconsider_trigger` (non-empty string), `source_type` (`owner-decision | override | adr | pr-disagreement`), optional `sync_commit` and `covered_paths`.
 
-Core frontmatter carries `kind`, `sync_commit`, and `covered_paths` (string array). `sync_commit` pins the commit whose covered paths were reviewed; bump it when those paths drift. Never write local harness paths or process-only artifact references into the corpus; the validator rejects them.
+Core frontmatter carries `kind`, `sync_commit`, and `covered_paths` (string array). `sync_commit` pins the commit whose covered paths were reviewed; bump it when those paths drift. A valid `sync_commit` with drifted `covered_paths` reports a non-blocking `decisions.sync-commit-stale` advisory (exit 0); missing or unreachable `sync_commit` stays a hard violation. Never write local harness paths or process-only artifact references into the corpus; the validator rejects them.
 
 ## Fixed static router
 
