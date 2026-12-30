@@ -426,4 +426,56 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     expect(caught).toBeInstanceOf(VerificationError);
     expect((caught as VerificationError).code).toBe("verify.recovery-invalid");
   });
+
+  test("owner-waive receipt goal binding applies when the manifest prototype revision is N/A", () => {
+    const harness = makeTempDir("waiver-no-proto");
+    const planPath = writeText(
+      join(harness, "plans", "p-noproto.md"),
+      "---\nplan_id: p-noproto\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r2\n---\n\n## Goal Contract\n- G1: No proto\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
+    );
+    initVerification({ harnessRoot: harness, runId: "run-noproto", planId: "p-noproto", planFilePath: planPath, cwd: harness });
+    const manifestPath = join(harness, "evidence", "run-noproto", "p-noproto", "manifest.json");
+    const manifest = readManifestFile(manifestPath);
+    manifest.memos = [
+      {
+        memo_id: "memo-001",
+        status: "open",
+        cp: "CP1",
+        cp_sha: "sha-1",
+        attempt_id: "att-001",
+        verdict: "impl-drift",
+        memo_path: writeText(join(harness, "evidence", "run-noproto", "p-noproto", "steering", "memo-001.md"), "---\nmemo_id: memo-001\nstatus: open\n---\n"),
+        counterexample: null,
+        disposition: null,
+        recovery_cp_sha: null,
+        recovery_attempt_id: null,
+        recovery_note: null,
+        goal_contract_revision: "r1",
+        prototype_revision: "N/A",
+        created_at: "2026-01-01T00:00:00.000Z",
+        resolved_at: null,
+      },
+    ];
+    writeText(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    const decisionsPath = join(harness, "evidence", "run-noproto", "p-noproto", "owner-decisions.md");
+    writeText(
+      decisionsPath,
+      "# Owner Decisions\n\n## Owner decision\n\n```yaml\ndecision_id: \"dec-1\"\nreceipt_id: \"OD-001\"\naction: \"owner-waive\"\ndecision_key: \"steering:memo-001\"\ntarget_revision: \"r1\"\nbundle_id: \"evidence:run-noproto/p-noproto\"\ndecided_at: \"2026-01-01T00:00:00.000Z\"\n```\n\n",
+    );
+    let caught: unknown = null;
+    try {
+      resolveSteeringMemo({
+        harnessRoot: harness,
+        runId: "run-noproto",
+        planId: "p-noproto",
+        memoId: "memo-001",
+        disposition: "owner-waived",
+        reason: "stale goal approval",
+        ownerWaiverReceipt: "OD-001",
+        ownerDecisionFile: decisionsPath,
+      });
+    } catch (error) { caught = error; }
+    expect(caught).toBeInstanceOf(VerificationError);
+    expect((caught as VerificationError).code).toBe("verify.recovery-invalid");
+  });
 });

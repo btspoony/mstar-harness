@@ -1002,19 +1002,24 @@ function activeOwnerWaiverReceiptForMemo(args: {
     const key = record.decisionKey.trim();
     if (key !== `steering:${args.memoId}` && key !== args.memoId) continue;
     const target = record.targetRevision.trim();
-    if (args.prototypeRevision !== null && args.prototypeRevision !== "" && target !== "" && target !== "N/A") {
+    if (target !== "" && target !== "N/A") {
       const goalKnown =
         args.goalContractRevision !== null &&
         args.goalContractRevision !== "" &&
         args.goalContractRevision !== "N/A" &&
         args.goalContractRevision !== "ad-hoc";
+      const protoKnown = args.prototypeRevision !== null && args.prototypeRevision !== "";
       if (target.includes("+")) {
-        if (goalKnown) {
+        if (goalKnown && protoKnown) {
           if (target !== `${args.goalContractRevision}+${args.prototypeRevision}`) continue;
-        } else if (!target.endsWith(`+${args.prototypeRevision}`)) {
-          continue;
+        } else if (goalKnown) {
+          if (target !== args.goalContractRevision && !target.startsWith(`${args.goalContractRevision}+`)) continue;
+        } else if (protoKnown) {
+          if (!target.endsWith(`+${args.prototypeRevision}`)) continue;
         }
-      } else if (target !== args.prototypeRevision) {
+      } else if (protoKnown && target !== args.prototypeRevision) {
+        if (!(goalKnown && target === args.goalContractRevision)) continue;
+      } else if (!protoKnown && goalKnown && target !== args.goalContractRevision) {
         continue;
       }
     }
