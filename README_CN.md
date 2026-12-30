@@ -110,7 +110,7 @@ Morning Star 是一款面向已支持 AI 编程工具的确定性多代理交付
 | --- | --- | --- |
 | `orche` | `orche` skill | 面向 Owner：产出 Wish Report，拉起并巡检并行的 `pm` / `mgr` / `drt` 轨道，汇总进度与证据，针对已确认偏移进行纠偏，中继有界消息，并在确定性门禁全部通过且获得显式 Owner 委托时签发 PR 合并放行。 |
 | `mgr` | `mgr` skill | 面向独立验证的持久多 `drt` 编排：异步 shadow 验证、多席位 codebase/PR 审计、多场景 E2E 与跨仓调研。 |
-| `pm`（入口：`pm`、`pm-iteration`） | `pm` 或 `pm-iteration` skill（full 层级） | 软件交付生命周期：Prepare、Goal Contract、worktree 隔离、结构化执行派发、`Review-Once` 验证、PM Acceptance、分层 PR 交付、文件原生 `mstar run` 账本与 Run Close Out，并唯一负责 Done 签核。 |
+| `pm`（入口：`pm`、`pm-iteration`） | `pm` 或 `pm-iteration` skill | 软件交付生命周期：Prepare、Goal Contract、worktree 隔离、结构化执行派发、`Review-Once` 验证、PM Acceptance、分层 PR 交付、文件原生 `mstar run` 账本与 Run Close Out，并唯一负责 Done 签核。 |
 | `drt` | `drt` skill | 单席位执行单个有界单元，止于报告、`AC \| Evidence \| Result` 表或已授权的验证报告。 |
 
 ### 交付 lead 入口

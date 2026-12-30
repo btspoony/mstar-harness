@@ -30,6 +30,7 @@ function copyTree(label: string, from: string, to: string) {
   fs.cpSync(from, to, { recursive: true });
 }
 
+fs.rmSync(path.join(packageRoot, "skills-full"), { recursive: true, force: true });
 copyTree("skills", sourceSkills, path.join(packageRoot, "skills"));
 copyTree("commands", sourceCommands, path.join(packageRoot, "commands"));
 copyTree("agents", sourceAgents, path.join(packageRoot, "agents"));

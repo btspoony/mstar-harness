@@ -41,6 +41,7 @@ export function mergeTree(label: string, from: string, to: string) {
 // runs under `import.meta.main`, so tests can import this module side-effect
 // free (same seam as the packages/dsh bundle-assets script).
 if (import.meta.main) {
+  fs.rmSync(path.join(packageRoot, "harness-skills-full"), { recursive: true, force: true });
   copyTree("skills", sourceSkills, destSkills);
   copyTree("agents", sourceAgents, destAgents);
   // The single primary overlay (`mode: primary` orchestrator.md) is OpenCode-only —
