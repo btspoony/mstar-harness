@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { resolveSteeringMemo, type MemoDisposition } from "@mstar-harness/engine/run";
 import {
@@ -617,6 +617,19 @@ function refuse(
   return { ok: false, refusal: { status, code, path, reason, recovery } };
 }
 
+function assertOwnerDecisionReceiptWritable(bundleDir: string): void {
+  const decisionsPath = join(bundleDir, "owner-decisions.md");
+  if (!existsSync(decisionsPath)) {
+    accessSync(bundleDir, constants.W_OK);
+    return;
+  }
+  const stats = lstatSync(decisionsPath);
+  if (stats.isSymbolicLink() || !stats.isFile()) {
+    throw new Error(`${decisionsPath} is not a regular owner-decisions.md file`);
+  }
+  accessSync(decisionsPath, constants.W_OK);
+}
+
 function stringField(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
@@ -831,6 +844,7 @@ export function appendDecision(
     "Inspect verification state with mstar verify status --run <id> --plan <plan-id>, then rerun mstar view decide --bundle <id> --key steering:<memo-id> --revision <targetRevision> --action <action>.";
   if (steeringTarget !== null && steeringDisposition !== "owner-waived") {
     try {
+      assertOwnerDecisionReceiptWritable(packet.bundleDir);
       resolveForTarget();
     } catch (error) {
       return refuse(

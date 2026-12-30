@@ -1,0 +1,84 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { bootstrapVerification } from "../src/domains/run/verification.js";
+
+const REPO_ROOT = resolve(import.meta.dir, "../../..");
+const CLI_BUNDLE = join(REPO_ROOT, "packages/cli/dist/mstar-harness.js");
+const NODE_BIN = process.env.MSTAR_TEST_NODE_BIN ?? "node";
+const TEMP_DIRS: string[] = [];
+
+afterEach(() => {
+  while (TEMP_DIRS.length > 0) rmSync(TEMP_DIRS.pop()!, { recursive: true, force: true });
+});
+
+function makeTempDir(label: string): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), `mstar-verify-doctor-glob-${label}-`)));
+  TEMP_DIRS.push(dir);
+  return dir;
+}
+
+function git(cwd: string, ...args: string[]): void {
+  execFileSync(
+    "git",
+    ["-c", "user.email=test@example.com", "-c", "user.name=Test", "-c", "commit.gpgsign=false", ...args],
+    { cwd, stdio: "ignore" },
+  );
+}
+
+function setSkillCoveredPaths(skillPath: string, paths: readonly string[]): void {
+  const content = readFileSync(skillPath, "utf8");
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(content);
+  if (match === null) throw new Error(`Expected opening frontmatter in ${skillPath}`);
+  const lines = match[1]!.split("\n");
+  const kept: string[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i]!.startsWith("covered_paths:")) {
+      while (i + 1 < lines.length && /^[ \t]/.test(lines[i + 1]!)) i += 1;
+      continue;
+    }
+    kept.push(lines[i]!);
+  }
+  kept.push("covered_paths:", ...paths.map((entry) => `  - "${entry}"`));
+  writeFileSync(skillPath, `---\n${kept.join("\n")}\n---\n${content.slice(match[0].length)}`, "utf8");
+}
+
+describe("verify doctor covered-path globs under the Node CLI", () => {
+  test("accepts a matching src/**/*.ts covered_paths glob", () => {
+    const root = makeTempDir("project");
+    const home = makeTempDir("home");
+    const harness = join(root, ".mstar");
+    git(root, "init", "-q", "-b", "main");
+    mkdirSync(join(root, "src", "nested"), { recursive: true });
+    writeFileSync(join(root, "src", "nested", "app.ts"), "export const value = 1;\n");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "initial");
+    const boot = bootstrapVerification({ harnessRoot: harness, projectDir: root, app: "demo-app" });
+    setSkillCoveredPaths(join(boot.target_dir, "SKILL.md"), ["src/**/*.ts"]);
+
+    const env: Record<string, string | undefined> = { ...process.env, HOME: home, USERPROFILE: home };
+    env.MSTAR_LEAF_SEAT = undefined;
+    env.DSH_MSTAR_LEAF_SEAT = undefined;
+    const proc = spawnSync(
+      NODE_BIN,
+      [CLI_BUNDLE, "verify", "doctor", "--project-dir", root, "--app", "demo-app", "--harness", harness],
+      { cwd: root, env, encoding: "utf8", timeout: 30_000 },
+    );
+    expect(proc.stderr).toBe("");
+    const stdout = proc.stdout ?? "";
+    let envelope: { status?: string; code?: string; data?: { checks?: Array<{ id?: string; ok?: boolean; detail?: string }> } };
+    try {
+      envelope = JSON.parse(stdout) as typeof envelope;
+    } catch (error) {
+      throw new Error(`expected JSON envelope on stdout: ${stdout}\n${String(error)}`);
+    }
+    expect(proc.status).toBe(0);
+    expect(envelope.status).toBe("ok");
+    const checks = envelope.data?.checks ?? [];
+    const covered = checks.find((check) => check.id === "covered-paths");
+    expect(covered).toMatchObject({ id: "covered-paths", ok: true });
+    expect(checks.some((check) => check.id === "covered-paths-missing" && check.ok === false)).toBe(false);
+  });
+});

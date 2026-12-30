@@ -73,8 +73,9 @@ function openVerificationMemos(harnessDir: string, runId: string): RunStatus["ve
         const memo = entry as Record<string, unknown>;
         if (memo.status !== "open") continue;
         const memoId = typeof memo.memo_id === "string" ? memo.memo_id : "";
-        if (seen.has(memoId)) continue;
-        seen.add(memoId);
+        const scopeKey = `${manifestPath}\u0000${memoId}`;
+        if (seen.has(scopeKey)) continue;
+        seen.add(scopeKey);
         openMemos.push({
           memoId,
           cp: typeof memo.cp === "string" ? memo.cp : "",
@@ -85,9 +86,10 @@ function openVerificationMemos(harnessDir: string, runId: string): RunStatus["ve
       }
     } catch {}
   }
+  const seenScan = new Set<string>();
   for (const memoId of scanRunOpenSteeringMemos(harnessDir, runId)) {
-    if (seen.has(memoId)) continue;
-    seen.add(memoId);
+    if (seenScan.has(memoId) || openMemos.some((memo) => memo.memoId === memoId)) continue;
+    seenScan.add(memoId);
     openMemos.push({ memoId, cp: "", cpSha: "", verdict: "", memoPath: "" });
   }
   return { manifestPath: manifestPaths[0] ?? fallbackPath, present: manifestPaths.length > 0, openMemos };

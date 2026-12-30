@@ -108,26 +108,29 @@ function resolveGitMainRoot(checkoutRoot: string): string | null {
   const match = /^gitdir:\s*(.+)$/m.exec(text);
   if (match === null) return null;
   const gitDir = resolve(checkoutRoot, match[1]!.trim());
-  if (basename(dirname(gitDir)) !== ".git") return null;
-  const mainRoot = dirname(dirname(gitDir));
+  let commonDir = gitDir;
+  try {
+    const commonText = readFileSync(join(gitDir, "commondir"), "utf8").trim();
+    if (commonText !== "") commonDir = resolve(gitDir, commonText);
+  } catch {}
+  if (basename(commonDir) !== ".git") return null;
+  const mainRoot = dirname(commonDir);
   return existsSync(join(mainRoot, ".git")) ? mainRoot : null;
 }
 
 function resolveTamperLockAnchor(targetLanded: string): TamperLockAnchor {
   let dir = dirname(targetLanded);
   let checkoutRoot: string | null = null;
-  let manifestRoot: string | null = null;
+  let nearestManifestRoot: string | null = null;
   for (;;) {
-    if (manifestRoot === null && existsSync(join(dir, ".mstar", "locked-paths.json"))) manifestRoot = dir;
+    if (nearestManifestRoot === null && existsSync(join(dir, ".mstar", "locked-paths.json"))) nearestManifestRoot = dir;
     if (checkoutRoot === null && existsSync(join(dir, ".git"))) checkoutRoot = dir;
-    if (manifestRoot !== null && checkoutRoot !== null) break;
     const parent = dirname(dir);
     if (parent === dir) break;
     dir = parent;
   }
   if (checkoutRoot !== null) {
-    const checkoutManifest = manifestRoot === checkoutRoot ? checkoutRoot : null;
-    if (checkoutManifest !== null) {
+    if (existsSync(join(checkoutRoot, ".mstar", "locked-paths.json"))) {
       return { checkoutRoot, manifestRoot: checkoutRoot, lockRoots: [checkoutRoot] };
     }
     const mainRoot = resolveGitMainRoot(checkoutRoot);
@@ -138,13 +141,13 @@ function resolveTamperLockAnchor(targetLanded: string): TamperLockAnchor {
     if (mainManifest !== null) {
       return { checkoutRoot, manifestRoot: mainManifest, lockRoots: [checkoutRoot, mainManifest] };
     }
-    if (manifestRoot !== null) {
-      return { checkoutRoot, manifestRoot, lockRoots: [manifestRoot] };
+    if (nearestManifestRoot !== null) {
+      return { checkoutRoot, manifestRoot: nearestManifestRoot, lockRoots: [nearestManifestRoot] };
     }
     return { checkoutRoot, manifestRoot: null, lockRoots: [] };
   }
-  if (manifestRoot !== null) {
-    return { checkoutRoot: manifestRoot, manifestRoot, lockRoots: [manifestRoot] };
+  if (nearestManifestRoot !== null) {
+    return { checkoutRoot: nearestManifestRoot, manifestRoot: nearestManifestRoot, lockRoots: [nearestManifestRoot] };
   }
   return { checkoutRoot: null, manifestRoot: null, lockRoots: [] };
 }

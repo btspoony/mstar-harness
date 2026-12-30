@@ -1723,12 +1723,22 @@ function hasCanonicalPacketProvenance(content: string): boolean {
   return CANONICAL_PACKET_METADATA_MARKERS.every((marker) => content.includes(marker));
 }
 
-function parsePacketHeaderMetadata(content: string): { runId: string | null; planId: string | null; cp: string | null } {
+type PacketHeaderMetadata = {
+  runId: string | null;
+  planId: string | null;
+  cp: string | null;
+  goalContractRevision: string | null;
+  prototypeRevision: string | null;
+};
+
+function parsePacketHeaderMetadata(content: string): PacketHeaderMetadata {
   const header = content.split(/\r?\n##\s+/, 1)[0] ?? "";
   return {
     runId: parseHeaderField(header, "run_id"),
     planId: parseHeaderField(header, "plan_id"),
     cp: parseHeaderField(header, "cp"),
+    goalContractRevision: parseHeaderField(header, "goal_contract_revision"),
+    prototypeRevision: parseHeaderField(header, "prototype_revision"),
   };
 }
 
@@ -3208,6 +3218,8 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
   }
   const trimmedPacketPath = input.packetPath?.trim() ?? "";
   let packetPath: string | null = null;
+  let packetMeta: PacketHeaderMetadata | null = null;
+  const packetRecovery = `Regenerate the blind packet with mstar verify packet --run ${input.runId} --cp ${cp} --observation <abs-path> (or --observation-text <text>), then retry mstar verify record --run ${input.runId} --cp ${cp} --verdict ${input.verdict} --packet <packet-path>.`;
   if (trimmedPacketPath !== "") {
     packetPath = assertPathInsideDir(
       resolve(trimmedPacketPath),
@@ -3217,7 +3229,6 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       "packets_dir",
     );
     ensureReadableFile(packetPath, "packetPath");
-    const packetRecovery = `Regenerate the blind packet with mstar verify packet --run ${input.runId} --cp ${cp} --observation <abs-path> (or --observation-text <text>), then retry mstar verify record --run ${input.runId} --cp ${cp} --verdict ${input.verdict} --packet <packet-path>.`;
     const inspectedPacket = inspectObservationFile(packetPath, "packetPath", sddCtx, true);
     if (!hasCanonicalPacketProvenance(inspectedPacket.content)) {
       throw new VerificationError(
@@ -3226,7 +3237,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         { field: "packetPath", path: packetPath, recovery: packetRecovery },
       );
     }
-    const packetMeta = parsePacketHeaderMetadata(inspectedPacket.content);
+    packetMeta = parsePacketHeaderMetadata(inspectedPacket.content);
     const requestedPlanId = input.planId?.trim() ?? "";
     const packetTargetMatches =
       packetMeta.runId !== null &&
@@ -3393,6 +3404,24 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       }
       if (fixtureFile !== undefined) {
         manifest.fixture_file = fixtureFile;
+      }
+    }
+
+    if (packetMeta !== null) {
+      const goalRevisionMismatch = packetMeta.goalContractRevision !== manifest.goal_contract_revision;
+      const prototypeRevisionMismatch = packetMeta.prototypeRevision !== manifest.prototype_revision;
+      if (goalRevisionMismatch || prototypeRevisionMismatch) {
+        const message =
+          `Packet revision header does not match the current verification manifest (packet goal_contract_revision=${packetMeta.goalContractRevision ?? "missing"}, prototype_revision=${packetMeta.prototypeRevision ?? "missing"}; manifest goal_contract_revision=${manifest.goal_contract_revision}, prototype_revision=${manifest.prototype_revision}). Regenerate the packet at the current revisions. ${packetRecovery}`;
+        throw new VerificationError("verify.packet-contaminated", message, {
+          field: "packetPath",
+          path: packetPath,
+          packet_goal_contract_revision: packetMeta.goalContractRevision,
+          packet_prototype_revision: packetMeta.prototypeRevision,
+          manifest_goal_contract_revision: manifest.goal_contract_revision,
+          manifest_prototype_revision: manifest.prototype_revision,
+          recovery: packetRecovery,
+        });
       }
     }
 

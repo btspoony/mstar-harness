@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, type Dirent } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "../../kernel/document-frontmatter.js";
 import { gitOutput } from "../../kernel/git-probe.js";
@@ -392,18 +392,74 @@ function parseCoveredPathsFromSkillMd(content: string, sourcePath: string): { pa
   return { paths, error: null };
 }
 
+const GLOB_LITERAL_SPECIALS = "\\^$.*+?()[]{}|";
+
+function escapeGlobLiteral(char: string): string {
+  return GLOB_LITERAL_SPECIALS.includes(char) ? `\\${char}` : char;
+}
+
+function coveredPathGlobRegExp(pattern: string): RegExp {
+  let source = "^";
+  for (let i = 0; i < pattern.length; i += 1) {
+    const char = pattern[i]!;
+    if (char === "*") {
+      if (pattern[i + 1] === "*") {
+        if (pattern[i + 2] === "/") {
+          source += "(?:.*/)?";
+          i += 2;
+        } else {
+          source += ".*";
+          i += 1;
+        }
+      } else {
+        source += "[^/]*";
+      }
+      continue;
+    }
+    if (char === "?") {
+      source += "[^/]";
+      continue;
+    }
+    if (char === "[") {
+      const close = pattern.indexOf("]", i + 1);
+      if (close > i + 1) {
+        const body = pattern.slice(i + 1, close).replace(/^!/, "^");
+        source += `[${body}]`;
+        i = close;
+        continue;
+      }
+    }
+    source += escapeGlobLiteral(char);
+  }
+  return new RegExp(`${source}$`);
+}
+
+function walkGlobMatches(dir: string, relPrefix: string, regex: RegExp): boolean {
+  let entries: Dirent[];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const entry of entries) {
+    const rel = relPrefix === "" ? entry.name : `${relPrefix}/${entry.name}`;
+    if (regex.test(rel)) return true;
+    if (entry.isDirectory() && walkGlobMatches(join(dir, entry.name), rel, regex)) return true;
+  }
+  return false;
+}
+
 function coveredPathExists(projectDir: string, coveredPath: string): boolean {
   const normalized = normalizeCoveredPath(coveredPath);
   if (normalized === "") return true;
   if (!/[*?\[]/.test(normalized)) return existsSync(join(projectDir, normalized));
-  try {
-    for (const match of new Bun.Glob(normalized).scanSync({ cwd: projectDir, onlyFiles: false, dot: true })) {
-      if (match !== "") return true;
-    }
-  } catch {
-    return false;
-  }
-  return false;
+  const wildcardIndex = normalized.search(/[*?\[]/);
+  const staticHead = normalized.slice(0, wildcardIndex);
+  const staticSlash = staticHead.lastIndexOf("/");
+  const baseRel = staticSlash === -1 ? "" : staticHead.slice(0, staticSlash);
+  const baseDir = baseRel === "" ? projectDir : join(projectDir, baseRel);
+  if (!existsSync(baseDir)) return false;
+  return walkGlobMatches(baseDir, baseRel, coveredPathGlobRegExp(normalized));
 }
 
 function unionCoveredPaths(groups: readonly (readonly string[])[]): string[] {

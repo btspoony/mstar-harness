@@ -538,6 +538,17 @@ async function executeDecide(input: DecideInput, context: InvocationContext): Pr
   if (context.signal.aborted) return cancelled(DECIDE_ID);
   const parsed = decideInputSchema.safeParse(input);
   if (!parsed.success) return invalidInput(DECIDE_ID, parsed.error, input);
+  // reachability: manual — the action-word scanner reads `--bundle <id>` as a second command; view-decide-seat.test.ts pins the executable recovery.
+  if (context.leafSeat === true || process.env.MSTAR_LEAF_SEAT === "1" || process.env.DSH_MSTAR_LEAF_SEAT === "1") {
+    return refusalEnvelope({
+      command: DECIDE_ID,
+      status: "refused",
+      code: "view.leaf-seat-forbidden",
+      exitCode: 1,
+      message: "Leaf-seat sessions cannot run view.decide: Owner decision receipts and Steering Memo resolution require the coordinator seat.",
+      recovery: "Run mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action> from the non-leaf coordinator/PM session.",
+    });
+  }
   const root = resolveHarnessFor(DECIDE_ID, parsed.data.harness, context);
   if (!root.ok) return root.envelope;
 

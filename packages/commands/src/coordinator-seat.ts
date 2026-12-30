@@ -56,6 +56,7 @@ const SEAT_FAMILIES: readonly string[] = [];
 const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
   verify: ["resolve-memo", "unlock-tests"],
   run: ["archive"],
+  view: ["decide"],
 };
 
 /**
