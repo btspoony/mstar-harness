@@ -213,18 +213,38 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     const harness = join(root, ".mstar");
     git(root, "init", "-q", "-b", "main");
     writeText(join(root, "src", "app.ts"), "export const v = 1;\n");
+    writeText(join(root, "lib", "feature.ts"), "export const feature = 1;\n");
     git(root, "add", "-A");
     git(root, "commit", "-q", "-m", "initial");
     const boot = bootstrapVerification({ harnessRoot: harness, projectDir: root, app: "sample" });
     const skillPath = join(boot.target_dir, "SKILL.md");
-    writeText(skillPath, readFileSync(skillPath, "utf8").replace(/sync_commit: ([^\n]+)/, 'sync_commit: $1\ncovered_paths:\n  - "src/"'));
+    writeText(skillPath, readFileSync(skillPath, "utf8").replace(/sync_commit: ([^\n]+)/, 'sync_commit: $1\ncovered_paths:\n  - "lib/"'));
     writeText(join(root, "src", "app.ts"), "export const v = 2;\n");
+    writeText(join(root, "lib", "feature.ts"), "export const feature = 2;\n");
     git(root, "add", "-A");
-    git(root, "commit", "-q", "-m", "update app");
+    git(root, "commit", "-q", "-m", "update app and feature");
     const drifted = doctorVerification({ harnessRoot: harness, projectDir: root, app: "sample" });
-    expect(drifted).toMatchObject({ ok: false, drifted_files: ["src/app.ts"] });
+    expect(drifted).toMatchObject({ ok: false });
+    expect(drifted.drifted_files).toEqual(expect.arrayContaining(["lib/feature.ts", "src/app.ts"]));
     expect(drifted.checks.find((c) => c.id === "drift")?.ok).toBe(false);
     expect(doctorVerification({ harnessRoot: harness, projectDir: root, app: "sample", coveredPaths: ["docs/"] })).toMatchObject({ ok: true, drifted_files: [] });
+  });
+
+  test("doctorVerification surfaces unparseable SKILL.md frontmatter instead of silently narrowing drift scope", () => {
+    const root = realpathSync(makeTempDir("doctor-bad-frontmatter"));
+    const harness = join(root, ".mstar");
+    git(root, "init", "-q", "-b", "main");
+    writeText(join(root, "src", "app.ts"), "export const v = 1;\n");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "initial");
+    const boot = bootstrapVerification({ harnessRoot: harness, projectDir: root, app: "sample" });
+    const skillPath = join(boot.target_dir, "SKILL.md");
+    const skillText = readFileSync(skillPath, "utf8");
+    writeText(skillPath, skillText.replace(/^---\n/, "---\ncovered_paths: [unclosed\n"));
+    const result = doctorVerification({ harnessRoot: harness, projectDir: root, app: "sample" });
+    expect(result.ok).toBe(false);
+    expect(result.checks.find((c) => c.id === "skill-frontmatter")?.ok).toBe(false);
+    expect(result.warnings.some((warning) => warning.includes("frontmatter could not be parsed"))).toBe(true);
   });
 
   test("plan-backed manifest keeps pinned prototype_revision conflict guard", () => {

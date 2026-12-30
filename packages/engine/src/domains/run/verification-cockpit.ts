@@ -218,20 +218,22 @@ export type DoctorVerificationResult = {
   next: string[][];
 };
 
-function parseCoveredPathsFromSkillMd(content: string, sourcePath: string): string[] {
+function parseCoveredPathsFromSkillMd(content: string, sourcePath: string): { paths: string[]; error: string | null } {
+  const { frontmatter, fenced } = extractFrontmatterAndBody(content);
+  if (!fenced || frontmatter.trim() === "") return { paths: [], error: null };
+  let parsed: Record<string, unknown>;
   try {
-    const { frontmatter, fenced } = extractFrontmatterAndBody(content);
-    if (!fenced || frontmatter.trim() === "") return [];
-    const parsed = parseDocumentFrontmatter(frontmatter, sourcePath);
-    const raw = parsed.covered_paths;
-    if (!Array.isArray(raw)) return [];
-    return raw
-      .filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
-      .map(normalizeCoveredPath)
-      .filter((entry) => entry !== "");
-  } catch {
-    return [];
+    parsed = parseDocumentFrontmatter(frontmatter, sourcePath);
+  } catch (error) {
+    return { paths: [], error: error instanceof Error ? error.message : String(error) };
   }
+  const raw = parsed.covered_paths;
+  if (!Array.isArray(raw)) return { paths: [], error: null };
+  const paths = raw
+    .filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+    .map(normalizeCoveredPath)
+    .filter((entry) => entry !== "");
+  return { paths, error: null };
 }
 
 function unionCoveredPaths(groups: readonly (readonly string[])[]): string[] {
@@ -359,11 +361,20 @@ export function doctorVerification(input: DoctorVerificationInput): DoctorVerifi
   if (hasSkillMd) {
     const skillMdContent = readFileSync(skillMdPath, "utf8");
     syncCommit = extractSyncCommit(skillMdContent);
+    const skillCovered = parseCoveredPathsFromSkillMd(skillMdContent, skillMdPath);
+    if (skillCovered.error !== null) {
+      checks.push({
+        id: "skill-frontmatter",
+        ok: false,
+        detail: `SKILL.md frontmatter could not be parsed: ${skillCovered.error}`,
+      });
+      warnings.push("SKILL.md frontmatter could not be parsed; covered_paths from SKILL.md were ignored. Fix the frontmatter and rerun mstar verify doctor.");
+    }
     const scope =
       input.coveredPaths !== undefined
         ? input.coveredPaths.map(normalizeCoveredPath).filter((p) => p !== "")
         : unionCoveredPaths([
-            parseCoveredPathsFromSkillMd(skillMdContent, skillMdPath),
+            skillCovered.paths,
             parseCoveredPathsFromFeaturesReadme(featuresReadmePath),
           ]);
     const drift = resolveSyncCommitDrift(projectDir, syncCommit, scope, headSha);

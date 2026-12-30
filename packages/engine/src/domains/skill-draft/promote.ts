@@ -348,7 +348,7 @@ function alignTargetUnderAnchor(target: string, anchorRoot: string): { root: str
   const canonical = canonicalAnchorRoot(anchorRoot);
   if (canonical !== anchorRoot && isAtOrBelow(target, canonical)) return { root: canonical, target };
   const segments = target.split(sep);
-  for (let index = segments.length - 1; index >= 1; index -= 1) {
+  for (let index = 1; index < segments.length; index += 1) {
     const prefix = segments.slice(0, index).join(sep) || sep;
     try {
       if (realpathSync(prefix) === canonical) {

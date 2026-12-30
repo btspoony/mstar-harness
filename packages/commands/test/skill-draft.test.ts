@@ -929,6 +929,20 @@ describe("skill-draft.promote", () => {
     expect(promoted.targetDir).toBe(aliasedTarget);
     expect(existsSync(path.join(repo, ".agents", "skills", "symlink-parent-draft", "SKILL.md"))).toBe(true);
   });
+
+  test("refuses a repository-local symlink that loops back to the repository root through an alias", async () => {
+    const headings = ["Load Order", "Workflow", "Decision Rules", "Evidence", "References"];
+    const draft = path.join(tempRoot, "drafts", "loop-draft");
+    writeText(path.join(draft, "SKILL.md"), draftWith(headings).replace("name: handcrafted-draft", "name: loop-draft"));
+    mkdirSync(path.join(repo, ".agents"), { recursive: true });
+    symlinkSync(repo, path.join(repo, ".agents", "back"));
+    const aliasRoot = path.join(tempRoot, "alias-loop");
+    symlinkSync(tempRoot, aliasRoot);
+    const target = path.join(aliasRoot, "repo", ".agents", "back", ".agents", "skills", "loop-draft");
+    const refused = refusalOf(await executeCommand("skill-draft.promote", { draft, target }, context()));
+    expect(refused).toMatchObject({ status: "refused", code: "skill-draft.target-invalid" });
+    expect(existsSync(path.join(repo, ".agents", "skills", "loop-draft"))).toBe(false);
+  });
 });
 
 describe("skill-draft gate refusals", () => {

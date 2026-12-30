@@ -48,7 +48,7 @@ export const TOPIC_SKILLS = [
 /** Complete bundled skill catalog reported by `mstar setup`. */
 export const SKILL_CATALOG = [...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS, ...TOPIC_SKILLS] as const;
 
-export function isSkillLevel(value: string): value is SkillLevel {
+export function isSkillLevel(value: string): boolean {
   const normalized = value.trim().toLowerCase();
   return normalized === "core" || normalized === "full";
 }

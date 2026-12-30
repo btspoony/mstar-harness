@@ -61,7 +61,7 @@ function alignDecisionsPath(root: string, target: string): { root: string; targe
   if (isAtOrBelow(absTarget, canonicalRoot)) return { root: canonicalRoot, target: absTarget };
   if (isAtOrBelow(absTarget, root)) return { root, target: absTarget };
   const segments = absTarget.split(sep);
-  for (let index = segments.length - 1; index >= 1; index -= 1) {
+  for (let index = 1; index < segments.length; index += 1) {
     const prefix = segments.slice(0, index).join(sep) || sep;
     try {
       if (realpathSync(prefix) === canonicalRoot) {
