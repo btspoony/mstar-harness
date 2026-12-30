@@ -1,6 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { applyEnforcement, type ValidationResult } from "../../kernel/core.js";
 import {
+  MAX_STATUS_CONTENT_LENGTH,
   harnessDocKindOfTarget,
   validateStatusWriteDoc,
   type HarnessDocKind,
@@ -12,9 +14,12 @@ import {
   SymlinkResolutionError,
 } from "./host-gate-paths.js";
 import { resolveRepoEnforcement } from "./harness-status.js";
+import { validateLockedPathsManifestObject } from "./verification-lock.js";
 
 export const STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
 export const VERIFICATION_STATE_PROTECTED_CODE = "write.verification-state-protected";
+export const TAMPER_LOCK_CODE = "write.tamper-lock";
+export const TAMPER_LOCK_MANIFEST_INVALID_CODE = "write.tamper-lock.manifest-invalid";
 export type HostWriteGateDependencies = Readonly<Record<string, never>>;
 
 export type HostWriteGateTarget = Readonly<{
@@ -49,8 +54,236 @@ export type HostWriteGateDecision =
 
 type GatedDocument = { harnessDir: string; kind: HarnessDocKind };
 
-function refusal(code: string, message: string): ValidationResult {
-  return { ok: false, severity: "high", code, message };
+function refusal(code: string, message: string, fix?: string): ValidationResult {
+  return { ok: false, severity: "high", code, message, ...(fix === undefined ? {} : { fix }) };
+}
+
+type TamperLockEntry = Readonly<{ matchKey: string; dirPrefix: string | null; reason: string }>;
+
+type TamperLockManifest =
+  | Readonly<{ kind: "absent" }>
+  | Readonly<{ kind: "invalid"; detail: string }>
+  | Readonly<{ kind: "valid"; paths: readonly string[]; reason: string; unlocked: readonly string[] }>;
+
+type TamperLockAnchor = Readonly<{
+  checkoutRoot: string | null;
+  manifestRoot: string | null;
+  lockRoots: readonly string[];
+}>;
+
+const CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32";
+
+function comparisonKey(path: string): string {
+  return CASE_INSENSITIVE_FS ? path.toLowerCase() : path;
+}
+
+function tamperLockRecovery(displayPath: string): string {
+  return `mstar verify unlock-tests --paths ${displayPath} --reason "<why>"`;
+}
+
+function isExistingDirectory(filePath: string): boolean {
+  try {
+    return statSync(filePath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function resolveGitMainRoot(checkoutRoot: string): string | null {
+  const dotGit = join(checkoutRoot, ".git");
+  let stats;
+  try {
+    stats = lstatSync(dotGit);
+  } catch {
+    return null;
+  }
+  if (stats.isDirectory()) return checkoutRoot;
+  if (!stats.isFile()) return null;
+  let text: string;
+  try {
+    text = readFileSync(dotGit, "utf8");
+  } catch {
+    return null;
+  }
+  const match = /^gitdir:\s*(.+)$/m.exec(text);
+  if (match === null) return null;
+  const gitDir = resolve(checkoutRoot, match[1]!.trim());
+  if (basename(dirname(gitDir)) !== ".git") return null;
+  const mainRoot = dirname(dirname(gitDir));
+  return existsSync(join(mainRoot, ".git")) ? mainRoot : null;
+}
+
+function resolveTamperLockAnchor(targetLanded: string): TamperLockAnchor {
+  let dir = dirname(targetLanded);
+  let checkoutRoot: string | null = null;
+  let manifestRoot: string | null = null;
+  for (;;) {
+    if (manifestRoot === null && existsSync(join(dir, ".mstar", "locked-paths.json"))) manifestRoot = dir;
+    if (checkoutRoot === null && existsSync(join(dir, ".git"))) checkoutRoot = dir;
+    if (manifestRoot !== null && checkoutRoot !== null) break;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  if (checkoutRoot !== null) {
+    const checkoutManifest = manifestRoot === checkoutRoot ? checkoutRoot : null;
+    if (checkoutManifest !== null) {
+      return { checkoutRoot, manifestRoot: checkoutRoot, lockRoots: [checkoutRoot] };
+    }
+    const mainRoot = resolveGitMainRoot(checkoutRoot);
+    const mainManifest =
+      mainRoot !== null && mainRoot !== checkoutRoot && existsSync(join(mainRoot, ".mstar", "locked-paths.json"))
+        ? mainRoot
+        : null;
+    if (mainManifest !== null) {
+      return { checkoutRoot, manifestRoot: mainManifest, lockRoots: [checkoutRoot, mainManifest] };
+    }
+    if (manifestRoot !== null) {
+      return { checkoutRoot, manifestRoot, lockRoots: [manifestRoot] };
+    }
+    return { checkoutRoot, manifestRoot: null, lockRoots: [] };
+  }
+  if (manifestRoot !== null) {
+    return { checkoutRoot: manifestRoot, manifestRoot, lockRoots: [manifestRoot] };
+  }
+  return { checkoutRoot: null, manifestRoot: null, lockRoots: [] };
+}
+
+function readTamperLockManifest(manifestRoot: string | null): TamperLockManifest {
+  if (manifestRoot === null) return { kind: "absent" };
+  const manifestPath = join(manifestRoot, ".mstar", "locked-paths.json");
+  let stats;
+  try {
+    stats = statSync(manifestPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "absent" };
+    return { kind: "invalid", detail: error instanceof Error ? error.message : String(error) };
+  }
+  if (!stats.isFile()) return { kind: "invalid", detail: "manifest path is not a regular file" };
+  if (stats.size > MAX_STATUS_CONTENT_LENGTH) {
+    return { kind: "invalid", detail: `manifest exceeds ${MAX_STATUS_CONTENT_LENGTH}-byte size limit` };
+  }
+  let rawText: string;
+  try {
+    rawText = readFileSync(manifestPath, "utf8");
+  } catch (error) {
+    return { kind: "invalid", detail: error instanceof Error ? error.message : String(error) };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (error) {
+    return { kind: "invalid", detail: `malformed JSON (${error instanceof Error ? error.message : String(error)})` };
+  }
+  const validated = validateLockedPathsManifestObject(parsed);
+  if (!validated.ok) return { kind: "invalid", detail: validated.detail };
+  const trimmedReason = validated.reason.trim();
+  return {
+    kind: "valid",
+    paths: validated.paths,
+    reason: trimmedReason !== "" ? trimmedReason : "listed in .mstar/locked-paths.json",
+    unlocked: (validated.unlocked_records ?? []).map((record) => record.path),
+  };
+}
+
+function buildTamperLockEntry(rawEntry: string, root: string, reason: string): TamperLockEntry {
+  const absEntry = resolve(isAbsolute(rawEntry) ? rawEntry : join(root, rawEntry));
+  const canonicalPath = landedPathOf(absEntry);
+  const isDir =
+    rawEntry.endsWith("/") ||
+    (sep !== "/" && rawEntry.endsWith(sep)) ||
+    isExistingDirectory(canonicalPath);
+  const matchKey = comparisonKey(canonicalPath);
+  return {
+    matchKey,
+    dirPrefix: isDir ? (matchKey.endsWith(sep) ? matchKey : `${matchKey}${sep}`) : null,
+    reason,
+  };
+}
+
+function parseEnvLockedPaths(): string[] {
+  const rawEnv = process.env.MSTAR_LOCKED_PATHS;
+  if (typeof rawEnv !== "string" || rawEnv.trim() === "") return [];
+  return rawEnv
+    .split(delimiter)
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+}
+
+function displayRepoPath(targetPath: string, root: string): string {
+  const rel = relative(root, targetPath);
+  if (rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.startsWith("../") && !isAbsolute(rel)) {
+    return rel.split(sep).join("/");
+  }
+  return targetPath;
+}
+
+function isUnlockedPath(targetPath: string, root: string, unlocked: readonly string[]): boolean {
+  const relKey = comparisonKey(displayRepoPath(targetPath, root).replace(/\/+$/, ""));
+  for (const raw of unlocked) {
+    const normalized = raw.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+    const unlockedKey = comparisonKey(normalized);
+    if (unlockedKey === "") continue;
+    if (relKey === unlockedKey || relKey.startsWith(`${unlockedKey}/`)) return true;
+  }
+  return false;
+}
+
+function matchesTamperLock(targetCanonical: string, entries: readonly TamperLockEntry[]): TamperLockEntry | null {
+  const targetKey = comparisonKey(targetCanonical);
+  for (const entry of entries) {
+    if (targetKey === entry.matchKey) return entry;
+    if (entry.dirPrefix !== null && targetKey.startsWith(entry.dirPrefix)) return entry;
+  }
+  return null;
+}
+
+function evaluateTamperLock(
+  targetLanded: string,
+  logs: readonly HostWriteGateLog[],
+  envPaths: readonly string[],
+): HostWriteGateDecision | null {
+  const anchor = resolveTamperLockAnchor(targetLanded);
+  const manifest = readTamperLockManifest(anchor.manifestRoot);
+  if (manifest.kind === "invalid") {
+    const message =
+      `.mstar/locked-paths.json is invalid (${manifest.detail}) \u2014 tamper-lock fail-closed. ` +
+      `Repair or remove .mstar/locked-paths.json outside the implementation turn, or unlock via \`${tamperLockRecovery("<path>")}\` once valid.`;
+    const fix = `repair or remove .mstar/locked-paths.json outside the implementation turn, or unlock via \`${tamperLockRecovery("<path>")}\` once valid`;
+    return block(TAMPER_LOCK_MANIFEST_INVALID_CODE, message, [refusal(TAMPER_LOCK_MANIFEST_INVALID_CODE, message, fix)], logs);
+  }
+  const manifestEntries: TamperLockEntry[] = [];
+  if (manifest.kind === "valid" && manifest.paths.length > 0) {
+    for (const root of anchor.lockRoots) {
+      for (const rawEntry of manifest.paths) {
+        manifestEntries.push(buildTamperLockEntry(rawEntry, root, manifest.reason));
+      }
+      if (anchor.manifestRoot !== null) {
+        manifestEntries.push(
+          buildTamperLockEntry(join(anchor.manifestRoot, ".mstar", "locked-paths.json"), root, "tamper-lock manifest self-protection"),
+        );
+      }
+    }
+  }
+  const envRoot = anchor.checkoutRoot ?? anchor.manifestRoot ?? dirname(targetLanded);
+  const envEntries = envPaths.map((rawEntry) => buildTamperLockEntry(rawEntry, envRoot, "listed in MSTAR_LOCKED_PATHS"));
+  const displayRoot = anchor.checkoutRoot ?? anchor.manifestRoot ?? envRoot;
+  const manifestMatch = matchesTamperLock(targetLanded, manifestEntries);
+  const reasonMatch =
+    manifestMatch !== null && manifest.kind === "valid" && isUnlockedPath(targetLanded, displayRoot, manifest.unlocked)
+      ? null
+      : manifestMatch;
+  const lockMatch = reasonMatch ?? matchesTamperLock(targetLanded, envEntries);
+  if (lockMatch !== null) {
+    const display = displayRepoPath(targetLanded, displayRoot);
+    const recovery = tamperLockRecovery(display);
+    const message =
+      `${display} is protected by an active tamper-lock (${lockMatch.reason}). ` +
+      `Unlock with \`${recovery}\`, clear MSTAR_LOCKED_PATHS if env-locked, or disable for this session with MSTAR_WRITE_GATE=off.`;
+    return block(TAMPER_LOCK_CODE, message, [refusal(TAMPER_LOCK_CODE, message, recovery)], logs);
+  }
+  return null;
 }
 
 function classify(path: string): GatedDocument | null {
@@ -135,6 +368,7 @@ export async function evaluateHostWriteGate(
 ): Promise<HostWriteGateDecision> {
   const logs: HostWriteGateLog[] = [];
   if (input.tool !== "write" && input.tool !== "edit") return { blocked: false, logs };
+  const envLockedPaths = parseEnvLockedPaths();
 
   for (const target of input.targets) {
     const requested = target.path;
@@ -152,6 +386,9 @@ export async function evaluateHostWriteGate(
       }
       throw error;
     }
+
+    const tamper = evaluateTamperLock(landed, logs, envLockedPaths);
+    if (tamper !== null) return tamper;
 
     const storeTarget = isStoreAuthorityTarget(requested, input.harnessDir)
       ? requested
