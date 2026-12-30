@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+## [7.0.0-rc.8] - 2026-12-30
+
+### Added
+
+- **Owner 决策覆盖反馈回路（`mstar audit drift --include-decisions`）**：以只读、不跟随符号链接的方式扫描 `{HARNESS_DIR}/{notes,evidence}` 下活跃（未被取代）的 `owner-decisions.md` 回执，识别偏离推荐项、修订请求（`revise`/`request-changes`/`changes_requested`）及经 `redactDiagnosticText` 脱敏的 Owner 备注，仅在显式传参时输出 `decisionOverrides[]` 与 `totals.decisionsScanned`，用于 OD-4 复盘。
+- **只读指南与子系统健康度挖掘（`mstar audit health`）**：检查 `.agents/skills/{design-principles,project-goals}/SKILL.md`（拒绝符号链接，复用 `resolveSyncCommitDrift` 与 `compassTable`），将行数超限与缺失 `## Autonomy Tiers` 记为非阻断建议，汇总活跃决策覆盖与 `planboard.md` 计数（经 `@mstar-harness/engine/collaboration`），并输出零写入的 `mstar planboard add "<text>" --evidence <token>` 建议。两个指南均缺失时拒绝 `audit.health.compass-missing` 并给出 `mstar harness init --compass` 恢复指引；已同步注册至 `gate-registry`、`tool-profiles`（`full`）、`navigation-coverage`、`bounded-resolution.manifest.json`、`object-first-command-surface.md` 及命令参考技能。
+- 新增 `skills/mstar-prepare/references/empirical-research.md`，定义 4 字段**可审计实证研究卡**（原则对齐与冲突、子系统目标与护栏影响、实时只读探针、反转条件）以及带单次覆写熔断机制的**分级自治与撤回契约（`L0` / `L1`）**。
+- 在零上调既有 `scripts/skill-budgets.manifest.json` 上限的前提下，将 `mstar-prepare`、`mstar-solution-options` 与 `project-knowledge-bootstrap.md` 接入新参考，并在 `mstar-wish` Step 1 内联记录 4 字段卡与 `L0/L1` 级别以保持其独立包闭包（manifest 仅新增 `empirical-research.md` 一条记录）。
+- 升级 `scaffold.ts` 的 compass 模板（`renderDesignPrinciplesSkill` 增加 `## Autonomy Tiers & Revocation (L0 / L1)`，`renderProjectGoalsSkill` 增加 `Status` 与 `Baseline -> Target` 提示），更新 `packages/commands/test/repo-skills-and-sync-agents.test.ts` 语义断言，并在本仓 `.agents/skills/{design-principles,project-goals}/SKILL.md` 完成 dogfood。
+- **Close-Call 决策校准评测 CLI（`mstar audit decision-eval <init|lint|score>`）**：新增文件原生引擎模块（`packages/engine/src/domains/run/decision-eval.ts`）与 `full` profile 命令，将盲包 `packets/cases.json`（`closecall-case-public/v1`）与封存真值 `sealed/ground-truth.json`（`closecall-ground-truth/v1`）严格分离。`init` 提供防符号链接的脚手架初始化（支持 `--force` 与基于 `scanDecisionOverrides` 脱敏播种 `discriminating` 草案桩的 `--from-overrides`）；`lint` 执行只读 schema/ID 对齐/盲包污染/正则泄漏/长度与位置平衡门禁；`score` 按 `discriminating`/`regression` 桶与来源类型评分 `closecall-predictions/v1`，输出饱和度（`armA.discriminating.rate >= 0.75`）、结论（`PASS`/`PARTIAL`/`KILL`/`SINGLE_ARM`）与 `l1Eligible`（`discriminating.rate >= 0.85 && discriminating.total >= 5`）。已同步注册至 `gate-registry`、`tool-profiles`（`full`）、`navigation-coverage`、`bounded-resolution.manifest.json` 及 `object-first-command-surface.md`。
+- **经验指南针强化与跨轨技能接线**：在 `.agents/skills/{design-principles,project-goals}/SKILL.md` 中补齐 `P3`/`NS2` 的 `>= 2` 复发门槛、`P6` 与设计系统护栏的 `@container` 布局 vs 宿主 CSP/嵌入边界，以及 `P4` 的结构硬门禁 vs 渲染抖动建议分级（并更新 `sync_commit`）；在现有预算上限内将 `mstar audit decision-eval` / `mstar audit health` 接入 `empirical-research.md`、`project-knowledge-bootstrap.md` 与 `checks-and-lints.md`。
+
+### Changed
+
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent 19.9.0（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.9.0。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.9.0。无需适配层改动。
+
+### Fixed
+
+- 将 `packages/commands/src/families/audit.ts` 中 `audit.decision-eval` 命令描述的 `calibration eval` 改为 `calibration evaluation`，消除 HOL 插件安全扫描器对括号模式列表前英文文案误报 `DANGEROUS_DYNAMIC_EXECUTION` 高危告警的问题。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.0.0-rc.8**。
+
 ## [7.0.0-rc.7] - 2026-12-29
 
 ### Changed
