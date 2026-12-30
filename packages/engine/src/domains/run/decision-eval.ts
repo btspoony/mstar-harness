@@ -334,13 +334,14 @@ function readTextFileNoFollow(
   filePath: string,
   label: string,
   rerunCommand: string = "mstar audit decision-eval lint --dir <abs>",
+  missingRecovery?: string,
 ): string {
   const kind = assertNotSymlinkIfPresent(filePath, label);
   if (kind === "absent") {
     throw new DecisionEvalError(
       "audit.decision-eval.missing",
       `${label} not found: ${filePath}`,
-      `Confirm the file path exists, then rerun ${rerunCommand}.`,
+      missingRecovery ?? `Run mstar audit decision-eval init --dir <abs> first to scaffold cohort files, then rerun ${rerunCommand}.`,
     );
   }
   if (kind !== "file") {
@@ -369,8 +370,9 @@ function readJsonFileNoFollow(
   filePath: string,
   label: string,
   rerunCommand: string = "mstar audit decision-eval lint --dir <abs>",
+  missingRecovery?: string,
 ): unknown {
-  const text = readTextFileNoFollow(filePath, label, rerunCommand);
+  const text = readTextFileNoFollow(filePath, label, rerunCommand, missingRecovery);
   try {
     return JSON.parse(text);
   } catch {
@@ -1189,10 +1191,14 @@ function parsePredictionsFile(filePath: string, defaultArm: string, truthIds: Re
   arm: string;
   predictions: Map<string, string>;
 } {
+  const rerunCommand = defaultArm === "arm-a"
+    ? "mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>"
+    : "mstar audit decision-eval score --dir <abs> --arm-b <file>";
   const raw = readJsonFileNoFollow(
     filePath,
     `${defaultArm} predictions file`,
-    "mstar audit decision-eval score --dir <abs> --arm-b <file>",
+    rerunCommand,
+    `Confirm the ${defaultArm} predictions file path exists, then rerun ${rerunCommand}.`,
   );
   if (!isRecord(raw) || raw.schema !== DECISION_EVAL_PREDICTIONS_SCHEMA || !Array.isArray(raw.predictions)) {
     throw new DecisionEvalError(

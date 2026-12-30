@@ -566,6 +566,7 @@ export async function executeAuditDecisionEval(
       }
       if (error.code === "audit.decision-eval.missing") {
         const isPredictionFile = error.message.includes("predictions file");
+        const isArmA = error.message.includes("arm-a predictions file");
         return refusalEnvelope({
           command: id,
           status: "refused",
@@ -573,7 +574,9 @@ export async function executeAuditDecisionEval(
           exitCode: 1,
           message: error.message,
           recovery: isPredictionFile
-            ? "Confirm the --arm-b / --arm-a predictions file path exists, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+            ? isArmA
+              ? "Confirm the --arm-a predictions file path exists, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+              : "Confirm the --arm-b predictions file path exists, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
             : input.mode === "score"
               ? "Scaffold the cohort first with mstar audit decision-eval init --dir <abs>, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
               : "Scaffold the cohort first with mstar audit decision-eval init --dir <abs>, then rerun mstar audit decision-eval lint --dir <abs>.",
@@ -581,6 +584,7 @@ export async function executeAuditDecisionEval(
       }
       if (error.code === "audit.decision-eval.invalid-json") {
         const isPredictionFile = error.message.includes("predictions file");
+        const isArmA = error.message.includes("arm-a predictions file");
         return refusalEnvelope({
           command: id,
           status: "refused",
@@ -588,7 +592,9 @@ export async function executeAuditDecisionEval(
           exitCode: 1,
           message: error.message,
           recovery: isPredictionFile
-            ? "Fix the JSON syntax errors in the predictions file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+            ? isArmA
+              ? "Fix the JSON syntax errors in the --arm-a predictions file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+              : "Fix the JSON syntax errors in the --arm-b predictions file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
             : "Fix the JSON syntax errors in packets/ or sealed/, then rerun mstar audit decision-eval lint --dir <abs>.",
         });
       }

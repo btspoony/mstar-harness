@@ -526,5 +526,34 @@ describe("decision-eval engine", () => {
       expect(typed.recovery).toContain("mstar audit decision-eval score --dir <abs> --arm-b <file>");
       expect(typed.recovery).not.toContain("decision-eval lint");
     }
+
+    const validArmB = writePredictions(path.join(root, "valid-arm-b.json"), "arm-b", [
+      { id: "SC01", choice: "A" },
+      { id: "SC02", choice: "B" },
+      { id: "SC03", choice: "C" },
+    ]);
+    try {
+      scoreDecisionEval({ evalDir: validScoreDir, armBFile: validArmB, armAFile: path.join(root, "missing-arm-a.json") });
+      throw new Error("expected missing for absent arm-a prediction file");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionEvalError);
+      const typed = error as DecisionEvalError;
+      expect(typed.code).toBe("audit.decision-eval.missing");
+      expect(typed.recovery).toContain("--arm-a <file>");
+      expect(typed.recovery).not.toContain("decision-eval init");
+    }
+
+    const incompleteDir = path.join(root, "missing-cohort-file");
+    initDecisionEval({ evalDir: incompleteDir });
+    rmSync(path.join(incompleteDir, "packets", "cases.json"));
+    try {
+      lintDecisionEval({ evalDir: incompleteDir });
+      throw new Error("expected missing for absent cases.json");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionEvalError);
+      const typed = error as DecisionEvalError;
+      expect(typed.code).toBe("audit.decision-eval.missing");
+      expect(typed.recovery).toContain("decision-eval init");
+    }
   });
 });
