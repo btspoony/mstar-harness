@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [7.0.0] - 2026-12-30
+
+### Changed
+
+- **Morning Star 7.0.0 GA 总览（6.6.0 → 7.0.0）：** 本次发布是 6 系列到 7.0 的 Clean Cut 大版本升级。旧 QC 栈、执行态 `store.db` 以及 `plan`/`workflow`/`session`/`iteration`/`sdd`/`persist` 命令族均无别名移除；运行态改为文件原生 `{RUNS_DIR}` ledger（`mstar run init|track|status|land|archive`），`{HARNESS_DIR}/planboard.md` 由顶层 `mstar planboard show|add|done|prune` 管理，现有 6 系列 `collaboration.db` 通道在一次性执行 `mstar store upgrade --operator <name>`（`v13 → v14`）后，Issues、Milestones 与 GitHub/Linear 同步保持完好。完整破坏性变更与恢复指南见 `docs/migration-7.0.md`。
+- **默认安装全量暴露且 CLI 优先：** 默认暴露全部内置技能（`core` 需显式选择：`--level core`、`MSTAR_SKILL_LEVEL=core` 或 omp `skillTier`）；`init`、`setup` 与默认宿主包在未传 `--with-mcp` 时暴露 0 个 MCP 工具；Direct Contract 为默认交付路径，PR-bot 仓库由 Strict Review-Once 取代本地静态评审席。
+- **评审评分与门禁：** Scoring V2 `scoring-v2.0-beta.4` 只输出单一 `0–100` 交付分并以充分性封顶取代 `score × confidence`；`renderVerdictHead` 执行 Override Invariant（仅非 incomplete 的 `ship it` 结论渲染 `Gate <floor> passed`，可选 `RenderReviewMarkdownOptions.gatePassed`）；`mstar-inspector` 在 `mstar.review/v1` 上保持兼容。
+- **Decision OS v2 与四语料库治理：** 纳入版本控制的 `{DECISIONS_DIR}`（`decisions_dir` → `.agents/decisions/` → `docs/decisions/`）与 specs、knowledge、ADRs 并列为第四语料库；`mstar harness init --decisions` 生成静态 `.agents/skills/project-decision/SKILL.md` 路由与语料库起始文档（`--compass` 退役）；`mstar lint --type decisions`、`mstar audit health`、`mstar audit decision-eval init|lint|score`、`mstar audit drift --include-decisions`，以及必须显式指定目的地的 `mstar skill-draft promote --to <precedent|knowledge|workflow-skill>`（或互斥 `--target <dir>`）共同校验与路由规范决策。
+- **前端视觉交付链恢复并加固：** `mstar verify --surface` / `--fixture-file` / `--owner-waiver-receipt`、受跟踪 fixture、离线 `visual-compare/index.html` 与 `mstar view` 的 `Prototype vs CP`；`mstar design-md init-skill` 按条件生成 `.agents/skills/design-system/SKILL.md`；`DESIGN.md` 的 `designSystem.generatedStylesheet`/`consumerRoots` CSS 变量检查与 `.mstarc` `design_system_check`。
+- **安全与健壮性：** 显式 `mstar view serve --trust-proxy <allowlist>`、view 服务器请求体/流/超时上限、共享 owner-token 文件锁、统一敏感信息脱敏、git-guard 解析器加固，以及 `skill-draft promote` 符号链接边界。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.0.0**。
+
 ## [7.0.0-rc.11] - 2026-12-30
 
 ### Added
