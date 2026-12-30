@@ -6,6 +6,28 @@
 
 ## [Unreleased]
 
+## [7.0.0-rc.10] - 2026-12-30
+
+### Breaking
+
+- **新增受跟踪的 `{DECISIONS_DIR}` 语料**（`.mstarc` 的 `decisions_dir`，回退 `.agents/decisions/` → `docs/decisions/`），`mstar harness paths` 输出 `decisionsDir`，并新增 `mstar lint --type decisions` 校验核心决策文件、子系统目标表、自治层级与边界先例。
+- **Clean Cut `--compass` → `--decisions`**：`mstar harness init --decisions` 生成静态只读 `.agents/skills/project-decision/SKILL.md` 路由器与 `{DECISIONS_DIR}/` 种子文档（principles、goals、autonomy、precedents 指南），重跑仅钉住未固定的 opening `sync_commit` frontmatter；移除 `--compass` 与已退役的 `.agents/skills/{design-principles,project-goals}/SKILL.md` 种子。`mstar lint --type repo-skills` 将 `project-decision` 视为静态内置路由器 skill 并移除 `repo-skills.compass-length-advisory`。
+- **更新决策健康度与漂移**：`mstar audit health` 检查 `{DECISIONS_DIR}/{principles.md,goals.md,autonomy.md}` 与 active 先例，缺失固定路由器时给出 `decisions.router-missing` 建议，语料缺失时拒绝 `audit.health.decisions-missing`；`mstar audit drift --include-decisions` 指向 `{DECISIONS_DIR}/precedents/`。
+- **显式 `mstar skill-draft promote` 目的地**：`--to <precedent|knowledge|workflow-skill>` 写入 `{DECISIONS_DIR}/precedents/`、`{KNOWLEDGE_DIR}/` 或 `.agents/skills/<slug>/`；同时省略 `--to` 与 `--target` 时拒绝 `skill-draft.destination-required`。
+
+### Changed
+
+- **迁移到四语料契约**：`.mstarc` 声明 `decisions_dir=docs/decisions`；`docs/decisions/` 承载 `principles.md`、`goals.md`、`autonomy.md`、precedents 指南与三条 active 边界先例；删除已退役的 `.agents/skills/{design-principles,project-goals}/`，并以 `.agents/skills/project-decision/SKILL.md` 作为固定静态路由器。
+- **更新运行时技能与文档**（`mstar-doc-corpus` 及新增 `references/decisions.md`、`mstar-prepare`、`mstar-wish`、`mstar-conventions`、`mstar-knowledge`、`mstar-use-cli`、`mstar-audit`、`mstar-iteration`、`document-corpus.md`、ADR、`docs/runtime-reference.md`）以引用 `project-decision`、`{DECISIONS_DIR}`、`lint --type decisions` 与 `skill-draft promote --to`；刷新根 `AGENTS.md` 的 repo-skills 索引并更新 `verify-mstar` 的 `sync_commit`。
+- **默认暴露完整技能集：** 原生插件安装现默认暴露全部内置技能（`full` 层级），使用单一 `skills/`/`harness-skills/` 目录树且无需 `mstar init`；移除 `skills-full/` 与 `harness-skills-full/`。
+- **`core` 层级改为显式开启：** omp 新增原生 `skillTier` 插件设置（默认 `full`，`core` 通过 `ctx.hideSkill` 从列表隐藏非 core Morning Star 技能，同时 `/skill:<name>` 与 `skill://<name>` 仍可加载）；opencode-v2 通过 `MSTAR_SKILL_LEVEL=core` 过滤；`mstar init`/`setup` 的 `--level` 默认 `full`。
+- **不再改写项目设置：** `mstar init --target omp` 不再修改 `.omp/settings.json`；显式 `--level core` 执行 `omp plugin config set @mstar-harness/omp skillTier core`。
+- **CLI-First 0-MCP 保持不变：** 默认安装仍暴露 0 个 MCP tools；`--with-mcp` 保持显式开启。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.0.0-rc.10**。
+
 ## [7.0.0-rc.9] - 2026-12-30
 
 ### Fixed

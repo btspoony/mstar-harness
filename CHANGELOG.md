@@ -8,6 +8,28 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [7.0.0-rc.10] - 2026-12-30
+
+### Breaking
+
+- **Added the tracked `{DECISIONS_DIR}` corpus** (`decisions_dir` in `.mstarc`, falling back to `.agents/decisions/` then `docs/decisions/`), exposed as `decisionsDir` by `mstar harness paths`, and a new `mstar lint --type decisions` that validates the core decision files, subsystem goals table, autonomy tiers, and boundary precedents.
+- **Clean Cut `--compass` → `--decisions`**: `mstar harness init --decisions` seeds the static read-only `.agents/skills/project-decision/SKILL.md` router and `{DECISIONS_DIR}/` starter documents (principles, goals, autonomy, precedents guide), pinning only unpinned opening `sync_commit` frontmatter on rerun; `--compass` and the retired `.agents/skills/{design-principles,project-goals}/SKILL.md` seeds are removed. `mstar lint --type repo-skills` treats `project-decision` as a static built-in router skill and drops `repo-skills.compass-length-advisory`.
+- **Updated decision health and drift**: `mstar audit health` inspects `{DECISIONS_DIR}/{principles.md,goals.md,autonomy.md}` and active precedents, advises `decisions.router-missing` when the fixed router is absent, and refuses `audit.health.decisions-missing` when the corpus is absent; `mstar audit drift --include-decisions` targets `{DECISIONS_DIR}/precedents/`.
+- **Explicit `mstar skill-draft promote` destinations**: `--to <precedent|knowledge|workflow-skill>` writes to `{DECISIONS_DIR}/precedents/`, `{KNOWLEDGE_DIR}/`, or `.agents/skills/<slug>/`; omitting both `--to` and `--target` refuses `skill-draft.destination-required`.
+
+### Changed
+
+- **Migrated the repository to the four-corpus contract**: `.mstarc` declares `decisions_dir=docs/decisions`; `docs/decisions/` carries `principles.md`, `goals.md`, `autonomy.md`, the precedents guide and three active boundary precedents; the retired `.agents/skills/{design-principles,project-goals}/` skills are deleted and `.agents/skills/project-decision/SKILL.md` is the fixed static router.
+- **Updated runtime skills and docs** (`mstar-doc-corpus` plus new `references/decisions.md`, `mstar-prepare`, `mstar-wish`, `mstar-conventions`, `mstar-knowledge`, `mstar-use-cli`, `mstar-audit`, `mstar-iteration`, `document-corpus.md`, ADR, `docs/runtime-reference.md`) to reference `project-decision`, `{DECISIONS_DIR}`, `lint --type decisions` and `skill-draft promote --to`; refreshed the root `AGENTS.md` repo-skills index and bumped `verify-mstar` `sync_commit`.
+- **Default full skill exposure:** native plugin installs now expose all bundled skills out of the box (`full` tier) with a single `skills/`/`harness-skills/` tree and no `mstar init` step; `skills-full/` and `harness-skills-full/` are removed.
+- **Core tier is explicit opt-in:** omp adds the native `skillTier` plugin setting (`full` default, `core` hides non-core Morning Star skills from the listing via `ctx.hideSkill` while keeping `/skill:<name>` and `skill://<name>` loadable); opencode-v2 filters on `MSTAR_SKILL_LEVEL=core`; `mstar init`/`setup` default `--level` to `full`.
+- **No project settings mutation:** `mstar init --target omp` no longer edits `.omp/settings.json`; explicit `--level core` runs `omp plugin config set @mstar-harness/omp skillTier core`.
+- **CLI-First 0-MCP unchanged:** default installs still expose 0 MCP tools; `--with-mcp` stays opt-in.
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 7.0.0-rc.10**
+
 ## [7.0.0-rc.9] - 2026-12-30
 
 ### Fixed
