@@ -261,4 +261,26 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     expect(caught).toBeInstanceOf(VerificationError);
     expect((caught as VerificationError).code).toBe("verify.manifest-conflict");
   });
+
+  test("packet build and record refuse prototype revision downgrade on an ad-hoc manifest", () => {
+    const harness = makeTempDir("adhoc-proto-downgrade");
+    initVerification({ harnessRoot: harness, runId: "wf-downgrade", prototypeRevision: "p1", cwd: harness });
+    const p1Packet = buildVerificationPacket({ harnessRoot: harness, runId: "wf-downgrade", cp: "CP1", observationText: "clean p1" });
+    initVerification({ harnessRoot: harness, runId: "wf-downgrade", prototypeRevision: "p2", cwd: harness });
+    const manifestPath = join(harness, "evidence", "wf-downgrade", "manifest.json");
+    expect(readManifestFile(manifestPath).prototype_revision).toBe("p2");
+    let buildError: unknown = null;
+    try {
+      buildVerificationPacket({ harnessRoot: harness, runId: "wf-downgrade", cp: "CP2", observationText: "stale p1", prototypeRevision: "p1" });
+    } catch (error) { buildError = error; }
+    expect(buildError).toBeInstanceOf(VerificationError);
+    expect((buildError as VerificationError).code).toBe("verify.manifest-conflict");
+    let recordError: unknown = null;
+    try {
+      recordVerification({ harnessRoot: harness, runId: "wf-downgrade", cp: "CP1", verdict: "on-track", packetPath: p1Packet.packet_path, cwd: harness });
+    } catch (error) { recordError = error; }
+    expect(recordError).toBeInstanceOf(VerificationError);
+    expect((recordError as VerificationError).code).toBe("verify.packet-contaminated");
+    expect(readManifestFile(manifestPath).prototype_revision).toBe("p2");
+  });
 });

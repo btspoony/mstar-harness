@@ -398,8 +398,25 @@ function escapeGlobLiteral(char: string): string {
   return GLOB_LITERAL_SPECIALS.includes(char) ? `\\${char}` : char;
 }
 
-function coveredPathGlobRegExp(pattern: string): RegExp {
-  let source = "^";
+function splitGlobBraceAlternatives(body: string): string[] {
+  const alternatives: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < body.length; i += 1) {
+    const char = body[i]!;
+    if (char === "{" || char === "[") depth += 1;
+    else if ((char === "}" || char === "]") && depth > 0) depth -= 1;
+    else if (char === "," && depth === 0) {
+      alternatives.push(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  alternatives.push(body.slice(start));
+  return alternatives;
+}
+
+function globSource(pattern: string): string {
+  let source = "";
   for (let i = 0; i < pattern.length; i += 1) {
     const char = pattern[i]!;
     if (char === "*") {
@@ -429,9 +446,35 @@ function coveredPathGlobRegExp(pattern: string): RegExp {
         continue;
       }
     }
+    if (char === "{") {
+      let depth = 1;
+      let close = -1;
+      for (let j = i + 1; j < pattern.length; j += 1) {
+        if (pattern[j] === "{") depth += 1;
+        else if (pattern[j] === "}") {
+          depth -= 1;
+          if (depth === 0) {
+            close = j;
+            break;
+          }
+        }
+      }
+      if (close > i + 1) {
+        const alternatives = splitGlobBraceAlternatives(pattern.slice(i + 1, close));
+        if (alternatives.length > 1) {
+          source += `(?:${alternatives.map((alternative) => globSource(alternative)).join("|")})`;
+          i = close;
+          continue;
+        }
+      }
+    }
     source += escapeGlobLiteral(char);
   }
-  return new RegExp(`${source}$`);
+  return source;
+}
+
+function coveredPathGlobRegExp(pattern: string): RegExp {
+  return new RegExp(`^${globSource(pattern)}$`);
 }
 
 function walkGlobMatches(dir: string, relPrefix: string, regex: RegExp): boolean {
@@ -452,8 +495,8 @@ function walkGlobMatches(dir: string, relPrefix: string, regex: RegExp): boolean
 function coveredPathExists(projectDir: string, coveredPath: string): boolean {
   const normalized = normalizeCoveredPath(coveredPath);
   if (normalized === "") return true;
-  if (!/[*?\[]/.test(normalized)) return existsSync(join(projectDir, normalized));
-  const wildcardIndex = normalized.search(/[*?\[]/);
+  if (!/[*?\[{]/.test(normalized)) return existsSync(join(projectDir, normalized));
+  const wildcardIndex = normalized.search(/[*?\[{]/);
   const staticHead = normalized.slice(0, wildcardIndex);
   const staticSlash = staticHead.lastIndexOf("/");
   const baseRel = staticSlash === -1 ? "" : staticHead.slice(0, staticSlash);

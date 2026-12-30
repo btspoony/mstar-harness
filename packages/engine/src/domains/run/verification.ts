@@ -2898,6 +2898,22 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       goalContractBody =
         goalContractLines === null ? "" : stripHtmlComments(goalContractLines.join("\n")).trim();
     }
+    if (
+      prototypeRevision !== undefined &&
+      revisionAdvanceState(manifest.prototype_revision, prototypeRevision) === "backward"
+    ) {
+      const recovery = `mstar verify status --run ${input.runId}`;
+      throw new VerificationError(
+        "verify.manifest-conflict",
+        `Prototype revision regression refused: manifest records ${manifest.prototype_revision} but --prototype-revision requested ${prototypeRevision}. Restore the recorded revision or advance it forward, then rerun; inspect the manifest with ${recovery}.`,
+        {
+          manifest_path: paths.manifestPath,
+          existing_prototype_revision: manifest.prototype_revision,
+          requested_prototype_revision: prototypeRevision,
+          recovery,
+        },
+      );
+    }
     const protoUpdate = resolvePrototypeUpdate({
       manifest,
       prototypeRevision,
@@ -3403,6 +3419,23 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
     }
 
     const preUpdatePrototypeRevision = manifest.prototype_revision;
+    if (packetMeta !== null) {
+      const goalRevisionMismatch = packetMeta.goalContractRevision !== manifest.goal_contract_revision;
+      const prototypeRevisionMismatch = packetMeta.prototypeRevision !== preUpdatePrototypeRevision;
+      if (goalRevisionMismatch || prototypeRevisionMismatch) {
+        const message =
+          `Packet revision header does not match the current verification manifest (packet goal_contract_revision=${packetMeta.goalContractRevision ?? "missing"}, prototype_revision=${packetMeta.prototypeRevision ?? "missing"}; manifest goal_contract_revision=${manifest.goal_contract_revision}, prototype_revision=${preUpdatePrototypeRevision}). Regenerate the packet at the current revisions. ${packetRecovery}`;
+        throw new VerificationError("verify.packet-contaminated", message, {
+          field: "packetPath",
+          path: packetPath,
+          packet_goal_contract_revision: packetMeta.goalContractRevision,
+          packet_prototype_revision: packetMeta.prototypeRevision,
+          manifest_goal_contract_revision: manifest.goal_contract_revision,
+          manifest_prototype_revision: preUpdatePrototypeRevision,
+          recovery: packetRecovery,
+        });
+      }
+    }
     if (manifestExisted) {
       const protoUpdate = resolvePrototypeUpdate({
         manifest,
@@ -3421,24 +3454,6 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       }
       if (fixtureFile !== undefined) {
         manifest.fixture_file = fixtureFile;
-      }
-    }
-
-    if (packetMeta !== null) {
-      const goalRevisionMismatch = packetMeta.goalContractRevision !== manifest.goal_contract_revision;
-      const prototypeRevisionMismatch = packetMeta.prototypeRevision !== preUpdatePrototypeRevision;
-      if (goalRevisionMismatch || prototypeRevisionMismatch) {
-        const message =
-          `Packet revision header does not match the current verification manifest (packet goal_contract_revision=${packetMeta.goalContractRevision ?? "missing"}, prototype_revision=${packetMeta.prototypeRevision ?? "missing"}; manifest goal_contract_revision=${manifest.goal_contract_revision}, prototype_revision=${preUpdatePrototypeRevision}). Regenerate the packet at the current revisions. ${packetRecovery}`;
-        throw new VerificationError("verify.packet-contaminated", message, {
-          field: "packetPath",
-          path: packetPath,
-          packet_goal_contract_revision: packetMeta.goalContractRevision,
-          packet_prototype_revision: packetMeta.prototypeRevision,
-          manifest_goal_contract_revision: manifest.goal_contract_revision,
-          manifest_prototype_revision: preUpdatePrototypeRevision,
-          recovery: packetRecovery,
-        });
       }
     }
 

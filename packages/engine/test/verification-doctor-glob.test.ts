@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { bootstrapVerification } from "../src/domains/run/verification.js";
+import { bootstrapVerification, doctorVerification } from "../src/domains/run/verification.js";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
 const ENGINE_RUN_BUNDLE = join(REPO_ROOT, "packages/engine/dist/domains/run/index.js");
@@ -85,5 +85,22 @@ describe("verify doctor covered-path globs under the Node CLI", () => {
     const covered = checks.find((check) => check.id === "covered-paths");
     expect(covered).toMatchObject({ id: "covered-paths", ok: true });
     expect(checks.some((check) => check.id === "covered-paths-missing" && check.ok === false)).toBe(false);
+  });
+
+  test("accepts brace alternatives in covered_paths globs", () => {
+    const root = makeTempDir("project-brace");
+    const harness = join(root, ".mstar");
+    git(root, "init", "-q", "-b", "main");
+    mkdirSync(join(root, "src", "nested"), { recursive: true });
+    writeFileSync(join(root, "src", "nested", "app.ts"), "export const value = 1;\n");
+    writeFileSync(join(root, "src", "nested", "view.tsx"), "export const View = () => null;\n");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "initial");
+    const boot = bootstrapVerification({ harnessRoot: harness, projectDir: root, app: "demo-app" });
+    setSkillCoveredPaths(join(boot.target_dir, "SKILL.md"), ["src/**/*.{ts,tsx}"]);
+    const result = doctorVerification({ harnessRoot: harness, projectDir: root, app: "demo-app" });
+    expect(result.ok).toBe(true);
+    const checks = result.checks ?? [];
+    expect(checks.find((check) => check.id === "covered-paths")).toMatchObject({ id: "covered-paths", ok: true });
   });
 });
