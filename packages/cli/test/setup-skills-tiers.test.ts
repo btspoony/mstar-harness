@@ -226,6 +226,19 @@ describe("mstar setup skill tier report", () => {
     });
   });
 
+  test("--level normalizes CORE and Full case-insensitively", { timeout: 30_000 }, () => {
+    withFixture((fixture) => {
+      const core = runCli(fixture.repo, fixture.env, ["setup", "--no-hooks", "--level", "CORE"]);
+      expect(core.status, core.stderr).toBe(0);
+      expect(parseSetupReport(core.stdout).level).toBe("core");
+      const full = runCli(fixture.repo, fixture.env, ["setup", "--no-hooks", "--level", "Full"]);
+      expect(full.status, full.stderr).toBe(0);
+      expect(parseSetupReport(full.stdout).level).toBe("full");
+      expect(resolveSkillLevel("CORE")).toBe("core");
+      expect(resolveSkillLevel(" Full ")).toBe("full");
+    });
+  });
+
   test("invalid --level exits 2 as a usage error", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       const result = runCli(fixture.repo, fixture.env, ["setup", "--no-hooks", "--level", "bogus"]);

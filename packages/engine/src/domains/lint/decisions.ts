@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ValidationResult } from "../../kernel/core.js";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "../../kernel/document-frontmatter.js";
 import { cellText, compassTable } from "../../kernel/markdown-table.js";
@@ -44,6 +44,32 @@ export type LintDecisionsOptions = {
 
 function finding(code: string, message: string, fix: string, severity: ValidationResult["severity"] = "medium"): DecisionsLintFinding {
   return { ok: false, severity, code, message, fix };
+}
+
+function isAtOrBelow(target: string, root: string): boolean {
+  const rel = relative(root, target);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+function alignDecisionsPath(root: string, target: string): { root: string; target: string } {
+  let canonicalRoot = root;
+  try {
+    const stat = lstatSync(root);
+    if (stat.isDirectory() && !stat.isSymbolicLink()) canonicalRoot = realpathSync(root);
+  } catch {}
+  const absTarget = resolve(target);
+  if (isAtOrBelow(absTarget, canonicalRoot)) return { root: canonicalRoot, target: absTarget };
+  if (isAtOrBelow(absTarget, root)) return { root, target: absTarget };
+  const segments = absTarget.split(sep);
+  for (let index = 1; index < segments.length; index += 1) {
+    const prefix = segments.slice(0, index).join(sep) || sep;
+    try {
+      if (realpathSync(prefix) === canonicalRoot) {
+        return { root: canonicalRoot, target: join(canonicalRoot, ...segments.slice(index)) };
+      }
+    } catch {}
+  }
+  return { root: canonicalRoot, target: absTarget };
 }
 
 function fenceBalanced(text: string): boolean {
@@ -353,8 +379,11 @@ function validatePrecedent(
 }
 
 export function lintDecisionsCorpus(projectDir: string, options: LintDecisionsOptions = {}): DecisionsLintResult {
-  const root = resolve(projectDir);
-  const decisionsDir = options.decisionsDir ?? resolveDecisionsDir(join(root, ".mstar"), { create: false, repoRoot: root });
+  const rawRoot = resolve(projectDir);
+  const rawDecisionsDir = options.decisionsDir ?? resolveDecisionsDir(join(rawRoot, ".mstar"), { create: false, repoRoot: rawRoot });
+  const aligned = alignDecisionsPath(rawRoot, rawDecisionsDir);
+  const root = aligned.root;
+  const decisionsDir = aligned.target;
   const results: DecisionsLintRow[] = [];
   const warnings: DecisionsLintFinding[] = [];
   const precedents = { active: 0, total: 0 };

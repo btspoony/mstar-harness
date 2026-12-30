@@ -205,7 +205,8 @@ async function loadIssueOccurrences(harnessRoot: string): Promise<DriftIssueOccu
   try {
     return await scanIssueOccurrencesLocal({ harnessDir: harnessRoot });
   } catch (error) {
-    if (engineErrorFacts(error).code === "collaboration.not-initialized") return [];
+    const code = engineErrorFacts(error).code;
+    if (code === "collaboration.not-initialized" || code === "collaboration.repo-identity-unresolved") return [];
     throw error;
   }
 }

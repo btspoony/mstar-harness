@@ -384,6 +384,30 @@ describe("shared doctor auto-detect and retired-agent checks", () => {
       process.env.PATH = savedPath;
     }
   });
+
+  test("omp doctor defaults to global scope while explicit project scope still refuses", async () => {
+    const root = tempRepo("mstar-local-doctor-omp-scope-");
+    await withIsolatedHome(async () => {
+      const savedPath = process.env.PATH;
+      try {
+        process.env.PATH = "";
+        const implicit = await executeLocalCommand("doctor", { target: "omp" }, context(root));
+        expect(implicit.status).not.toBe("ok");
+        if (implicit.status !== "ok" && implicit.status !== "usage") {
+          expect(implicit.details).toMatchObject({ target: "omp", scope: "global" });
+          expect(String(implicit.message ?? "")).not.toContain("project-scoped");
+        }
+        const explicit = await executeLocalCommand("doctor", { target: "omp", scope: "project" }, context(root));
+        expect(explicit.status).not.toBe("ok");
+        if (explicit.status !== "ok" && explicit.status !== "usage") {
+          expect(explicit.details).toMatchObject({ target: "omp", scope: "project" });
+          expect((explicit.details?.errors as string[]).join("\n")).toContain("omp has no project-scoped plugin installation");
+        }
+      } finally {
+        process.env.PATH = savedPath;
+      }
+    });
+  });
 });
 
 describe("harness language preferences and config command", () => {

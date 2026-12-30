@@ -20,7 +20,7 @@ import { SUPPORTED_TARGETS, type InitOptions } from "./types";
 import { MCP_PROFILES, isMcpProfile } from "./adapters/mcp-config";
 import { parseCsv, readHarnessVersion, readJson, reportSurfaceVersions, writeJson } from "./utils";
 import { registerMcpCommand } from "./mcp/command";
-import { runSetup, type SetupLevel } from "./setup";
+import { runSetup } from "./setup";
 import { isSkillLevel, resolveSkillLevel, SKILL_LEVELS } from "./setup/skill-tiers";
 
 const packageVersion = readHarnessVersion();
@@ -296,6 +296,7 @@ program
       process.exitCode = 2;
       return;
     }
+    const level = resolveSkillLevel(options.level);
     if (options.mcpProfile !== undefined && !isMcpProfile(options.mcpProfile)) {
       console.error(`error: option '--mcp-profile <profile>' argument '${options.mcpProfile}' is invalid. Allowed choices are ${MCP_PROFILES.join(", ")}.`);
       process.exitCode = 2;
@@ -307,7 +308,7 @@ program
       return;
     }
     const report = runSetup({
-      level: options.level satisfies SetupLevel,
+      level,
       withMcp: options.withMcp,
       mcpProfile: options.mcpProfile,
       hooks: options.hooks,

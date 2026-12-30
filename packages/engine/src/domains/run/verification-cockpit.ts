@@ -218,6 +218,38 @@ export type DoctorVerificationResult = {
   next: string[][];
 };
 
+function parseCoveredPathsFromSkillMd(content: string, sourcePath: string): { paths: string[]; error: string | null } {
+  const { frontmatter, fenced } = extractFrontmatterAndBody(content);
+  if (!fenced || frontmatter.trim() === "") return { paths: [], error: null };
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = parseDocumentFrontmatter(frontmatter, sourcePath);
+  } catch (error) {
+    return { paths: [], error: error instanceof Error ? error.message : String(error) };
+  }
+  const raw = parsed.covered_paths;
+  if (!Array.isArray(raw)) return { paths: [], error: null };
+  const paths = raw
+    .filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "")
+    .map(normalizeCoveredPath)
+    .filter((entry) => entry !== "");
+  return { paths, error: null };
+}
+
+function unionCoveredPaths(groups: readonly (readonly string[])[]): string[] {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const group of groups) {
+    for (const raw of group) {
+      const normalized = normalizeCoveredPath(raw);
+      if (normalized === "" || seen.has(normalized)) continue;
+      seen.add(normalized);
+      merged.push(normalized);
+    }
+  }
+  return merged;
+}
+
 function parseCoveredPathsFromFeaturesReadme(readmePath: string): string[] {
   if (!existsSync(readmePath)) return [];
   let content: string;
@@ -329,10 +361,22 @@ export function doctorVerification(input: DoctorVerificationInput): DoctorVerifi
   if (hasSkillMd) {
     const skillMdContent = readFileSync(skillMdPath, "utf8");
     syncCommit = extractSyncCommit(skillMdContent);
+    const skillCovered = parseCoveredPathsFromSkillMd(skillMdContent, skillMdPath);
+    if (skillCovered.error !== null) {
+      checks.push({
+        id: "skill-frontmatter",
+        ok: false,
+        detail: `SKILL.md frontmatter could not be parsed: ${skillCovered.error}`,
+      });
+      warnings.push("SKILL.md frontmatter could not be parsed; covered_paths from SKILL.md were ignored. Fix the frontmatter and rerun mstar verify doctor.");
+    }
     const scope =
       input.coveredPaths !== undefined
         ? input.coveredPaths.map(normalizeCoveredPath).filter((p) => p !== "")
-        : parseCoveredPathsFromFeaturesReadme(featuresReadmePath);
+        : unionCoveredPaths([
+            skillCovered.paths,
+            parseCoveredPathsFromFeaturesReadme(featuresReadmePath),
+          ]);
     const drift = resolveSyncCommitDrift(projectDir, syncCommit, scope, headSha);
     if (drift.status === "missing") {
       checks.push({ id: "sync-commit", ok: false, detail: drift.detail });

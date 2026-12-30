@@ -125,6 +125,9 @@ describe("omp skill-tier extension", () => {
     await emit(extension, "session_start", ctx);
     expect(hidden).toEqual([]);
     expect(resolveSkillTier(" CORE ")).toBe("core");
+    expect(resolveSkillTier("CORE")).toBe("core");
+    expect(resolveSkillTier("Full")).toBe("full");
+    expect(resolveSkillTier("bogus")).toBe("full");
     expect(resolveSkillTier(undefined)).toBe("full");
   });
 

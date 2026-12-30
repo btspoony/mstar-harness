@@ -947,6 +947,53 @@ describe("audit.drift contract", () => {
     });
   });
 
+  test("mines local decision overrides on a local-only repo without an origin remote", async () => {
+    const fixture = await issueHarness({ withCollaboration: false });
+    writeFileSync(path.join(fixture.root, ".mstarc"), "[collaboration]\nmode=local\n");
+    const bundleDir = path.join(fixture.harness, "notes", "2026-12-30", "local-only-bundle");
+    mkdirSync(bundleDir, { recursive: true });
+    writeFileSync(path.join(bundleDir, "goal-contract.md"), [
+      "---",
+      "revision: r1",
+      "decisions:",
+      "  - key: caching-strategy",
+      "    title: Caching strategy",
+      "    options:",
+      "      - id: keep-simple",
+      "        label: Keep simple",
+      "        recommended: true",
+      "      - id: add-cache",
+      "        label: Add cache",
+      "        recommended: false",
+      "---",
+      "",
+      "# Local Only Bundle",
+      "",
+    ].join("\n"));
+    writeFileSync(path.join(bundleDir, "owner-decisions.md"), [
+      "# Owner Decisions",
+      "",
+      "```yaml",
+      'decision_id: "dec-local"',
+      'receipt_id: "OD-LOCAL"',
+      'bundle_id: "local-only-bundle"',
+      'decision_key: "caching-strategy"',
+      'target_revision: "r1"',
+      'action: "decide"',
+      'selected_option: "add-cache"',
+      'decided_at: "2026-12-30T01:00:00.000Z"',
+      "```",
+      "",
+    ].join("\n"));
+    const result = okData(await executeCommand("audit.drift", { harness: fixture.harness, includeDecisions: true }, context(fixture.root))) as DriftData & {
+      decisionOverrides?: Array<{ receiptId: string; selectedOption?: string }>;
+      totals: DriftData["totals"] & { decisionsScanned?: number; skippedDecisionBlocks?: number };
+    };
+    expect(result.totals.decisionsScanned).toBe(1);
+    expect(result.totals.skippedDecisionBlocks).toBe(0);
+    expect(result.decisionOverrides).toEqual([expect.objectContaining({ receiptId: "OD-LOCAL", selectedOption: "add-cache" })]);
+  });
+
   test("returns empty decisionOverrides when --include-decisions runs without owner-decisions.md", async () => {
     const fixture = await issueHarness();
     const result = okData(await executeCommand("audit.drift", { harness: fixture.harness, includeDecisions: true }, context(fixture.root))) as DriftData & {

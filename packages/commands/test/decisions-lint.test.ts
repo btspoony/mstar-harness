@@ -189,6 +189,89 @@ describe("lint --type decisions", () => {
     expect(codesOf(result)).toEqual([]);
   });
 
+  test("resolves the decisions corpus when the target is the repository root", async () => {
+    const agentsRepo = makeRepo();
+    writeFiles(agentsRepo, coreFiles(git(agentsRepo, "rev-parse", "HEAD")));
+    commitAll(agentsRepo, "seed decisions");
+    const fromRoot = await runLint(agentsRepo, { type: "decisions", target: agentsRepo });
+    expect(fromRoot.status).toBe("ok");
+    expect(payloadOf(fromRoot).decisionsDir).toBe(path.join(agentsRepo, ".agents", "decisions"));
+
+    const declaredRepo = makeRepo("decisions-declared-");
+    const sha = git(declaredRepo, "rev-parse", "HEAD");
+    writeFiles(declaredRepo, {
+      ".mstarc": "[config]\ndecisions_dir=docs/decisions\n",
+      ...coreFiles(sha, "docs/decisions"),
+    });
+    commitAll(declaredRepo, "declare decisions dir");
+    const declared = await runLint(declaredRepo, { type: "decisions", target: declaredRepo });
+    expect(declared.status).toBe("ok");
+    expect(payloadOf(declared).decisionsDir).toBe(path.join(declaredRepo, "docs", "decisions"));
+  });
+
+  test("passes through a symlinked outer parent but still refuses in-repo symlinks", async () => {
+    const parent = realpathSync(mkdtempSync(path.join(os.tmpdir(), "decisions-outer-")));
+    roots.push(parent);
+    const repo = path.join(parent, "repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, "init", "-q", "-b", "main");
+    writeFileSync(path.join(repo, "README.md"), "# Fixture\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "init");
+    writeFiles(repo, coreFiles(git(repo, "rev-parse", "HEAD")));
+    commitAll(repo, "seed decisions");
+    const alias = path.join(parent, "alias");
+    symlinkSync(parent, alias);
+    const aliased = await runLint(repo, { type: "decisions", target: path.join(alias, "repo") });
+    expect(aliased.status).toBe("ok");
+    expect(codesOf(aliased)).toEqual([]);
+
+    const outside = mkdtempSync(path.join(os.tmpdir(), "decisions-outside-"));
+    roots.push(outside);
+    rmSync(path.join(repo, ".agents", "decisions"), { recursive: true, force: true });
+    symlinkSync(outside, path.join(repo, ".agents", "decisions"));
+    const linkedCorpus = await runLint(repo, { type: "decisions", target: repo });
+    expect(linkedCorpus).toMatchObject({ status: "refused", code: "decisions.symlink-refused", exitCode: 1 });
+
+    const coreLinkRepo = makeRepo("decisions-core-link-");
+    writeFiles(coreLinkRepo, coreFiles(git(coreLinkRepo, "rev-parse", "HEAD")));
+    commitAll(coreLinkRepo, "seed decisions");
+    const outsideFile = path.join(outside, "principles.md");
+    writeFileSync(outsideFile, "---\nkind: \"principles\"\n---\n\n# Escaped\n");
+    rmSync(path.join(coreLinkRepo, ".agents", "decisions", "principles.md"), { force: true });
+    symlinkSync(outsideFile, path.join(coreLinkRepo, ".agents", "decisions", "principles.md"));
+    const linkedCoreFile = await runLint(coreLinkRepo, { type: "decisions", target: coreLinkRepo });
+    expect(linkedCoreFile).toMatchObject({ status: "refused", code: "decisions.symlink-refused", exitCode: 1 });
+  });
+
+  test("refuses a repository-local symlink loop back to the repository root through an alias", async () => {
+    const parent = realpathSync(mkdtempSync(path.join(os.tmpdir(), "decisions-loop-")));
+    roots.push(parent);
+    const repo = path.join(parent, "repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, "init", "-q", "-b", "main");
+    writeFileSync(path.join(repo, "README.md"), "# Fixture\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "init");
+    writeFiles(repo, coreFiles(git(repo, "rev-parse", "HEAD")));
+    commitAll(repo, "seed decisions");
+    mkdirSync(path.join(repo, ".agents"), { recursive: true });
+    symlinkSync(repo, path.join(repo, ".agents", "back"));
+    const alias = path.join(parent, "alias");
+    symlinkSync(parent, alias);
+    const result = await runLint(repo, { type: "decisions", target: path.join(alias, "repo", ".agents", "back", ".agents", "decisions") });
+    expect(result).toMatchObject({ status: "refused", code: "decisions.symlink-refused", exitCode: 1 });
+  });
+
+  test("refuses a self-loop symlinked decisions target with decisions.symlink-refused", async () => {
+    const repo = makeRepo();
+    mkdirSync(path.join(repo, ".agents"), { recursive: true });
+    const link = path.join(repo, ".agents", "decisions");
+    symlinkSync(link, link);
+    const refused = await runLint(repo, { type: "decisions", target: link });
+    expect(refused).toMatchObject({ status: "refused", code: "decisions.symlink-refused", exitCode: 1 });
+  });
+
   test("reports unreadable decisions and precedents directories as structured rows", async () => {
     if (typeof process.getuid !== "function" || process.getuid() === 0) return;
     const repo = makeRepo();

@@ -488,6 +488,7 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
         targetFile: join(decisionsDir, "precedents", rendered.fileName),
         content: rendered.content,
         force: parsed.data.force,
+        rootDir: checkoutRoot,
       });
       return {
         version: 1,
@@ -505,6 +506,7 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
         targetFile: join(knowledgeDir, rendered.category, rendered.fileName),
         content: rendered.content,
         force: parsed.data.force,
+        rootDir: checkoutRoot,
       });
       return {
         version: 1,
@@ -518,7 +520,7 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
     const targetDir = parsed.data.target !== undefined
       ? resolve(context.cwd, parsed.data.target)
       : defaultTarget;
-    const promoted = promoteSkillDraft({ draftDir, targetDir, force: parsed.data.force });
+    const promoted = promoteSkillDraft({ draftDir, targetDir, force: parsed.data.force, rootDir: checkoutRoot });
     const isRepoSkillTarget = resolve(targetDir) === resolve(defaultTarget);
     const agentsIndex = isRepoSkillTarget
       ? refreshAgentsRepoSkillsIndex(checkoutRoot)

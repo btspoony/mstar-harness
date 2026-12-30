@@ -300,6 +300,39 @@ describe("scanDecisionOverrides", () => {
       "notes/2026-12-30/real-note/owner-decisions.md",
     ]);
   });
+
+  test("counts unparseable and incomplete owner-decision blocks while parsing valid receipts", () => {
+    const harness = tempDir("decision-skipped-blocks-");
+    const bundle = path.join(harness, "notes", "2026-12-30", "mixed-blocks");
+    mkdirSync(bundle, { recursive: true });
+    writeFileSync(path.join(bundle, "owner-decisions.md"), [
+      "# Owner Decisions",
+      "",
+      "```yaml",
+      'decision_id: "dec-valid"',
+      'receipt_id: "OD-001"',
+      'bundle_id: "mixed-blocks"',
+      'decision_key: "approve"',
+      'target_revision: "r1"',
+      'action: "revise"',
+      'note: "Valid receipt"',
+      'decided_at: "2026-12-30T01:00:00.000Z"',
+      "```",
+      "",
+      "```yaml",
+      "key: [unclosed",
+      "```",
+      "",
+      "```yaml",
+      'decision_id: "dec-incomplete"',
+      "```",
+      "",
+    ].join("\n"));
+    const result = scanDecisionOverrides(harness);
+    expect(result.decisionsScanned).toBe(1);
+    expect(result.skippedDecisionBlocks).toBe(2);
+    expect(result.decisionOverrides.map((item) => item.receiptId)).toEqual(["OD-001"]);
+  });
 });
 
 describe("checkCompassHealth", () => {

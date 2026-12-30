@@ -332,39 +332,84 @@ export function renderKnowledgeFromDraft(
   return { fileName: `${draft.name}.md`, content, category };
 }
 
-function assertNoSymlinkAncestors(target: string): void {
+function canonicalAnchorRoot(anchorRoot: string): string {
+  const abs = resolve(anchorRoot);
+  const stat = lstatOrNull(abs);
+  if (stat === null || stat.isSymbolicLink()) return abs;
+  try {
+    return realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+function alignTargetUnderAnchor(target: string, anchorRoot: string): { root: string; target: string } | null {
+  if (isAtOrBelow(target, anchorRoot)) return { root: anchorRoot, target };
+  const canonical = canonicalAnchorRoot(anchorRoot);
+  if (canonical !== anchorRoot && isAtOrBelow(target, canonical)) return { root: canonical, target };
+  const segments = target.split(sep);
+  for (let index = 1; index < segments.length; index += 1) {
+    const prefix = segments.slice(0, index).join(sep) || sep;
+    try {
+      if (realpathSync(prefix) === canonical) {
+        return { root: canonical, target: join(canonical, ...segments.slice(index)) };
+      }
+    } catch {}
+  }
+  return null;
+}
+
+function checkNoSymlinkSegment(current: string, abs: string, requireDirectory: boolean): boolean {
+  let stat;
+  try {
+    stat = lstatSync(current);
+  } catch {
+    return false;
+  }
+  if (stat.isSymbolicLink()) {
+    throw new SkillDraftError(
+      "skill-draft.target-invalid",
+      `refusing to write through symlink ${current}; replace it with a regular directory or file`,
+      { targetDir: abs },
+    );
+  }
+  if (requireDirectory && !stat.isDirectory()) {
+    throw new SkillDraftError(
+      "skill-draft.target-invalid",
+      `target parent is not a directory: ${current}`,
+      { targetDir: abs },
+    );
+  }
+  return true;
+}
+
+function assertNoSymlinkAncestors(target: string, anchorRoot?: string): void {
   const abs = resolve(target);
+  if (anchorRoot !== undefined) {
+    const aligned = alignTargetUnderAnchor(abs, resolve(anchorRoot));
+    if (aligned !== null) {
+      if (!checkNoSymlinkSegment(aligned.root, abs, true)) return;
+      const segments = relative(aligned.root, aligned.target).split(sep).filter((part) => part !== "" && part !== ".");
+      let current = aligned.root;
+      for (let index = 0; index < segments.length; index += 1) {
+        current = join(current, segments[index]!);
+        if (!checkNoSymlinkSegment(current, abs, index < segments.length - 1)) return;
+      }
+      return;
+    }
+  }
   const segments = abs.split(sep);
   let current = segments[0] === "" ? sep : segments[0]!;
   for (let index = 1; index < segments.length; index += 1) {
     current = join(current, segments[index]!);
-    let stat;
-    try {
-      stat = lstatSync(current);
-    } catch {
-      return;
-    }
-    if (stat.isSymbolicLink()) {
-      throw new SkillDraftError(
-        "skill-draft.target-invalid",
-        `refusing to write through symlink ${current}; replace it with a regular directory or file`,
-        { targetDir: abs },
-      );
-    }
-    if (index < segments.length - 1 && !stat.isDirectory()) {
-      throw new SkillDraftError(
-        "skill-draft.target-invalid",
-        `target parent is not a directory: ${current}`,
-        { targetDir: abs },
-      );
-    }
+    if (!checkNoSymlinkSegment(current, abs, index < segments.length - 1)) return;
   }
 }
 
 /** Atomically write one promoted document, refusing symlinks and existing files unless force is set. */
-export function writePromotedDocumentFile(input: { targetFile: string; content: string; force?: boolean }): { targetFile: string } {
+export function writePromotedDocumentFile(input: { targetFile: string; content: string; force?: boolean; rootDir?: string }): { targetFile: string } {
   const abs = resolve(input.targetFile);
-  assertNoSymlinkAncestors(abs);
+  assertNoSymlinkAncestors(abs, input.rootDir);
   const existing = lstatOrNull(abs);
   if (existing !== null) {
     if (existing.isSymbolicLink() || !existing.isFile()) {
@@ -401,7 +446,7 @@ export function writePromotedDocumentFile(input: { targetFile: string; content: 
   return { targetFile: abs };
 }
 
-export function promoteSkillDraft(input: { draftDir: string; targetDir: string; force?: boolean }): PromotedSkillDraft {
+export function promoteSkillDraft(input: { draftDir: string; targetDir: string; force?: boolean; rootDir?: string }): PromotedSkillDraft {
   const draft = readSkillDraft(input.draftDir);
   const canonicalDraft = canonicalPath(draft.draftDir);
   const canonicalTarget = canonicalPath(input.targetDir);
@@ -412,6 +457,7 @@ export function promoteSkillDraft(input: { draftDir: string; targetDir: string; 
       { draftDir: draft.draftDir, targetDir: input.targetDir },
     );
   }
+  assertNoSymlinkAncestors(resolve(input.targetDir), input.rootDir);
   const files = collectDraftFiles(draft.draftDir);
   const staged = files.map((relativePath) => {
     const segments = relativePath.split("/");

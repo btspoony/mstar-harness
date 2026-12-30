@@ -83,7 +83,7 @@ function validatePluginTree(pluginRoot: string): string[] {
   }
   const packageManifest = path.join(pluginRoot, "package.json");
   try {
-    const pkg = JSON.parse(fs.readFileSync(packageManifest, "utf8")) as { omp?: { extensions?: unknown } };
+    const pkg = JSON.parse(fs.readFileSync(packageManifest, "utf8")) as { omp?: { extensions?: unknown; settings?: unknown } };
     const extensions = Array.isArray(pkg.omp?.extensions) ? pkg.omp.extensions : [];
     if (!extensions.includes("./extensions/mcp-identity.js")) {
       errors.push(
@@ -93,6 +93,25 @@ function validatePluginTree(pluginRoot: string): string[] {
     if (!extensions.includes("./extensions/skill-tier.js")) {
       errors.push(
         `omp skill-tier extension is not registered in ${packageManifest}. Update @mstar-harness/omp so its skill-tier extension exposes the default full tier and the core opt-in skillTier setting.`,
+      );
+    }
+    const settings = pkg.omp?.settings !== null && typeof pkg.omp?.settings === "object" && !Array.isArray(pkg.omp.settings)
+      ? pkg.omp.settings as Record<string, unknown>
+      : undefined;
+    const skillTier = settings?.skillTier !== null && typeof settings?.skillTier === "object" && !Array.isArray(settings.skillTier)
+      ? settings.skillTier as Record<string, unknown>
+      : undefined;
+    const skillTierValues = skillTier?.values;
+    const validSkillTier = skillTier !== undefined
+      && skillTier.type === "enum"
+      && skillTier.default === "full"
+      && Array.isArray(skillTierValues)
+      && skillTierValues.includes("full")
+      && skillTierValues.includes("core")
+      && skillTier.env === "MSTAR_SKILL_LEVEL";
+    if (!validSkillTier) {
+      errors.push(
+        `Invalid omp skillTier setting schema in ${packageManifest}: expected type "enum", default "full", values including "full" and "core", and env "MSTAR_SKILL_LEVEL". Update @mstar-harness/omp so its skillTier setting exposes the default full tier and the core opt-in.`,
       );
     }
   } catch {

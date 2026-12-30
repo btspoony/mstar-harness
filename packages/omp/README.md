@@ -12,7 +12,7 @@ omp plugin install @mstar-harness/omp
 
 Restart / new session to pick up skills, commands, and agents.
 
-Default installs expose the **full** tier: every bundled skill is listed out of the box, with no `mstar init` step and no project `.omp/settings.json` mutation. `core` is an explicit opt-in native plugin setting: `omp plugin config set @mstar-harness/omp skillTier core` (or `MSTAR_SKILL_LEVEL=core`). Under `core`, non-core Morning Star skills are hidden from the system prompt listing while `/skill:<name>` and `skill://<name>` stay loadable; custom non-`mstar-*` skills remain visible. The user-global `~/.omp` settings are never written by `mstar init`.
+Default installs expose the **full** tier: every bundled skill is listed out of the box, with no `mstar init` step and no project `.omp/settings.json` mutation. `core` is an explicit opt-in native plugin setting: `omp plugin config set @mstar-harness/omp skillTier core` (or `MSTAR_SKILL_LEVEL=core`). Under `core`, non-core Morning Star skills are hidden from the system prompt listing while `/skill:<name>` and `skill://<name>` stay loadable; custom non-`mstar-*` skills remain visible. `mstar init --target omp` never writes project `.omp/settings.json`; with `--level core` it sets the user-global `skillTier` plugin setting via `omp plugin config set @mstar-harness/omp skillTier core`.
 
 Or use the installer CLI. It installs the published plugin for the selected CLI release, replacing a local link. For a prerelease, specify the exact CLI version and pass `--no-global-cli`:
 
