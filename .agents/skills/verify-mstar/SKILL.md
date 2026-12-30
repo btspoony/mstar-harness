@@ -6,6 +6,8 @@ kind: "verify"
 covered_paths:
   - "packages/cli/test/verify-mstar-hermetic.test.ts"
   - "hooks/mstar-write-gate.mjs"
+  - "hooks/src/**"
+  - "packages/commands/src/families/validation.impl.ts"
   - "packages/engine/src/domains/lint/**"
   - "packages/commands/src/view/**"
 ---

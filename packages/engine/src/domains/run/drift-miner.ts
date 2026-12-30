@@ -661,10 +661,10 @@ const SKIPPED_EVIDENCE_SUBDIRS = new Set([
   "steering",
 ]);
 
-function shouldSkipDecisionDir(lane: "notes" | "evidence", name: string): boolean {
+function shouldSkipDecisionDir(lane: "notes" | "evidence", name: string, depth: number): boolean {
   const lower = name.toLowerCase();
   if (SKIPPED_DECISION_DIRS.has(lower)) return true;
-  if (lane === "evidence") {
+  if (lane === "evidence" && depth > 0) {
     if (SKIPPED_EVIDENCE_SUBDIRS.has(lower)) return true;
     if (lower.startsWith("cp-") || name.startsWith("_")) return true;
   }
@@ -674,7 +674,7 @@ function shouldSkipDecisionDir(lane: "notes" | "evidence", name: string): boolea
 function findDecisionFiles(harnessRoot: string): string[] {
   const root = resolve(harnessRoot);
   const files: string[] = [];
-  const walk = (dir: string, lane: "notes" | "evidence"): void => {
+  const walk = (dir: string, lane: "notes" | "evidence", depth: number): void => {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -686,8 +686,8 @@ function findDecisionFiles(harnessRoot: string): string[] {
       if (entry.isSymbolicLink()) continue;
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (shouldSkipDecisionDir(lane, entry.name)) continue;
-        walk(full, lane);
+        if (shouldSkipDecisionDir(lane, entry.name, depth)) continue;
+        walk(full, lane, depth + 1);
       } else if (entry.isFile() && entry.name === "owner-decisions.md") {
         files.push(full);
       }
@@ -702,7 +702,7 @@ function findDecisionFiles(harnessRoot: string): string[] {
       continue;
     }
     if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
-    walk(laneDir, lane);
+    walk(laneDir, lane, 0);
   }
   return files;
 }

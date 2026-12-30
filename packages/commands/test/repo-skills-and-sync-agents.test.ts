@@ -615,5 +615,20 @@ describe("opt-in compass skills (harness.init --compass + repo-skills lint)", ()
       expect(String(compassRes.details?.recovery)).toContain("mstar harness init --compass");
     }
     expect(fs.readdirSync(outsideCompass)).toHaveLength(0);
+
+    const lateSlugRepo = makeTempRepo("mstar-init-sym-project-goals-");
+    writeFile(lateSlugRepo, "README.md", "# Late Slug\n");
+    commitAll(lateSlugRepo, "init");
+    const outsideLate = makeTempRepo("mstar-init-sym-late-out-");
+    fs.rmSync(path.join(outsideLate, ".git"), { recursive: true, force: true });
+    fs.mkdirSync(path.join(lateSlugRepo, ".agents/skills"), { recursive: true });
+    fs.symlinkSync(outsideLate, path.join(lateSlugRepo, ".agents/skills/project-goals"));
+
+    const lateRes = await executeCommand("harness.init", { path: lateSlugRepo, compass: true }, makeContext(lateSlugRepo));
+    expect(lateRes.exitCode).toBe(1);
+    expect(lateRes.code).toBe("compass.init-skill.symlink-refused");
+    expect(fs.existsSync(path.join(lateSlugRepo, ".mstarc"))).toBe(false);
+    expect(fs.existsSync(path.join(lateSlugRepo, ".mstar"))).toBe(false);
+    expect(fs.readdirSync(outsideLate)).toHaveLength(0);
   });
 });

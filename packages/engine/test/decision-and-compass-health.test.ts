@@ -277,6 +277,8 @@ describe("scanDecisionOverrides", () => {
 
     writeReceipt("notes/2026-12-30/real-note", "OD-REAL-1", "real-note");
     writeReceipt("evidence/run-real/plan-01", "OD-REAL-2", "plan-01");
+    writeReceipt("evidence/cp-checkout", "OD-REAL-3", "cp-checkout");
+    writeReceipt("evidence/base", "OD-REAL-4", "base");
 
     writeReceipt("evidence/run-a/_fixture/harness-template/notes/2026-12-25/demo", "OD-FAKE-1", "demo");
     writeReceipt("evidence/run-b/plan-02/fixture/notes/2026-12-30/sample", "OD-FAKE-2", "sample");
@@ -288,9 +290,11 @@ describe("scanDecisionOverrides", () => {
     writeReceipt("notes/2026-12-30/real-note/sealed", "OD-FAKE-8", "sealed");
 
     const result = scanDecisionOverrides(harness);
-    expect(result.decisionsScanned).toBe(2);
-    expect(result.decisionOverrides.map((item) => item.receiptId)).toEqual(["OD-REAL-2", "OD-REAL-1"]);
+    expect(result.decisionsScanned).toBe(4);
+    expect(result.decisionOverrides.map((item) => item.receiptId)).toEqual(["OD-REAL-4", "OD-REAL-3", "OD-REAL-2", "OD-REAL-1"]);
     expect(result.decisionOverrides.map((item) => item.sourcePath)).toEqual([
+      "evidence/base/owner-decisions.md",
+      "evidence/cp-checkout/owner-decisions.md",
       "evidence/run-real/plan-01/owner-decisions.md",
       "notes/2026-12-30/real-note/owner-decisions.md",
     ]);

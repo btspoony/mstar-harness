@@ -30,6 +30,13 @@ export async function scaffoldHarness(root: string, options: ScaffoldOptions = {
     ? "compass.init-skill.symlink-refused"
     : "harness.init-skill.symlink-refused";
   assertNoRepoSkillSymlinks(repoRoot, "corpus-discovery", corpusSymlinkCode);
+  if (hasDesignSystemSurface(repoRoot)) {
+    assertNoRepoSkillSymlinks(repoRoot, "design-system", "design-md.init-skill.symlink-refused");
+  }
+  if (options.compass === true) {
+    assertNoRepoSkillSymlinks(repoRoot, "design-principles", "compass.init-skill.symlink-refused");
+    assertNoRepoSkillSymlinks(repoRoot, "project-goals", "compass.init-skill.symlink-refused");
+  }
   writeBootstrapMstarc(repoRoot, { knowledge: knowledgeDir, specs: specsDir, adr: adrDir });
   for (const dir of SCAFFOLD_DIRS) mkdirSync(join(harness, dir), { recursive: true });
   mkdirSync(notesDir, { recursive: true });
