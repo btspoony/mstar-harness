@@ -3,10 +3,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { bootstrapVerification } from "../src/domains/run/verification.js";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../..");
-const CLI_BUNDLE = join(REPO_ROOT, "packages/cli/dist/mstar-harness.js");
+const ENGINE_RUN_BUNDLE = join(REPO_ROOT, "packages/engine/dist/domains/run/index.js");
 const NODE_BIN = process.env.MSTAR_TEST_NODE_BIN ?? "node";
 const TEMP_DIRS: string[] = [];
 
@@ -58,25 +59,29 @@ describe("verify doctor covered-path globs under the Node CLI", () => {
     const boot = bootstrapVerification({ harnessRoot: harness, projectDir: root, app: "demo-app" });
     setSkillCoveredPaths(join(boot.target_dir, "SKILL.md"), ["src/**/*.ts"]);
 
+    const scriptPath = join(home, "run-doctor.mjs");
+    writeFileSync(
+      scriptPath,
+      `import { doctorVerification } from ${JSON.stringify(pathToFileURL(ENGINE_RUN_BUNDLE).href)};\n` +
+        `const result = doctorVerification({ harnessRoot: ${JSON.stringify(harness)}, projectDir: ${JSON.stringify(root)}, app: "demo-app" });\n` +
+        `process.stdout.write(JSON.stringify(result));\n`,
+      "utf8",
+    );
     const env: Record<string, string | undefined> = { ...process.env, HOME: home, USERPROFILE: home };
     env.MSTAR_LEAF_SEAT = undefined;
     env.DSH_MSTAR_LEAF_SEAT = undefined;
-    const proc = spawnSync(
-      NODE_BIN,
-      [CLI_BUNDLE, "verify", "doctor", "--project-dir", root, "--app", "demo-app", "--harness", harness],
-      { cwd: root, env, encoding: "utf8", timeout: 30_000 },
-    );
+    const proc = spawnSync(NODE_BIN, [scriptPath], { cwd: root, env, encoding: "utf8", timeout: 30_000 });
     expect(proc.stderr).toBe("");
     const stdout = proc.stdout ?? "";
-    let envelope: { status?: string; code?: string; data?: { checks?: Array<{ id?: string; ok?: boolean; detail?: string }> } };
+    let result: { ok?: boolean; checks?: Array<{ id?: string; ok?: boolean; detail?: string }> };
     try {
-      envelope = JSON.parse(stdout) as typeof envelope;
+      result = JSON.parse(stdout) as typeof result;
     } catch (error) {
-      throw new Error(`expected JSON envelope on stdout: ${stdout}\n${String(error)}`);
+      throw new Error(`expected JSON result on stdout: ${stdout}\n${String(error)}`);
     }
     expect(proc.status).toBe(0);
-    expect(envelope.status).toBe("ok");
-    const checks = envelope.data?.checks ?? [];
+    expect(result.ok).toBe(true);
+    const checks = result.checks ?? [];
     const covered = checks.find((check) => check.id === "covered-paths");
     expect(covered).toMatchObject({ id: "covered-paths", ok: true });
     expect(checks.some((check) => check.id === "covered-paths-missing" && check.ok === false)).toBe(false);
