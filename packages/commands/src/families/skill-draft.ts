@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter, resolveKnowledgeDir, resolveTrackedResultDir, type ValidationResult } from "@mstar-harness/engine/kernel";
 import { refreshAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
 import { showIssueLocal } from "@mstar-harness/engine/application/issue";
-import { findEphemeralCitations, knowledgeProblemTypeForCategory, lintFiveQuestion, lintFrontmatter, stripFrontmatter } from "@mstar-harness/engine/lint";
+import { KNOWLEDGE_CATEGORY_MAP, findEphemeralCitations, knowledgeProblemTypeForCategory, lintFiveQuestion, lintFrontmatter, stripFrontmatter } from "@mstar-harness/engine/lint";
 import {
   SKILL_DRAFT_FILE,
   SkillDraftError,
@@ -542,12 +542,24 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
       }
       const fmString = (value: unknown): string | undefined => (typeof value === "string" && value.trim() !== "" ? value.trim() : undefined);
       const category = fmString(parsed.data.category) ?? fmString(draftFm.category) ?? "best-practices";
-      const problemType = knowledgeProblemTypeForCategory(category) ?? fmString(draftFm.problem_type) ?? "best_practice";
+      const knownProblemType = knowledgeProblemTypeForCategory(category);
+      const validCategories = [...new Set(Object.values(KNOWLEDGE_CATEGORY_MAP))].sort();
+      if (knownProblemType === null || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(category)) {
+        return refusalEnvelope({
+          command: PROMOTE_ID,
+          status: "refused",
+          code: "skill-draft.knowledge-path-invalid",
+          exitCode: 1,
+          message: `knowledge category "${category}" must be a known single-segment category; valid categories: ${validCategories.join(", ")}`,
+          details: { draftDir, category, categories: validCategories },
+          recovery: "Rerun mstar skill-draft promote <draft-dir> --to knowledge with --category set to one of: api-design, architecture-patterns, best-practices, build-errors, config-errors, conventions, database-issues, design-patterns, developer-experience, documentation, integration-issues, logic-errors, performance-issues, runtime-errors, security-issues, test-failures, testing-patterns, tooling-decisions, ui-bugs, workflow-patterns.",
+        });
+      }
       const moduleName = fmString(parsed.data.module);
       const severity = fmString(parsed.data.severity);
       const rendered = renderKnowledgeFromDraft(draft, {
         category,
-        problemType,
+        problemType: knownProblemType,
         ...(moduleName !== undefined ? { module: moduleName } : {}),
         ...(severity !== undefined ? { severity } : {}),
       });

@@ -250,6 +250,13 @@ export function renderKnowledgeFromDraft(
   const body = draftBodyWithoutFrontmatter(draft);
   const moduleName = options.module?.trim() || draftFrontmatterValue(draft, "module") || "workflow";
   const category = options.category?.trim() || draftFrontmatterValue(draft, "category") || "best-practices";
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(category)) {
+    throw new SkillDraftError(
+      "skill-draft.knowledge-path-invalid",
+      `knowledge category "${category}" must be a single lowercase-hyphen directory segment`,
+      { draftDir: draft.draftDir, category },
+    );
+  }
   const severity = options.severity?.trim() || draftFrontmatterValue(draft, "severity") || "low";
   const problemType = options.problemType?.trim() || draftFrontmatterValue(draft, "problem_type") || "best_practice";
   const content = [

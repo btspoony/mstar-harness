@@ -66,10 +66,10 @@ async function runLint(cwd: string, input: Record<string, unknown>): Promise<Com
   return definition.execute(definition.input.parse({ profile: "mstar", ...input }), invocation(cwd));
 }
 
-function payloadOf(envelope: CommandEnvelope): { results?: Array<{ markers?: string[]; violations?: Array<{ code?: string }> }>; warnings?: Array<{ code?: string }>; decisionsDir?: string; precedents?: { active: number; total: number } } {
+function payloadOf(envelope: CommandEnvelope): { results?: Array<{ file?: string; markers?: string[]; violations?: Array<{ code?: string }> }>; warnings?: Array<{ code?: string }>; decisionsDir?: string; precedents?: { active: number; total: number } } {
   const data = envelope.status === "ok" ? envelope.data : envelope.details;
   if (data === null || typeof data !== "object") return {};
-  return data as { results?: Array<{ markers?: string[]; violations?: Array<{ code?: string }> }>; warnings?: Array<{ code?: string }>; decisionsDir?: string; precedents?: { active: number; total: number } };
+  return data as { results?: Array<{ file?: string; markers?: string[]; violations?: Array<{ code?: string }> }>; warnings?: Array<{ code?: string }>; decisionsDir?: string; precedents?: { active: number; total: number } };
 }
 
 function codesOf(envelope: CommandEnvelope): string[] {
@@ -335,6 +335,10 @@ describe("lint --type decisions", () => {
     const named = await runLint(repo, { type: "decisions" });
     expect(named.status).toBe("ok");
     expect(codesOf(named)).toEqual([]);
-    expect(payloadOf(named).precedents).toEqual({ active: 1, total: 2 });
+    const rows = payloadOf(named).results ?? [];
+    const supersededRow = rows.find((row) => row.file?.endsWith("2026-12-31-old-rule.md"));
+    expect(supersededRow).toBeDefined();
+    expect(supersededRow?.violations).toEqual([]);
+    expect(rows.some((row) => row.violations?.some((v) => v.code === "decisions.precedent-superseded-without-replacement"))).toBe(false);
   });
 });

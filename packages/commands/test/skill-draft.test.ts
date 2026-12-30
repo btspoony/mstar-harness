@@ -758,6 +758,24 @@ describe("skill-draft.promote", () => {
     expect(inferredFm).toMatchObject({ module: "docs", category: "conventions", problem_type: "convention", severity: "high" });
   });
 
+  test("rejects unsafe and unknown knowledge categories with an executable recovery", async () => {
+    const generated = okData<{ draftPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ overwrite: true }), context()),
+    );
+    for (const category of ["../../escape", "not-a-known-category"]) {
+      const refused = refusalOf(
+        await executeCommand("skill-draft.promote", { draft: generated.draftPath, to: "knowledge", category }, context()),
+      );
+      expect(refused.code).toBe("skill-draft.knowledge-path-invalid");
+      const recovery = String(refused.details?.recovery ?? "");
+      expect(recovery).toContain("mstar skill-draft promote");
+      expect(recovery).toContain("best-practices");
+      expect(recovery).toContain("conventions");
+    }
+    expect(existsSync(path.join(repo, "escape"))).toBe(false);
+    expect(existsSync(path.join(repo, ".agents", "knowledge", "not-a-known-category"))).toBe(false);
+  });
+
   test("refuses lint-failing, budget-failing, invalid and symlinked drafts before touching the target", async () => {
     const headings = ["Load Order", "Workflow", "Decision Rules", "Evidence", "References"];
 
