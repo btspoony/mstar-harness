@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { checkoutRootOrFailure, mainWorktreeRoot } from "../kernel/git-probe.js";
 import { findMstarc, MSTARC_FILE } from "../kernel/mstarc.js";
 import {
+  findSymlinkOnPath,
   mstarcDirOverride,
   resolveDecisionsDir,
   resolveScaffoldDirs,
@@ -407,29 +408,10 @@ covered_paths:
 Keep each precedent concise: ruling, context, counter-example, and links to the receipt or ADR.
 `;
 
-function throwIfSymlink(candidate: string, code: string): void {
-  try {
-    if (lstatSync(candidate).isSymbolicLink()) {
-      throw new Error(`${code}: refusing to write through symlink ${candidate}. Replace the symlink with a regular directory or file under the repository root and retry.`);
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-    throw error;
-  }
-}
-
 function assertPathNoSymlinks(repoRoot: string, target: string, code: string): void {
-  const absRoot = resolve(repoRoot);
-  const absTarget = resolve(target);
-  const rel = relative(absRoot, absTarget);
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
-    throwIfSymlink(absTarget, code);
-    return;
-  }
-  let current = absRoot;
-  for (const segment of rel.split(/[\\/]/).filter((part) => part !== "")) {
-    current = join(current, segment);
-    throwIfSymlink(current, code);
+  const symlink = findSymlinkOnPath(repoRoot, target);
+  if (symlink !== null) {
+    throw new Error(`${code}: refusing to write through symlink ${symlink}. Replace the symlink with a regular directory or file under the repository root and retry.`);
   }
 }
 

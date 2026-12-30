@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { hasUnpinnedFrontmatterSyncCommit, scaffoldHarness, syncAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
-import { CANONICAL_ROLE_IDS, CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, HOST_IDS, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveDecisionsDir, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveRunsDir, TOOL_SIGNALS, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
+import { CANONICAL_ROLE_IDS, CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, findSymlinkOnPath, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, HOST_IDS, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveDecisionsDir, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveRunsDir, TOOL_SIGNALS, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
 import type { CollaborationLocation, HostId, ProcessLanguage, StoreContext, ToolSignal } from "@mstar-harness/engine/kernel";
 import { checkPathOwnership, isResultPath, nearestExistingDir, pathOwnershipWarning, probeCheckoutRoot, probePathOwnership, setArtifactStore, createFsStore } from "@mstar-harness/engine/run";
 import type { PathOwnershipFinding, PathOwnershipTarget, PathOwnershipWarning } from "@mstar-harness/engine/run";
@@ -425,30 +425,10 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; deci
     ? resolveDecisionsDir(resolvedHarness, { create: false, repoRoot: workspaceRootForDecisions })
     : null;
   const readRegularDecisionsFile = (abs: string): string | null => {
-    const rel = path.relative(workspaceRootForDecisions, abs);
-    if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
-      try {
-        const st = fs.lstatSync(abs);
-        return st.isFile() && !st.isSymbolicLink() ? fs.readFileSync(abs, "utf8") : null;
-      } catch {
-        return null;
-      }
-    }
-    let cur = workspaceRootForDecisions;
-    const parts = rel.split(path.sep).filter((part) => part !== "");
-    for (let i = 0; i < parts.length; i += 1) {
-      cur = path.join(cur, parts[i]!);
-      try {
-        const st = fs.lstatSync(cur);
-        if (st.isSymbolicLink()) return null;
-        if (i === parts.length - 1 && !st.isFile()) return null;
-        if (i < parts.length - 1 && !st.isDirectory()) return null;
-      } catch {
-        return null;
-      }
-    }
     try {
-      return fs.readFileSync(abs, "utf8");
+      if (findSymlinkOnPath(workspaceRootForDecisions, abs) !== null) return null;
+      const st = fs.lstatSync(abs);
+      return st.isFile() ? fs.readFileSync(abs, "utf8") : null;
     } catch {
       return null;
     }

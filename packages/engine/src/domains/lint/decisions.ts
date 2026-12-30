@@ -1,15 +1,16 @@
 import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { ValidationResult } from "../../kernel/core.js";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "../../kernel/document-frontmatter.js";
 import { cellText, compassTable } from "../../kernel/markdown-table.js";
-import { resolveDecisionsDir } from "../../kernel/path.js";
+import { findSymlinkOnPath, resolveDecisionsDir } from "../../kernel/path.js";
 import { resolveSyncCommitDrift } from "../../kernel/sync-commit.js";
 
 export const DECISIONS_CORE_FILES = ["principles.md", "goals.md", "autonomy.md"] as const;
 export const DECISIONS_LINE_ADVISORY = 80;
 
 const PRECEDENT_FILENAME_RE = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
+const PRINCIPLE_ID_RE = /^P\d+$/;
 const PRECEDENT_STATUSES = ["active", "superseded", "archived"] as const;
 const PRECEDENT_SOURCE_TYPES = ["owner-decision", "override", "adr", "pr-disagreement"] as const;
 const CORE_KINDS: Record<(typeof DECISIONS_CORE_FILES)[number], string> = {
@@ -43,29 +44,6 @@ export type LintDecisionsOptions = {
 
 function finding(code: string, message: string, fix: string, severity: ValidationResult["severity"] = "medium"): DecisionsLintFinding {
   return { ok: false, severity, code, message, fix };
-}
-
-function findSymlinkOnPath(root: string, target: string): string | null {
-  const absRoot = resolve(root);
-  const absTarget = resolve(target);
-  const rel = relative(absRoot, absTarget);
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
-    try {
-      return lstatSync(absTarget).isSymbolicLink() ? absTarget : null;
-    } catch {
-      return null;
-    }
-  }
-  let current = absRoot;
-  for (const segment of rel.split(sep).filter((part) => part !== "")) {
-    current = join(current, segment);
-    try {
-      if (lstatSync(current).isSymbolicLink()) return current;
-    } catch {
-      return null;
-    }
-  }
-  return null;
 }
 
 function fenceBalanced(text: string): boolean {
@@ -332,12 +310,12 @@ function validatePrecedent(
     );
   }
   const principles = readStringArray(parsed.principles);
-  if (principles === null || principles.length === 0 || principles.some((entry) => entry.trim() === "")) {
+  if (principles === null || principles.length === 0 || principles.some((entry) => !PRINCIPLE_ID_RE.test(entry.trim()))) {
     row.violations.push(
       finding(
         "decisions.precedent-frontmatter",
-        `precedent ${fileName} principles must be a non-empty string array`,
-        `Declare principles as a non-empty list of P# ids in ${fileName}.`,
+        `precedent ${fileName} principles must be a non-empty array of P# ids`,
+        `Declare principles as a non-empty list of P# ids (for example P1) in ${fileName}.`,
       ),
     );
   }

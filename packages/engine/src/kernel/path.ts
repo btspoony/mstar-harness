@@ -5,8 +5,8 @@
  * and plan-writing path gate.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ValidationResult } from "./core.js";
 import type { StoreContext } from "./contracts.js";
 import { CoordinationError, isNonEmptyString } from "./coordination-primitives.js";
@@ -253,6 +253,47 @@ export function assertSafePathComponent(value: string, what: string): void {
       `${what} must be a single safe path component ([A-Za-z0-9._-]+; not "", ".", "..", or containing "/" or "\\") \u2014 got ${JSON.stringify(value)}`,
     );
   }
+}
+
+/**
+ * Return the first symlinked segment from `root` toward `target`, walking `..`
+ * segments for configured paths outside `root`; `null` when none exists.
+ */
+export function findSymlinkOnPath(root: string, target: string): string | null {
+  const absRoot = resolve(root);
+  const absTarget = resolve(target);
+  const rel = relative(absRoot, absTarget);
+  if (rel === "") {
+    try {
+      return lstatSync(absTarget).isSymbolicLink() ? absTarget : null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return null;
+      throw error;
+    }
+  }
+  if (isAbsolute(rel)) {
+    try {
+      return lstatSync(absTarget).isSymbolicLink() ? absTarget : null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return null;
+      throw error;
+    }
+  }
+  let current = absRoot;
+  for (const segment of rel.split(sep).filter((part) => part !== "")) {
+    if (segment === "..") {
+      current = dirname(current);
+      continue;
+    }
+    current = join(current, segment);
+    try {
+      if (lstatSync(current).isSymbolicLink()) return current;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return null;
+      throw error;
+    }
+  }
+  return null;
 }
 
 /**

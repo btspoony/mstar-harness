@@ -125,7 +125,7 @@ describe("lint --type decisions", () => {
       ".agents/decisions/principles.md": `---\nkind: "wrong"\nsync_commit: "not-a-sha"\ncovered_paths: "README.md"\n---\n\n\`\`\`text\nunclosed fence\n.mstar/notes/2026-12-30/demo.md\n`,
       ".agents/decisions/goals.md": `---\nkind: "goals"\nsync_commit: "${sha}"\ncovered_paths:\n  - "README.md"\n---\n\n# Goals\n\n## Subsystem Goals & Guardrails\n\n| Subsystem | Goal |\n| --- | --- |\n| Engine | Deterministic |\n`,
       ".agents/decisions/autonomy.md": `---\nkind: "autonomy"\nsync_commit: "${sha}"\ncovered_paths:\n  - "README.md"\n---\n\n# Autonomy\n\n## L0\n`,
-      ".agents/decisions/precedents/bad-name.md": `---\nstatus: pending\nprinciples: []\nsubsystems: "engine"\nreconsider_trigger: ""\nsource_type: guess\n---\n\n# Bad\n`,
+      ".agents/decisions/precedents/bad-name.md": `---\nstatus: pending\nprinciples:\n  - performance\nsubsystems: "engine"\nreconsider_trigger: ""\nsource_type: guess\n---\n\n# Bad\n`,
     });
     const result = await runLint(repo, { type: "decisions" });
     expect(result.status).toBe("refused");
@@ -176,6 +176,24 @@ describe("lint --type decisions", () => {
     mkdirSync(path.join(symlinkRepo, ".agents"), { recursive: true });
     symlinkSync(outside, path.join(symlinkRepo, ".agents", "decisions"));
     const refused = await runLint(symlinkRepo, { type: "decisions", target: path.join(symlinkRepo, ".agents", "decisions") });
+    expect(refused).toMatchObject({ status: "refused", code: "decisions.symlink-refused", exitCode: 1 });
+  });
+
+  test("refuses a configured decisions_dir whose parent segment is a symlink", async () => {
+    const parent = realpathSync(mkdtempSync(path.join(os.tmpdir(), "decisions-parent-")));
+    roots.push(parent);
+    const repo = path.join(parent, "repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, "init", "-q", "-b", "main");
+    writeFileSync(path.join(repo, "README.md"), "# Fixture\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "init");
+    const outside = mkdtempSync(path.join(os.tmpdir(), "decisions-linked-outside-"));
+    roots.push(outside);
+    mkdirSync(path.join(outside, "decisions"), { recursive: true });
+    symlinkSync(outside, path.join(parent, "shared"));
+    writeFiles(repo, { ".mstarc": "[config]\ndecisions_dir=../shared/decisions\n" });
+    const refused = await runLint(repo, { type: "decisions" });
     expect(refused).toMatchObject({ status: "refused", code: "decisions.symlink-refused", exitCode: 1 });
   });
 });

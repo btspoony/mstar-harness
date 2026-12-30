@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import path from "node:path";
@@ -389,6 +390,49 @@ describe("checkCompassHealth", () => {
       status: "active",
       target: "v7",
     }]);
+  });
+
+  test("reports stale sync_commit drift on active precedents", () => {
+    const project = tempDir("decisions-precedent-stale-");
+    const git = (...args: string[]): string =>
+      execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", ...args], {
+        cwd: project,
+        encoding: "utf8",
+      }).trim();
+    git("init", "-q", "-b", "main");
+    writeFileSync(path.join(project, "README.md"), "# Fixture\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+    const sha = git("rev-parse", "HEAD");
+    const decisionsDir = path.join(project, ".agents", "decisions");
+    mkdirSync(path.join(decisionsDir, "precedents"), { recursive: true });
+    writeFileSync(path.join(decisionsDir, "principles.md"), `---\nkind: "principles"\nsync_commit: "${sha}"\ncovered_paths:\n  - README.md\n---\n\n# Principles\n\n## P1\n`);
+    writeFileSync(path.join(decisionsDir, "goals.md"), `---\nkind: "goals"\nsync_commit: "${sha}"\ncovered_paths:\n  - README.md\n---\n\n# Goals\n\n## Subsystem Goals & Guardrails\n\n| Subsystem | Goal | Guardrail |\n| --- | --- | --- |\n| Engine | Deterministic | Pure core |\n`);
+    writeFileSync(path.join(decisionsDir, "autonomy.md"), `---\nkind: "autonomy"\nsync_commit: "${sha}"\ncovered_paths:\n  - README.md\n---\n\n# Autonomy\n\n## L0\n\n## L1\n\n## Single-override revocation ledger\n`);
+    writeFileSync(path.join(decisionsDir, "precedents", "2026-12-30-ruling.md"), `---\nstatus: active\nprinciples:\n  - P1\nsubsystems: []\nreconsider_trigger: "Revisit when policy changes."\nsource_type: owner-decision\nsync_commit: "${sha}"\ncovered_paths:\n  - README.md\n---\n\n# Ruling\n`);
+    writeFileSync(path.join(project, "README.md"), "# Changed\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "change readme");
+
+    const result = checkCompassHealth({ projectDir: project });
+    expect(result.findings.some((entry) => entry.code === "decisions.precedent-sync-commit-stale" && entry.severity === "warning")).toBe(true);
+    expect(result.planboardCandidates.some((entry) => entry.title === "Refresh precedent sync_commit")).toBe(true);
+  });
+
+  test("refuses a configured decisions_dir whose parent segment is a symlink", () => {
+    const parent = tempDir("decisions-parent-");
+    const project = path.join(parent, "repo");
+    mkdirSync(project, { recursive: true });
+    const outside = tempDir("decisions-linked-outside-");
+    symlinkSync(outside, path.join(parent, "shared"));
+    writeFileSync(path.join(project, ".mstarc"), "[config]\ndecisions_dir=../shared/decisions\n");
+    try {
+      checkCompassHealth({ projectDir: project });
+      throw new Error("expected symlink refusal");
+    } catch (error) {
+      expect(error).toBeInstanceOf(CompassHealthError);
+      expect((error as CompassHealthError).code).toBe("audit.health.symlink-refused");
+    }
   });
 
   test("refuses symlinked decisions paths with audit.health.symlink-refused", () => {

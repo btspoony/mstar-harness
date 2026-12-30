@@ -651,6 +651,26 @@ describe("opt-in decisions corpus (harness.init --decisions + lint --type decisi
     expect(fs.readdirSync(outsideLate)).toHaveLength(0);
   });
 
+  test("refuses a configured decisions_dir whose parent segment is a symlink before writing", async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), "mstar-decisions-parent-"));
+    tempDirs.push(parent);
+    const repo = path.join(parent, "repo");
+    fs.mkdirSync(repo, { recursive: true });
+    execFileSync("git", ["init", "-b", "main"], { cwd: repo, stdio: "ignore" });
+    execFileSync("git", ["config", "user.name", "Test User"], { cwd: repo, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repo, stdio: "ignore" });
+    writeFile(repo, "README.md", "# Parent Symlink\n");
+    commitAll(repo, "init");
+    const outside = makeTempRepo("mstar-decisions-parent-out-");
+    fs.rmSync(path.join(outside, ".git"), { recursive: true, force: true });
+    fs.symlinkSync(outside, path.join(parent, "shared"));
+    writeFile(repo, ".mstarc", "[config]\ndecisions_dir=../shared/decisions\n");
+    const res = await executeCommand("harness.init", { path: repo, decisions: true }, makeContext(repo));
+    expect(res.exitCode).toBe(1);
+    expect(res.code).toBe("decisions.init.symlink-refused");
+    expect(fs.readdirSync(outside)).toHaveLength(0);
+  });
+
   test("treats project-decision as a static built-in repo skill exempt from sync_commit", async () => {
     const repo = makeTempRepo("mstar-project-decision-static-");
     writeFile(repo, "README.md", "# Static Router\n");

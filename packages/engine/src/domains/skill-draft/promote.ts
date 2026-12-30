@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "../../kernel/document-frontmatter.js";
+import { extractFrontmatterAndBody, parseDocumentFrontmatter, quoteFrontmatterScalar } from "../../kernel/document-frontmatter.js";
 import { isValidSkillDraftName } from "./render.js";
-import { SKILL_DRAFT_FILE, SkillDraftError } from "./types.js";
+import { PRECEDENT_SOURCE_TYPES, SKILL_DRAFT_FILE, SkillDraftError, type PrecedentSourceType } from "./types.js";
 
 export type SkillDraftInspection = {
   draftDir: string;
@@ -241,9 +241,30 @@ export type RenderedPromotedDocument = {
 /** Render a clean incremental precedent file for `{DECISIONS_DIR}/precedents/`. */
 export function renderPrecedentFromDraft(
   draft: SkillDraftInspection,
-  options: { date?: string } = {},
+  options: {
+    date?: string;
+    principles: readonly string[];
+    sourceType: PrecedentSourceType;
+    reconsiderTrigger?: string;
+  },
 ): RenderedPromotedDocument {
   const date = options.date ?? new Date().toISOString().slice(0, 10);
+  const principles = options.principles.map((entry) => entry.trim()).filter((entry) => entry !== "");
+  if (principles.length === 0 || principles.some((entry) => !/^P\d+$/.test(entry))) {
+    throw new SkillDraftError(
+      "skill-draft.precedent-fields-required",
+      "promoting to a precedent requires non-empty P# principles",
+      { draftDir: draft.draftDir, principles },
+    );
+  }
+  if (!(PRECEDENT_SOURCE_TYPES as readonly string[]).includes(options.sourceType)) {
+    throw new SkillDraftError(
+      "skill-draft.precedent-fields-required",
+      `source_type must be one of ${PRECEDENT_SOURCE_TYPES.join(", ")}`,
+      { draftDir: draft.draftDir, sourceType: options.sourceType },
+    );
+  }
+  const reconsiderTrigger = options.reconsiderTrigger?.trim() || `Revisit when the workflow or boundary described in ${draft.name} changes.`;
   const body = draftBodyWithoutFrontmatter(draft);
   if (body.includes(".mstar/")) {
     throw new SkillDraftError(
@@ -263,10 +284,10 @@ export function renderPrecedentFromDraft(
     "---",
     "status: active",
     "principles:",
-    "  - P1",
+    ...principles.map((entry) => `  - ${quoteFrontmatterScalar(entry)}`),
     "subsystems: []",
-    `reconsider_trigger: "Revisit when the workflow or boundary described in ${draft.name} changes."`,
-    "source_type: override",
+    `reconsider_trigger: ${quoteFrontmatterScalar(reconsiderTrigger)}`,
+    `source_type: ${options.sourceType}`,
     "---",
     "",
     `# Precedent: ${draft.name}`,

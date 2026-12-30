@@ -192,6 +192,9 @@ describe("audit.health contract", () => {
       "subsystems: []",
       'reconsider_trigger: "When merge policy changes."',
       "source_type: owner-decision",
+      `sync_commit: "${sha}"`,
+      "covered_paths:",
+      "  - README.md",
       "---",
       "",
       "# Merge policy",
@@ -239,6 +242,7 @@ describe("audit.health contract", () => {
     expect(principles?.stalePaths).toEqual(["README.md"]);
     expect(data.findings.some((item) => item.code === "decisions.length-advisory" && item.severity === "advisory")).toBe(true);
     expect(data.findings.some((item) => item.code === "decisions.router-missing" && item.severity === "advisory")).toBe(true);
+    expect(data.findings.some((item) => item.code === "decisions.precedent-sync-commit-stale" && item.severity === "warning")).toBe(true);
     expect(data.precedents).toEqual({ active: 1, total: 1 });
     expect(data.subsystems).toEqual([{
       subsystem: "Engine",

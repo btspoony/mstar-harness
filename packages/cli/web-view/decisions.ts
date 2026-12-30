@@ -61,10 +61,10 @@ export function buildPromoteDraftCommand(
   const chosen = receipt.action === "select" ? receipt.selectedOption : receipt.action;
   if (chosen !== "approve-promote") return null;
   const resolvedDir = decision.preview?.draftDir?.trim();
-  if (resolvedDir) return `mstar skill-draft promote ${shellArg(resolvedDir)}`;
+  if (resolvedDir) return `mstar skill-draft promote ${shellArg(resolvedDir)} --to workflow-skill`;
   const relPath = decision.bundleId.startsWith("notes:") ? decision.bundleId.slice(6).trim() : decision.bundleId.trim();
   if (!relPath) return null;
-  return `mstar skill-draft promote ${shellArg(`.mstar/notes/${relPath}`)}`;
+  return `mstar skill-draft promote ${shellArg(`.mstar/notes/${relPath}`)} --to workflow-skill`;
 }
 
 export function isDecisionDecided(

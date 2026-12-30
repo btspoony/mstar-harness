@@ -492,7 +492,7 @@ type CorpusType = keyof typeof corpusDirs;
  *
  * see skills/mstar-conventions/SKILL.md
  */
-function resolveCorpusDir(context: InvocationContext, type: CorpusType): { ok: true; dir: string } | { ok: false; envelope: CommandEnvelope<never> } {
+function resolveCorpusDir(context: InvocationContext, type: CorpusType): { ok: true; dir: string; root: string } | { ok: false; envelope: CommandEnvelope<never> } {
   const root = probeCheckoutRoot(context.cwd);
   if (root === null) throw new SddScriptError(`usage: lint --type ${type} without a target needs a git checkout - ${context.cwd} is not inside one; pass the directory`, 2);
   const harnessDir = path.join(root, ".mstar");
@@ -508,7 +508,7 @@ function resolveCorpusDir(context: InvocationContext, type: CorpusType): { ok: t
   // file must refuse here, never quietly become the single-document check that
   // an explicitly passed file keeps.
   if (!statSync(dir).isDirectory()) return corpusRefusal(type, entry, fact, dir, "not-directory");
-  return { ok: true, dir };
+  return { ok: true, dir, root };
 }
 
 /** The corpus refusal: the resolved path, the declaration when one is in scope,
@@ -1762,7 +1762,9 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         }
         if (forced === "decisions") {
           const targetDir = isDir ? abs : path.dirname(abs);
-          const decisionsRoot = probeCheckoutRoot(targetDir) ?? targetDir;
+          const decisionsRoot = resolved !== undefined && corpus === "decisions"
+            ? resolved.root
+            : probeCheckoutRoot(context.cwd) ?? probeCheckoutRoot(targetDir) ?? targetDir;
           const decisions = lintDecisionsCorpus(decisionsRoot, { decisionsDir: targetDir });
           const results = decisions.results.map((row) => ({ file: row.file, violations: row.violations as Violation[], markers: row.markers }));
           if (decisions.warnings.length > 0) {

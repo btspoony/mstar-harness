@@ -1,4 +1,5 @@
 export {
+  PRECEDENT_SOURCE_TYPES,
   SKILL_DRAFT_FILE,
   SKILL_DRAFT_INPUT_EXTENSIONS,
   SKILL_DRAFT_MAX_CHARS,
@@ -11,6 +12,7 @@ export {
   type SkillDraftInputKind,
   type SkillDraftKind,
   type SkillDraftMetadata,
+  type PrecedentSourceType,
   type SkillDraftPromoteDestination,
   type SkillDraftRedactionCounts,
   type SkillDraftSample,

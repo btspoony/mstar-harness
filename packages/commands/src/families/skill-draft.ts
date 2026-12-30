@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { join, resolve } from "node:path";
-import { extractFrontmatterAndBody, parseDocumentFrontmatter, resolveDecisionsDir, resolveKnowledgeDir, type ValidationResult } from "@mstar-harness/engine/kernel";
+import { extractFrontmatterAndBody, parseDocumentFrontmatter, resolveKnowledgeDir, resolveTrackedResultDir, type ValidationResult } from "@mstar-harness/engine/kernel";
 import { showIssueLocal } from "@mstar-harness/engine/application/issue";
 import { findEphemeralCitations, lintFiveQuestion, lintFrontmatter, stripFrontmatter } from "@mstar-harness/engine/lint";
 import {
@@ -65,6 +65,9 @@ const promoteInputSchema = z.object({
   draft: z.string().min(1),
   target: z.string().min(1).optional(),
   to: z.enum(["precedent", "knowledge", "workflow-skill"]).optional(),
+  principles: z.string().min(1).optional(),
+  sourceType: z.enum(["owner-decision", "override", "adr", "pr-disagreement"]).optional(),
+  reconsiderTrigger: z.string().min(1).optional(),
   force: z.boolean().default(false),
 }).strict();
 type PromoteInput = z.infer<typeof promoteInputSchema>;
@@ -322,7 +325,7 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
       exitCode: 1,
       message: `draft written to ${skillPath} but skill lint reported ${lintViolations.length} violation(s): ${lintViolations[0]!.code}`,
       details: { draftPath, skillPath, violations: lintViolations },
-      recovery: "Edit the draft SKILL.md to resolve the named lint violations, then run mstar skill-draft promote <draft-dir> to re-check and promote it; alternatively fix the source samples and rerun mstar skill-draft generate --name <slug> --input <file> --overwrite (this replaces draft edits).",
+      recovery: "Edit the draft SKILL.md to resolve the named lint violations, then run mstar skill-draft promote <draft-dir> --to workflow-skill to re-check and promote it; alternatively fix the source samples and rerun mstar skill-draft generate --name <slug> --input <file> --overwrite (this replaces draft edits).",
     });
   }
   const budget = checkSkillDraftBudget(rendered.content);
@@ -339,7 +342,7 @@ async function executeGenerate(raw: GenerateInput, context: InvocationContext): 
       exitCode: 1,
       message: `draft written to ${skillPath} but exceeded the single-file budget: ${violations[0]!.message}`,
       details: { draftPath, skillPath, violations, budget: { lines: budget.lines, chars: budget.chars } },
-      recovery: "Edit the draft SKILL.md to stay within the budget, then run mstar skill-draft promote <draft-dir> to re-check and promote it; alternatively fix the source samples and rerun mstar skill-draft generate --name <slug> --input <file> --overwrite (this replaces draft edits).",
+      recovery: "Edit the draft SKILL.md to stay within the budget, then run mstar skill-draft promote <draft-dir> --to workflow-skill to re-check and promote it; alternatively fix the source samples and rerun mstar skill-draft generate --name <slug> --input <file> --overwrite (this replaces draft edits).",
     });
   }
   return {
@@ -379,7 +382,7 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
       exitCode: 1,
       message: error.message,
       ...(error.details === undefined ? {} : { details: error.details }),
-      recovery: "Point the command at a directory holding a readable SKILL.md draft, then rerun mstar skill-draft promote <draft-dir>.",
+      recovery: "Point the command at a directory holding a readable SKILL.md draft, then rerun mstar skill-draft promote <draft-dir> --to workflow-skill.",
     });
   }
   const lintViolations = draftLintViolations(draft.text);
@@ -391,7 +394,7 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
       exitCode: 1,
       message: `draft ${draft.skillPath} failed skill lint with ${lintViolations.length} violation(s): ${lintViolations[0]!.code}`,
       details: { draftDir, skillPath: draft.skillPath, violations: lintViolations },
-      recovery: "Fix the draft SKILL.md to resolve the named lint violations, then rerun mstar skill-draft promote <draft-dir>.",
+      recovery: "Fix the draft SKILL.md to resolve the named lint violations, then rerun mstar skill-draft promote <draft-dir> --to workflow-skill.",
     });
   }
   const budget = checkSkillDraftBudget(draft.text);
@@ -408,7 +411,7 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
       exitCode: 1,
       message: `draft ${draft.skillPath} exceeded the single-file budget: ${violations[0]!.message}`,
       details: { draftDir, skillPath: draft.skillPath, violations, budget: { lines: budget.lines, chars: budget.chars } },
-      recovery: "Trim the draft SKILL.md to stay within the budget, then rerun mstar skill-draft promote <draft-dir>.",
+      recovery: "Trim the draft SKILL.md to stay within the budget, then rerun mstar skill-draft promote <draft-dir> --to workflow-skill.",
     });
   }
   if (parsed.data.target !== undefined && parsed.data.to !== undefined) {
@@ -445,6 +448,27 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
   const harnessDir = destination === "precedent" || destination === "knowledge"
     ? resolveSkillDraftHarnessDir(context.cwd)
     : null;
+  let precedentFields: { principles: string[]; sourceType: "owner-decision" | "override" | "adr" | "pr-disagreement"; reconsiderTrigger?: string } | undefined;
+  if (destination === "precedent") {
+    const principles = (parsed.data.principles ?? "").split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
+    const sourceType = parsed.data.sourceType;
+    if (principles.length === 0 || principles.some((entry) => !/^P\d+$/.test(entry)) || sourceType === undefined) {
+      return refusalEnvelope({
+        command: PROMOTE_ID,
+        status: "refused",
+        code: "skill-draft.precedent-fields-required",
+        exitCode: 1,
+        message: "promoting to a precedent requires --principles <P1,P2> and --source-type <owner-decision|override|adr|pr-disagreement> so the precedent records real decision facts",
+        details: { draftDir, principles, sourceType: sourceType ?? null },
+        recovery: "Rerun mstar skill-draft promote <draft-dir> --to precedent --principles P1,P2 --source-type owner-decision (or override | adr | pr-disagreement).",
+      });
+    }
+    precedentFields = {
+      principles,
+      sourceType,
+      ...(parsed.data.reconsiderTrigger !== undefined ? { reconsiderTrigger: parsed.data.reconsiderTrigger } : {}),
+    };
+  }
   if ((destination === "precedent" || destination === "knowledge") && harnessDir === null) {
     return refusalEnvelope({
       command: PROMOTE_ID,
@@ -457,9 +481,9 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
     });
   }
   try {
-    if (destination === "precedent" && harnessDir !== null) {
-      const decisionsDir = resolveDecisionsDir(harnessDir, { create: false, repoRoot: checkoutRoot });
-      const rendered = renderPrecedentFromDraft(draft);
+    if (destination === "precedent" && harnessDir !== null && precedentFields !== undefined) {
+      const decisionsDir = resolveTrackedResultDir(checkoutRoot, harnessDir, "decisionsDir");
+      const rendered = renderPrecedentFromDraft(draft, precedentFields);
       const written = writePromotedDocumentFile({
         targetFile: join(decisionsDir, "precedents", rendered.fileName),
         content: rendered.content,
@@ -475,7 +499,7 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
       };
     }
     if (destination === "knowledge" && harnessDir !== null) {
-      const knowledgeDir = resolveKnowledgeDir(harnessDir, { create: false, repoRoot: checkoutRoot });
+      const knowledgeDir = resolveTrackedResultDir(checkoutRoot, harnessDir, "knowledgeDir");
       const rendered = renderKnowledgeFromDraft(draft);
       const written = writePromotedDocumentFile({
         targetFile: join(knowledgeDir, rendered.category, rendered.fileName),
@@ -517,7 +541,7 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
         exitCode: 1,
         message: error.message,
         ...(error.details === undefined ? {} : { details: error.details }),
-        recovery: "Choose a new --target directory or --to destination, or rerun mstar skill-draft promote <draft-dir> --force to overwrite the existing target.",
+        recovery: "Choose a new --target directory or --to destination, or rerun mstar skill-draft promote <draft-dir> --to workflow-skill --force to overwrite the existing target.",
       });
     }
     if (error.code === "skill-draft.target-invalid") {
@@ -528,7 +552,18 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
         exitCode: 1,
         message: error.message,
         ...(error.details === undefined ? {} : { details: error.details }),
-        recovery: "Remove or relocate the conflicting entry, or choose another --target directory or --to destination, then rerun mstar skill-draft promote <draft-dir>.",
+        recovery: "Remove or relocate the conflicting entry, or choose another --target directory or --to destination, then rerun mstar skill-draft promote <draft-dir> --to workflow-skill.",
+      });
+    }
+    if (error.code === "skill-draft.precedent-fields-required") {
+      return refusalEnvelope({
+        command: PROMOTE_ID,
+        status: "refused",
+        code: error.code,
+        exitCode: 1,
+        message: error.message,
+        ...(error.details === undefined ? {} : { details: error.details }),
+        recovery: "Rerun mstar skill-draft promote <draft-dir> --to precedent --principles P1,P2 --source-type owner-decision (or override | adr | pr-disagreement).",
       });
     }
     if (error.code === "skill-draft.lint-failed") {
@@ -549,7 +584,7 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
       exitCode: 1,
       message: error.message,
       ...(error.details === undefined ? {} : { details: error.details }),
-      recovery: "Remove the unsupported entry from the draft directory, then rerun mstar skill-draft promote <draft-dir>.",
+      recovery: "Remove the unsupported entry from the draft directory, then rerun mstar skill-draft promote <draft-dir> --to workflow-skill.",
     });
   }
 }
@@ -574,7 +609,10 @@ const promoteCli: CommandDefinition["cli"] = {
   arguments: [{ key: "draft", required: true, variadic: false }],
   options: [
     { key: "to", flags: "--to <precedent|knowledge|workflow-skill>", required: false, help: "Built-in promotion destination: precedent writes {DECISIONS_DIR}/precedents/<yyyy-mm-dd>-<slug>.md; knowledge writes {KNOWLEDGE_DIR}/<category>/<slug>.md; workflow-skill writes .agents/skills/<slug>/SKILL.md and refreshes AGENTS.md markers." },
-    { key: "target", flags: "--target <dir>", required: false, help: "Exact destination skill directory instead of the default <project>/.agents/skills/<name>/ (mutually exclusive with --to)." },
+    { key: "principles", flags: "--principles <P1,P2>", required: false, help: "Required with --to precedent: comma-separated P# principle ids recorded in the precedent frontmatter." },
+    { key: "sourceType", flags: "--source-type <owner-decision|override|adr|pr-disagreement>", required: false, help: "Required with --to precedent: the real decision source type recorded in the precedent frontmatter." },
+    { key: "reconsiderTrigger", flags: "--reconsider-trigger <text>", required: false, help: "Optional with --to precedent: observable condition that reopens the ruling." },
+    { key: "target", flags: "--target <dir>", required: false, help: "Explicit custom destination directory (mutually exclusive with --to; omitting both --to and --target refuses skill-draft.destination-required)." },
     { key: "force", flags: "--force", required: false, help: "Overwrite an existing destination skill directory or promoted file." },
   ],
 };

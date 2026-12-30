@@ -10,7 +10,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { extractFrontmatterAndBody } from "../../kernel/document-frontmatter.js";
 import { cellText, compassTable } from "../../kernel/markdown-table.js";
-import { resolveDecisionsDir } from "../../kernel/path.js";
+import { findSymlinkOnPath, resolveDecisionsDir } from "../../kernel/path.js";
 import { extractSyncCommit, resolveSyncCommitDrift, type SyncCommitResolution } from "../../kernel/sync-commit.js";
 import { scanDecisionOverrides } from "./drift-miner.js";
 
@@ -109,44 +109,22 @@ function displayPath(projectDir: string, target: string): string {
 }
 
 function assertNoSymlinkSegments(projectDir: string, target: string): void {
-  const absRoot = resolve(projectDir);
-  const absTarget = resolve(target);
-  const rel = relative(absRoot, absTarget);
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) {
-    try {
-      if (lstatSync(absTarget).isSymbolicLink()) {
-        throw new CompassHealthError(
-          "audit.health.symlink-refused",
-          `Refusing to follow symlinked decisions path: ${absTarget}`,
-          "Replace the symlinked entry with a regular directory or file under the project root, then rerun mstar audit health.",
-        );
-      }
-    } catch (error) {
-      if (error instanceof CompassHealthError) throw error;
-    }
-    return;
+  let symlink: string | null;
+  try {
+    symlink = findSymlinkOnPath(projectDir, target);
+  } catch {
+    throw new CompassHealthError(
+      "audit.health.decisions-unreadable",
+      `Decisions path unreadable: ${displayPath(projectDir, target)}`,
+      "Restore read access to the decisions corpus under the project root, then rerun mstar audit health.",
+    );
   }
-  let current = absRoot;
-  for (const segment of rel.split(sep).filter((part) => part !== "")) {
-    current = join(current, segment);
-    let stat;
-    try {
-      stat = lstatSync(current);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw new CompassHealthError(
-        "audit.health.decisions-unreadable",
-        `Decisions path unreadable: ${displayPath(projectDir, current)}`,
-        "Restore read access to the decisions corpus under the project root, then rerun mstar audit health.",
-      );
-    }
-    if (stat.isSymbolicLink()) {
-      throw new CompassHealthError(
-        "audit.health.symlink-refused",
-        `Refusing to follow symlinked decisions path: ${displayPath(projectDir, current)}`,
-        "Replace the symlinked entry with a regular directory or file under the project root, then rerun mstar audit health.",
-      );
-    }
+  if (symlink !== null) {
+    throw new CompassHealthError(
+      "audit.health.symlink-refused",
+      `Refusing to follow symlinked decisions path: ${displayPath(projectDir, symlink)}`,
+      "Replace the symlinked entry with a regular directory or file under the project root, then rerun mstar audit health.",
+    );
   }
 }
 
@@ -263,19 +241,30 @@ function isReadableDirectoryNoFollow(dirPath: string): boolean {
   }
 }
 
-function countActivePrecedents(projectDir: string, decisionsDir: string): { active: number; total: number } {
+type PrecedentScan = {
+  active: number;
+  total: number;
+  drifts: Array<{ relPath: string; name: string; drift: SyncCommitResolution }>;
+};
+
+function countActivePrecedents(
+  projectDir: string,
+  decisionsDir: string,
+  headShaOverride?: string | null,
+): PrecedentScan {
   const precedentsDir = join(decisionsDir, "precedents");
   assertNoSymlinkSegments(projectDir, precedentsDir);
-  if (!existsSync(precedentsDir)) return { active: 0, total: 0 };
+  if (!existsSync(precedentsDir)) return { active: 0, total: 0, drifts: [] };
   let names: string[];
   try {
-    if (!lstatSync(precedentsDir).isDirectory()) return { active: 0, total: 0 };
+    if (!lstatSync(precedentsDir).isDirectory()) return { active: 0, total: 0, drifts: [] };
     names = readdirSync(precedentsDir).sort();
   } catch {
-    return { active: 0, total: 0 };
+    return { active: 0, total: 0, drifts: [] };
   }
   let active = 0;
   let total = 0;
+  const drifts: PrecedentScan["drifts"] = [];
   for (const name of names) {
     if (!name.endsWith(".md") || name === "README.md") continue;
     total += 1;
@@ -283,17 +272,27 @@ function countActivePrecedents(projectDir: string, decisionsDir: string): { acti
     assertNoSymlinkSegments(projectDir, target);
     try {
       if (!lstatSync(target).isFile()) continue;
-      const { frontmatter, fenced } = extractFrontmatterAndBody(readFileSync(target, "utf8"));
+      const content = readFileSync(target, "utf8");
+      const { frontmatter, fenced } = extractFrontmatterAndBody(content);
       if (!fenced) continue;
       const parsed: unknown = parseYaml(frontmatter);
-      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-        if ((parsed as Record<string, unknown>).status === "active") active += 1;
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      const record = parsed as Record<string, unknown>;
+      if (record.status !== "active") continue;
+      active += 1;
+      const syncCommit = typeof record.sync_commit === "string" ? record.sync_commit.trim() : "";
+      if (syncCommit !== "") {
+        drifts.push({
+          relPath: displayPath(projectDir, target),
+          name,
+          drift: resolveSyncCommitDrift(projectDir, syncCommit, extractCoveredPaths(content), headShaOverride),
+        });
       }
     } catch {
       continue;
     }
   }
-  return { active, total };
+  return { active, total, drifts };
 }
 
 function checkRouterAdvisory(projectDir: string, findings: CompassHealthFinding[], candidates: PlanboardCandidateSuggestion[]): void {
@@ -463,7 +462,39 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
     }
   }
 
-  const precedents = countActivePrecedents(projectDir, decisionsDir);
+  const precedentScan = countActivePrecedents(projectDir, decisionsDir, input.headShaOverride);
+  const precedents = { active: precedentScan.active, total: precedentScan.total };
+  for (const entry of precedentScan.drifts) {
+    const { drift } = entry;
+    if (drift.status === "stale") {
+      findings.push({
+        code: "decisions.precedent-sync-commit-stale",
+        severity: "warning",
+        path: entry.relPath,
+        message: drift.detail,
+      });
+      const samplePath = drift.driftedFiles[0] ?? entry.relPath;
+      planboardCandidates.push({
+        title: "Refresh precedent sync_commit",
+        reason: `${entry.name}: ${drift.driftedFiles.length} covered file(s) changed since ${drift.syncCommit} (including ${samplePath}).`,
+        suggestedCommand: planboardAddCommand(`Refresh precedent ${entry.name} sync_commit after drift in ${samplePath}`, entry.relPath),
+      });
+    } else if (drift.status === "missing" || drift.status === "invalid" || drift.status === "diff-error") {
+      findings.push({
+        code: `decisions.precedent-sync-commit-${drift.status}`,
+        severity: "warning",
+        path: entry.relPath,
+        message: drift.detail,
+      });
+      if (drift.status !== "diff-error") {
+        planboardCandidates.push({
+          title: "Pin valid sync_commit in precedent",
+          reason: `${entry.name}: ${drift.detail}`,
+          suggestedCommand: planboardAddCommand(`Pin valid sync_commit in precedent ${entry.name}`, entry.relPath),
+        });
+      }
+    }
+  }
   checkRouterAdvisory(projectDir, findings, planboardCandidates);
 
   let decisionOverrideSummary: CompassHealthResult["decisionOverrideSummary"] = {
