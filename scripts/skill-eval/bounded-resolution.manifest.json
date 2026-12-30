@@ -1281,6 +1281,9 @@
       "audit.health": {
         "excluded": "covered by the shared audit.health contract tests; no bounded-resolution scenario"
       },
+      "audit.decision-eval": {
+        "excluded": "covered by the shared audit.decision-eval contract tests; no bounded-resolution scenario"
+      },
       "issue.tech-debt": {
         "excluded": "status corpus/authority mutation; only the retired-route scenario is represented concretely"
       },

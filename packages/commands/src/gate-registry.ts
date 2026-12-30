@@ -288,6 +288,15 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     testSelector: "packages/commands/test/scaffolds-audit.test.ts::audit report keeps the scaffold domain code for a missing findings file",
   },
   {
+    id: "audit.decision-eval",
+    risk: "destructive-or-privileged",
+    owner: "pm",
+    trigger: "scaffolds blind packets and sealed ground truth under the decision-eval directory in init mode",
+    protectedRisk: "an existing decision-eval cohort overwritten without --force or written through a symlinked path",
+    recovery: { registrationId: "command.invalid-input" },
+    testSelector: "packages/commands/test/audit-decision-eval.test.ts::refuses foreign mode flags, missing --arm-b, and undeclared launch directory",
+  },
+  {
     id: "harness.init",
     risk: "destructive-or-privileged",
     owner: "ops-engineer",

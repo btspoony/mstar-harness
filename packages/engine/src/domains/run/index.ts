@@ -49,6 +49,7 @@ export * from "./verification.js";
 export * from "./verification-journey.js";
 export * from "./drift-miner.js";
 export * from "./compass-health.js";
+export * from "./decision-eval.js";
 export * from "./store.js";
 export * from "./compass.js";
 export * from "./guard-facts.js";

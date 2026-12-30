@@ -1,7 +1,7 @@
 ---
 name: design-principles
 description: "Durable engineering tie-breakers distilled from AGENTS.md, CONCEPTS.md, and DESIGN.md. Read when weighing competing architecture, process, testing, or governance designs."
-sync_commit: "f6328026d9052135f645d5e53da5908c141dbc29"
+sync_commit: "0ea6eaaf2133ec5fe57d4e64721562fff1e100b1"
 kind: "design-principles"
 covered_paths:
   - "CONCEPTS.md"
@@ -25,12 +25,12 @@ Apply these tie-breakers in priority order whenever two or more technically vali
 ## P3 — Single Authoritative Home Over Synchronized Copies
 - **Scope**: Rules, tokens, schemas, documentation, and shared runtime behavior.
 - **Tradeoff order**: One authoritative owner > explicit pointer/reference > duplicated copies > diverging local forks.
-- **Counter-example**: Avoid adding heavy automation or build machinery solely to maintain a trivial boundary that cannot be unified at runtime; document the boundary clearly and verify it where real consumers run.
+- **Counter-example**: A single historical incident is not a recurring failure class; for a trivial boundary that cannot be unified at runtime, wait for a second occurrence (`>= 2`) or an unattended upgrade path before adding permanent CI script or codegen machinery. Document the boundary clearly and verify it where real consumers run.
 
 ## P4 — Programmatic Verification Over Unchecked Prose
 - **Scope**: Agent instructions, CLI contracts, lint rules, and workflow policies.
 - **Tradeoff order**: Deterministic executable check > validated canonical reference > concise judgment prose > wishful wording or unchecked claims.
-- **Counter-example**: Avoid brittle automated matchers for rules that genuinely require human or reading judgment; keep those rules explicit in review guidance rather than encoding noisy heuristics.
+- **Counter-example**: Avoid brittle automated matchers for rules that genuinely require reading judgment; keep those in review guidance. For hybrid visual or runtime gates, hard-fail unambiguous structural invariants while keeping font- or render-jitter-prone secondary deltas advisory.
 
 ## P5 — Observable Outcomes Over Proxies & Static Counts
 - **Scope**: Tests, metrics, evaluations, and review claims.
@@ -40,7 +40,7 @@ Apply these tie-breakers in priority order whenever two or more technically vali
 ## P6 — Recoverability & Agent Self-Navigation
 - **Scope**: User- and agent-facing interfaces, refusals, and error paths.
 - **Tradeoff order**: Idempotent/discoverable state output > actionable recovery via supported commands > documentation asking callers to memorize edge cases.
-- **Counter-example**: Do not retain dead options or duplicate entry paths once a single clear operation expresses the intent.
+- **Counter-example**: Do not retain dead options or duplicate entry paths once a single clear operation expresses the intent. Conversely, `@container` and media queries own viewport layout responsiveness, not host trust boundaries (such as `frame-ancestors` CSP) or distinct embedded chrome contracts — prefer an explicit mode flag when host identity changes security headers or chrome semantics.
 
 ## P7 — Minimal Complete Scope Inside Explicit Choices
 - **Scope**: Implementation planning, refactors, and governance additions.
