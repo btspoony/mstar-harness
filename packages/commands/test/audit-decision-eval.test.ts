@@ -99,6 +99,23 @@ describe("audit.decision-eval command contract", () => {
 
     const lintBad = await executeCommand("audit.decision-eval", { mode: "lint", dir: evalDir }, ctx(root));
     expect(lintBad).toMatchObject({ status: "refused", code: "audit.decision-eval.lint-failed", exitCode: 1 });
+
+    const cleanDir = path.join(root, "clean-score");
+    expect((await executeCommand("audit.decision-eval", { mode: "init", dir: cleanDir }, ctx(root))).status).toBe("ok");
+    const missingPred = await executeCommand("audit.decision-eval", { mode: "score", dir: cleanDir, armB: path.join(root, "no-such-pred.json") }, ctx(root));
+    expect(missingPred).toMatchObject({ status: "refused", code: "audit.decision-eval.missing", exitCode: 1 });
+    if (missingPred.status !== "ok") {
+      expect(String(missingPred.details?.recovery)).toContain("mstar audit decision-eval score --dir <abs> --arm-b <file>");
+      expect(String(missingPred.details?.recovery)).not.toContain("decision-eval init");
+    }
+    const badJsonPred = path.join(root, "bad-pred.json");
+    writeFileSync(badJsonPred, "{bad-json");
+    const malformedPred = await executeCommand("audit.decision-eval", { mode: "score", dir: cleanDir, armB: badJsonPred }, ctx(root));
+    expect(malformedPred).toMatchObject({ status: "refused", code: "audit.decision-eval.invalid-json", exitCode: 1 });
+    if (malformedPred.status !== "ok") {
+      expect(String(malformedPred.details?.recovery)).toContain("JSON syntax errors");
+      expect(String(malformedPred.details?.recovery)).toContain("mstar audit decision-eval score --dir <abs> --arm-b <file>");
+    }
   });
 
   test("refuses foreign mode flags, missing --arm-b, and undeclared launch directory", async () => {

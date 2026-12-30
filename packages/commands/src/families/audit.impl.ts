@@ -565,13 +565,48 @@ export async function executeAuditDecisionEval(
         });
       }
       if (error.code === "audit.decision-eval.missing") {
+        const isPredictionFile = error.message.includes("predictions file");
         return refusalEnvelope({
           command: id,
           status: "refused",
           code: "audit.decision-eval.missing",
           exitCode: 1,
           message: error.message,
-          recovery: "Scaffold the cohort first with mstar audit decision-eval init --dir <abs>, then rerun your command.",
+          recovery: isPredictionFile
+            ? "Confirm the --arm-b / --arm-a predictions file path exists, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+            : input.mode === "score"
+              ? "Scaffold the cohort first with mstar audit decision-eval init --dir <abs>, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+              : "Scaffold the cohort first with mstar audit decision-eval init --dir <abs>, then rerun mstar audit decision-eval lint --dir <abs>.",
+        });
+      }
+      if (error.code === "audit.decision-eval.invalid-json") {
+        const isPredictionFile = error.message.includes("predictions file");
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "audit.decision-eval.invalid-json",
+          exitCode: 1,
+          message: error.message,
+          recovery: isPredictionFile
+            ? "Fix the JSON syntax errors in the predictions file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+            : "Fix the JSON syntax errors in packets/ or sealed/, then rerun mstar audit decision-eval lint --dir <abs>.",
+        });
+      }
+      if (error.code === "audit.decision-eval.invalid-file" || error.code === "audit.decision-eval.unreadable") {
+        const isPredictionFile = error.message.includes("predictions file");
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: error.code,
+          exitCode: 1,
+          message: error.message,
+          recovery: isPredictionFile
+            ? "Confirm the --arm-b / --arm-a predictions file is a readable regular file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+            : input.mode === "init"
+              ? "Ensure the destination path is a writable regular file or directory, then rerun mstar audit decision-eval init --dir <abs>."
+              : input.mode === "score"
+                ? "Ensure packets/ and sealed/ contain readable regular JSON files, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+                : "Ensure packets/ and sealed/ contain readable regular files, then rerun mstar audit decision-eval lint --dir <abs>.",
         });
       }
       if (error.code === "audit.decision-eval.invalid-predictions") {
