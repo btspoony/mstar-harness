@@ -2962,7 +2962,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
           activeOwnerReceiptMatches(ownerWaiverReceipt!, receipts, effectivePrototypeRevision, bundleCandidates);
         if (!attested) {
           const recovery =
-            "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then pass --owner-waiver-receipt <OD-NNN|dec-...> (optionally with --owner-decision-file <abs-path>), or remove the waiver claim from --in-slice.";
+            "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then pass --owner-waiver-receipt <OD-NNN|dec-...> (optionally with --owner-decision-file <abs-path>), or remove the waiver claim from --in-slice / --deferred.";
           throw new VerificationError(
             "verify.prototype-waiver-unattested",
             `Packet claims or deferred exclusions contain prototype waiver intent ("${waiverPhrase}") without an active Owner decision receipt. ${recovery}`,

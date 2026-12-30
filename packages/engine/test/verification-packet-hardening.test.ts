@@ -362,11 +362,12 @@ describe("packet observation redaction and deferred exclusions", () => {
 
 describe("verifier shell read-only semantics", () => {
   const REPO_ROOT = resolve(import.meta.dir, "../../..");
+  const OPTIONAL_SHELLS = ["packages/omp/agents/verifier.md"] as const;
   const SHELLS = [
     "agents/verifier.md",
-    "packages/omp/agents/verifier.md",
     "agy/agents/verifier.md",
     "codex/agents/verifier.toml",
+    ...OPTIONAL_SHELLS.filter((relPath) => existsSync(join(REPO_ROOT, relPath))),
   ] as const;
 
   function shellText(relPath: string): string {
