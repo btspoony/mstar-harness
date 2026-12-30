@@ -17,7 +17,7 @@ When selected, dispatch a **fresh read-only** reviewer (never resume a reviewer)
 The reviewer reads the diff once, does not mutate checkout or re-run Git, and checks spec compliance first, then quality and meaningful consumer-visible test coverage. Its full report contains `Spec Compliance` (including any `⚠️ Cannot verify from diff`), `Issues` by severity and `Task quality: Approved | Needs fixes`; it returns only a compact pointer and verdict. A coverage gap is not an invented defect, and truncation never upgrades the earned verdict. PM resolves every ⚠️ item and cannot complete the task or release dependents while selected scope is uncovered.
 
 ## Evidence and fix loop
-
+For `sync-checkpoint`, judge In-slice claims at each checkpoint; for `async-sidecar`, collect Base/CP-k pairs during the task loop, not only at close.
 Executable changes report affected tests, exact command/selector and actual output; bug fixes include red/green reproduction. Non-executable docs/prompt/skill policy uses real scoped static or before/after evidence:
 
 ```markdown

@@ -388,7 +388,8 @@ export function validateSchemaFields(doc: Record<string, unknown>): ValidationRe
 // ---------------------------------------------------------------------------
 
 /** Result of `referenceExists`: gate verdict + number of refs verified. */
-export type ReferenceCheckResult = GateResult & { checked: number };
+export type ReferenceViolation = ValidationResult & { line?: number; lines?: number[]; ref?: string; explicitRepoPath?: boolean };
+export type ReferenceCheckResult = GateResult & { checked: number; violations: ReferenceViolation[] };
 
 /** see skills/mstar-knowledge/SKILL.md - Known source/doc/config file extensions — a backticked token ending in
  * one is treated as a file path. */
@@ -404,6 +405,17 @@ const LINE_SUFFIX_RE = /:\d+(?:-\d+)?$/;
 const ANCHOR_RE = /#[\w.-]+$/;
 /** see skills/mstar-knowledge/SKILL.md - Directories never walked for module files. */
 const WALK_SKIP_DIRS = new Set(["node_modules", ".git", "dist"]);
+const REPO_ROOT_SEGMENTS: Readonly<Record<string, true>> = {
+  packages: true, docs: true, skills: true, ".agents": true, ".github": true, scripts: true, hooks: true, commands: true, agents: true, src: true, "design-system": true, rules: true, assets: true, tests: true, test: true,
+};
+
+function isExplicitRepoPath(ref: string): boolean {
+  const candidate = ref.replace(LINE_SUFFIX_RE, "").replace(ANCHOR_RE, "").replace(/^\.\//, "");
+  if (REF_EXT_RE.test(candidate)) return true;
+  const slash = candidate.indexOf("/");
+  if (slash <= 0) return false;
+  return REPO_ROOT_SEGMENTS[candidate.slice(0, slash)] === true;
+}
 // simplify: bounded walk (5000 entries) keeps symbol heuristics cheap on large repos, upgrade: raise the cap if module resolution misses in monorepos.
 const MAX_WALK_FILES = 5000;
 
@@ -423,18 +435,32 @@ const MAX_WALK_FILES = 5000;
  * `checked` counts unique refs that verified.
  */
 export function referenceExists(repoRoot: string, docText: string): ReferenceCheckResult {
-  const violations: ValidationResult[] = [];
+  const violations: ReferenceViolation[] = [];
   let checked = 0;
-  const seen = new Set<string>();
+  const byRef = new Map<string, { ref: string; isSymbol: boolean; module?: string; lines: number[] }>();
 
  // see skills/mstar-knowledge/SKILL.md - Collect every distinct backticked ref first, then resolve the distinct
  // module names with ONE bounded walk (O(files) once, not per module).
   const moduleNames = new Set<string>();
-  const refs: { ref: string; isSymbol: boolean; module?: string }[] = [];
+  const refs: { ref: string; isSymbol: boolean; module?: string; lines: number[] }[] = [];
+  let lineCursor = 0;
+  let lineNumber = 1;
+  const lineAt = (index: number): number => {
+    while (lineCursor < index) {
+      if (docText.charAt(lineCursor) === "\n") lineNumber += 1;
+      lineCursor += 1;
+    }
+    return lineNumber;
+  };
   for (const match of docText.matchAll(/`([^`\n]+)`/g)) {
     const ref = match[1].trim();
-    if (ref === "" || seen.has(ref)) continue;
-    seen.add(ref);
+    const line = lineAt(match.index ?? 0);
+    if (ref === "") continue;
+    const prior = byRef.get(ref);
+    if (prior !== undefined) {
+      prior.lines.push(line);
+      continue;
+    }
     if (
       SCHEME_RE.test(ref) ||
       ref.startsWith("{") ||
@@ -449,11 +475,15 @@ export function referenceExists(repoRoot: string, docText: string): ReferenceChe
     if (ref.includes("/") || REF_EXT_RE.test(ref)) {
  // see skills/mstar-knowledge/SKILL.md - Path-shaped refs first (`core.ts` is a file path, not a
  // `module.symbol` ref — same precedence as the pre-single-walk code).
-      refs.push({ ref, isSymbol: false });
+      const entry = { ref, isSymbol: false, lines: [line] };
+      byRef.set(ref, entry);
+      refs.push(entry);
     } else if (SYMBOL_REF_RE.test(ref)) {
       const module = ref.split(".")[0];
       moduleNames.add(module);
-      refs.push({ ref, isSymbol: true, module });
+      const entry = { ref, isSymbol: true, module, lines: [line] };
+      byRef.set(ref, entry);
+      refs.push(entry);
     }
   }
 
@@ -481,36 +511,61 @@ export function referenceExists(repoRoot: string, docText: string): ReferenceChe
     }
   }
 
-  for (const { ref, isSymbol, module } of refs) {
+  for (const { ref, isSymbol, module, lines } of refs) {
     if (!isSymbol || module === undefined) {
       const candidate = ref.replace(LINE_SUFFIX_RE, "").replace(ANCHOR_RE, "");
       if (existsSync(resolve(repoRoot, candidate))) {
         checked++;
       } else {
-        violations.push(
-          violation(
+        violations.push({
+          ...violation(
             "medium",
             "compound.reference.missing-file",
             `referenced path \`${ref}\` does not exist under ${repoRoot} (Maintain Phase 2: referenced code still exists?)`,
             "update the doc to reference an existing path, or delete the stale reference",
           ),
-        );
+          line: lines[0]!,
+          lines,
+          ref,
+          explicitRepoPath: isExplicitRepoPath(ref),
+        });
       }
     } else if (foundModules.has(module)) {
       checked++;
     } else {
-      violations.push(
-        violation(
+      violations.push({
+        ...violation(
           "low",
           "compound.reference.module-missing",
           `symbol ref \`${ref}\` \u2014 heuristic: no ${module}.ts|tsx|js|jsx|mjs|cjs module file found under ${repoRoot} (Maintain Phase 2)`,
           "verify the module file exists, or update the reference",
         ),
-      );
+        line: lines[0]!,
+        lines,
+        ref,
+        explicitRepoPath: false,
+      });
     }
   }
 
   return { ok: violations.length === 0, violations, checked };
+}
+
+/** see skills/mstar-doc-corpus/references/category-mapping.md - problem_type whose mapped category matches the directory name. */
+export function knowledgeProblemTypeForCategory(category: string): string | null {
+  for (const [problemType, mapped] of Object.entries(KNOWLEDGE_CATEGORY_MAP)) {
+    if (mapped === category) return problemType;
+  }
+  return null;
+}
+
+/** see skills/mstar-knowledge/SKILL.md - project referenceExists() findings onto the lint advisory code. */
+export function knowledgeReferenceAdvisories(repoRoot: string, docRelPath: string, docText: string): ReferenceViolation[] {
+  return referenceExists(repoRoot, docText).violations.map((entry) => ({
+    ...entry,
+    code: "compound.reference-missing",
+    message: `${docRelPath}: ${entry.message}`,
+  }));
 }
 
 /**

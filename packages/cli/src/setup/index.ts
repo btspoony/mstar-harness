@@ -312,7 +312,7 @@ function buildChecks(input: {
 
     const mstarcPath = path.join(repoRoot, ".mstarc");
     if (!existsSync(mstarcPath)) {
-      checks.push(check("mstarc", ".mstarc layout declaration", "missing", ".mstarc not found.", "Create `.mstarc` declaring the harness layout (or run `mstar init --target <host> --scope project`)."));
+      checks.push(check("mstarc", ".mstarc layout declaration", "missing", ".mstarc not found.", "Run `mstar harness init` to create `.mstarc` declaring the harness layout."));
     } else if (!statSync(mstarcPath).isFile()) {
       checks.push(check("mstarc", ".mstarc layout declaration", "fail", ".mstarc exists but is not a regular file.", "Replace `.mstarc` with a regular file declaring the harness layout."));
     } else {

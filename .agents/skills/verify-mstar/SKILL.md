@@ -1,11 +1,12 @@
 ---
 name: verify-mstar
 description: Hermetic local behavioral verification checklist and journey runner guide for mstar-harness.
-sync_commit: "6f9937040330cae389423f0a69555ffedcb81320"
+sync_commit: "dd96b8b68991e9855d7553332b47d58b1dcbd112"
 kind: "verify"
 covered_paths:
   - "packages/cli/test/verify-mstar-hermetic.test.ts"
   - "hooks/src/**"
+  - "packages/engine/src/domains/run/**"
   - "packages/commands/src/families/validation.impl.ts"
   - "packages/engine/src/domains/lint/**"
   - "packages/commands/src/view/**"
@@ -31,7 +32,8 @@ The executable suite lives in [packages/cli/test/verify-mstar-hermetic.test.ts](
 bun test packages/cli/test/verify-mstar-hermetic.test.ts
 ```
 
-1. **Built CLI, SQLite Store & Tamper-Lock Write-Gate**: initializes an isolated repo, runs `harness init`, `store init`, and `plan run` with a synthetic coordinator identity, locks a test file via `verify lock-tests`, verifies `hooks/mstar-write-gate.mjs` blocks simulated `Write` calls (exit 2, stderr citing `mstar verify unlock-tests`), unlocks via `verify unlock-tests`, asserts the `unlocked_records` audit entry and gate allow, and records a journey via `verify journey --ability-to-fail` confirmed in `verify status` and `digest.md`.
+1. **Built CLI, Run Ledger & Tamper-Lock Write-Gate**: initializes an isolated repo, runs `harness init`, locks a test file via `verify lock-tests`, verifies `hooks/mstar-write-gate.mjs` blocks simulated `Write` calls (exit 2, stderr citing `mstar verify unlock-tests`), unlocks via `verify unlock-tests`, asserts the `unlocked_records` audit entry and gate allow, and records a journey via `verify journey --ability-to-fail` confirmed in `verify status` and `digest.md`.
+   Live v7.0 run-ledger and verification surfaces are `mstar run` and `mstar verify`; collaboration lanes activate or advance with `mstar store upgrade`.
 2. **`mstar lint` Ratchet Suite**: runs `--type test-hygiene --diff-base`, `--type locked-paths --diff-base`, and `--type arch-boundary --diff-base` against synthetic diffs in an isolated repo with `.mstarc` rules, verifying violation detection and clean passes after remediation or matching unlock records.
 3. **`mstar view serve` Local Web UI**: spawns `view serve --bind 127.0.0.1 --port 0` against an isolated harness, exchanges the announced loopback token URL for a session cookie, asserts HTTP 200 HTML shell and JSON API responses (`/api/packets`, `/api/decisions`), verifies clean termination on `SIGINT` with exit code 130, and confirms the socket closes with no lingering process.
 

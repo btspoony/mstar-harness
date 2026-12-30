@@ -1436,6 +1436,61 @@ describe("scaffoldHarness", () => {
     }
   });
 
+  test("harness init --decisions run from a nested subdirectory backfills the repo-root .mstarc", async () => {
+    const root = tmpRoot("path-scaffold-decisions-subdir-");
+    try {
+      gitRepo(root);
+      const subdir = join(root, "packages", "app");
+      mkdirSync(subdir, { recursive: true });
+      writeFileSync(join(root, ".mstarc"), "[config]\r\nknowledge_dir=docs/knowledge\r\nnotes_dir=local-notes\r\n", "utf8");
+      const harnessDir = await scaffoldHarness(subdir, { decisions: true });
+      expect(harnessDir).toBe(join(root, ".mstar"));
+      const text = readFileSync(join(root, ".mstarc"), "utf8");
+      const config = parseMstarc(text);
+      expect(config.knowledgeDir).toBe("docs/knowledge");
+      expect(config.notesDir).toBe("local-notes");
+      expect(config.decisionsDir).toBe(".agents/decisions");
+      expect(text).toContain("\r\n");
+      expect(resolveDecisionsDir(harnessDir, { create: false, repoRoot: root })).toBe(join(root, ".agents", "decisions"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("harness init --decisions backfills an effective .mstarc inside the harness dir without creating a root copy", async () => {
+    const root = tmpRoot("path-scaffold-decisions-harness-mstarc-");
+    try {
+      gitRepo(root);
+      mkdirSync(join(root, ".mstar"), { recursive: true });
+      writeFileSync(join(root, ".mstar", ".mstarc"), "[config]\r\nknowledge_dir=docs/knowledge\r\nnotes_dir=local-notes\r\n", "utf8");
+      const harnessDir = await scaffoldHarness(root, { decisions: true });
+      expect(existsSync(join(root, ".mstarc"))).toBe(false);
+      const effective = readFileSync(join(root, ".mstar", ".mstarc"), "utf8");
+      const config = parseMstarc(effective);
+      expect(config.knowledgeDir).toBe("docs/knowledge");
+      expect(config.notesDir).toBe("local-notes");
+      expect(config.decisionsDir).toBe("../.agents/decisions");
+      expect(effective).toContain("\r\n");
+      expect(resolveDecisionsDir(harnessDir, { create: false, repoRoot: root })).toBe(join(root, ".agents", "decisions"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("harness init --decisions skips a symlinked .mstarc without writing through the link", async () => {
+    const root = tmpRoot("path-scaffold-decisions-symlink-mstarc-");
+    try {
+      gitRepo(root);
+      const target = join(root, "shared-mstarc");
+      writeFileSync(target, "[config]\nknowledge_dir=docs/knowledge\n", "utf8");
+      symlinkSync(target, join(root, ".mstarc"));
+      await scaffoldHarness(root, { decisions: true });
+      expect(readFileSync(target, "utf8")).not.toContain("decisions_dir");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   test("a rerun preserves the author's edited retrieval skill", async () => {
     const root = tmpRoot("path-scaffold-skill-rerun-");
     try {

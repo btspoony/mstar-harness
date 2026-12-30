@@ -207,13 +207,14 @@ function validateCommon(
           ),
         );
       } else if (drift.status === "stale") {
-        row.violations.push(
-          finding(
-            "decisions.sync-commit-stale",
-            `${sourceName}: ${drift.detail}: ${drift.driftedFiles.slice(0, 5).join(", ")}`,
-            `Review the changed covered_paths and bump sync_commit to HEAD in ${sourceName}.`,
-          ),
+        const warning = finding(
+          "decisions.sync-commit-stale",
+          `${sourceName}: ${drift.detail}: ${drift.driftedFiles.slice(0, 5).join(", ")}`,
+          `Review the changed covered_paths and bump sync_commit to HEAD in ${sourceName} (non-blocking advisory).`,
+          "low",
         );
+        warnings.push(warning);
+        row.markers.push(`decisions.sync-commit-stale: ${warning.message}`);
       }
     }
   }
@@ -293,6 +294,7 @@ function validatePrecedent(
   file: string,
   fileName: string,
   row: DecisionsLintRow,
+  warnings: DecisionsLintFinding[],
   options: { headShaOverride?: string | null },
 ): "active" | "inactive" {
   if (!PRECEDENT_FILENAME_RE.test(fileName)) {
@@ -317,7 +319,7 @@ function validatePrecedent(
     );
     return "inactive";
   }
-  const parsed = validateCommon(root, content, fileName, null, row, [], {
+  const parsed = validateCommon(root, content, fileName, null, row, warnings, {
     requireSync: false,
     advisoryLines: false,
     requireCoveredPaths: false,
@@ -372,6 +374,26 @@ function validatePrecedent(
         "decisions.precedent-frontmatter",
         `precedent ${fileName} source_type must be one of ${PRECEDENT_SOURCE_TYPES.join(", ")}`,
         `Set source_type: owner-decision | override | adr | pr-disagreement in ${fileName}.`,
+      ),
+    );
+  }
+  const supersededBy = (() => {
+    for (const key of ["superseded_by", "superseded-by", "supersededBy", "replaced_by", "replacedBy", "replacement"]) {
+      const raw = parsed[key];
+      if (typeof raw === "string" && raw.trim() !== "") return raw.trim();
+      if (Array.isArray(raw)) {
+        const entries = raw.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "");
+        if (entries.length > 0) return entries.join(", ");
+      }
+    }
+    return "";
+  })();
+  if (status === "superseded" && supersededBy === "") {
+    row.violations.push(
+      finding(
+        "decisions.precedent-superseded-without-replacement",
+        `superseded precedent ${fileName} does not name its replacement`,
+        `Add superseded_by: <replacement precedent file or reference> to ${fileName}, or restore status: active.`,
       ),
     );
   }
@@ -616,7 +638,7 @@ export function lintDecisionsCorpus(projectDir: string, options: LintDecisionsOp
           continue;
         }
         precedents.total += 1;
-        if (validatePrecedent(root, target, entry, row, { headShaOverride: options.headShaOverride }) === "active") {
+        if (validatePrecedent(root, target, entry, row, warnings, { headShaOverride: options.headShaOverride }) === "active") {
           precedents.active += 1;
         }
         results.push(row);

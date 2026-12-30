@@ -53,11 +53,11 @@ const agentsTemplate = `# AGENTS.md \u2014 .agents/ (harness layer, distinct fro
   overrides them (resolve the live values with \`mstar harness paths\`):
   {HARNESS_DIR} = .mstar/; {PLAN_DIR} = .mstar/plans/; {SDD_DIR} = .mstar/sdd/<plan-id>/;
   {ITERATION_DIR} = .mstar/iterations/; {KNOWLEDGE_DIR} = .agents/knowledge/;
-  {SPECS_DIR} = .agents/specs/; {ADR_DIR} = .agents/adr/; {DECISIONS_DIR} = .agents/decisions/; {WORKFLOW_DIR} = .mstar/workflows/;
+  {SPECS_DIR} = .agents/specs/; {ADR_DIR} = .agents/adr/; {DECISIONS_DIR} = .agents/decisions/; {RUNS_DIR} = .mstar/runs/;
   {NOTES_DIR} = .mstar/notes/ (SSOT: skills/mstar-conventions; .mstarc declares the layout).
-- Process vs results: process artifacts (plans/, iterations/, sdd/, workflows/,
+- Process vs results: process artifacts (plans/, iterations/, sdd/, runs/,
   notes/) stay under {HARNESS_DIR} and are gitignored; results (this file, {KNOWLEDGE_DIR},
-  {SPECS_DIR}, {ADR_DIR}) are tracked and shared across clones.
+  {SPECS_DIR}, {ADR_DIR}, {DECISIONS_DIR}) are tracked and shared across clones.
 - Done: only primary pm may set Done (never leaf seats or mgr); implementers set InReview.
 `;
 
@@ -401,7 +401,7 @@ function pathCheckEnvelope(
   });
 }
 
-async function scaffoldHarnessAt(commandId: string, input: { path?: string; decisions?: boolean }, context: InvocationContext): Promise<CommandEnvelope> {
+async function scaffoldHarnessAt(commandId: string, input: { path?: string; decisions?: boolean; refreshSkills?: boolean }, context: InvocationContext): Promise<CommandEnvelope> {
   // see packages/engine/src/application/scaffold.ts
   // A scaffold WRITES, so it may only land in a directory somebody named:
   // the explicit `path`, the declared workspace, or the pinned harness. On
@@ -451,7 +451,10 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; deci
   const decisionsBefore = decisions
     ? new Map(decisionsTargets.map((target) => [target, decisionsStateOf(target)]))
     : null;
-  const harnessDir = await scaffoldHarness(root, decisions ? { decisions: true } : {});
+  const harnessDir = await scaffoldHarness(root, {
+    ...(decisions ? { decisions: true } : {}),
+    ...(input.refreshSkills === true ? { refreshSkills: true } : {}),
+  });
   const notesDir = resolveScaffoldDirs(root).notesDir;
   const created: string[] = [];
   const skipped: string[] = [];
@@ -844,11 +847,14 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       cli: {
         path: ["harness", "init"],
         arguments: [{ key: "path", required: false, variadic: false }],
-        options: [{ key: "decisions", flags: "--decisions", required: false, help: "Opt-in: also seed the static .agents/skills/project-decision/SKILL.md router and {DECISIONS_DIR}/ starter documents (existing files are kept; unpinned sync_commit is pinned on rerun)." }],
+        options: [
+          { key: "decisions", flags: "--decisions", required: false, help: "Opt-in: also seed the static .agents/skills/project-decision/SKILL.md router and {DECISIONS_DIR}/ starter documents (existing files are kept; unpinned sync_commit is pinned on rerun)." },
+          { key: "refreshSkills", flags: "--refresh-skills", required: false, help: "Overwrite the static built-in .agents/skills templates with the current CLI templates (corpus-discovery always; project-decision with --decisions; design-system when a design surface exists); refuses symlinked targets." },
+        ],
       },
-      input: z.object({ path: z.string().min(1).optional(), decisions: z.boolean().optional() }),
+      input: z.object({ path: z.string().min(1).optional(), decisions: z.boolean().optional(), refreshSkills: z.boolean().optional() }),
       effects: ["write"],
-      description: "Create the harness directories and local notes directory (pass --decisions to opt in to the project-decision router skill and {DECISIONS_DIR}/ corpus); then run mstar store init to activate execution authority.",
+      description: "Create the harness directories and local notes directory (pass --decisions to opt in to the project-decision router skill and {DECISIONS_DIR}/ corpus; pass --refresh-skills to update static built-in .agents/skills templates); then run mstar harness sync-agents --apply and mstar setup --check.",
       async execute(input, context) {
         return withLayoutRefusal("harness.init", () => scaffoldHarnessAt("harness.init", input, context));
       },

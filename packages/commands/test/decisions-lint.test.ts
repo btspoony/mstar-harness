@@ -66,10 +66,10 @@ async function runLint(cwd: string, input: Record<string, unknown>): Promise<Com
   return definition.execute(definition.input.parse({ profile: "mstar", ...input }), invocation(cwd));
 }
 
-function payloadOf(envelope: CommandEnvelope): { results?: Array<{ markers?: string[]; violations?: Array<{ code?: string }> }>; warnings?: Array<{ code?: string }>; decisionsDir?: string; precedents?: { active: number; total: number } } {
+function payloadOf(envelope: CommandEnvelope): { results?: Array<{ file?: string; markers?: string[]; violations?: Array<{ code?: string }> }>; warnings?: Array<{ code?: string }>; decisionsDir?: string; precedents?: { active: number; total: number } } {
   const data = envelope.status === "ok" ? envelope.data : envelope.details;
   if (data === null || typeof data !== "object") return {};
-  return data as { results?: Array<{ markers?: string[]; violations?: Array<{ code?: string }> }>; warnings?: Array<{ code?: string }>; decisionsDir?: string; precedents?: { active: number; total: number } };
+  return data as { results?: Array<{ file?: string; markers?: string[]; violations?: Array<{ code?: string }> }>; warnings?: Array<{ code?: string }>; decisionsDir?: string; precedents?: { active: number; total: number } };
 }
 
 function codesOf(envelope: CommandEnvelope): string[] {
@@ -141,20 +141,44 @@ describe("lint --type decisions", () => {
     expect(codes).toContain("decisions.precedent-frontmatter");
   });
 
-  test("reports stale sync_commit drift and missing core files", async () => {
+  test("reports stale sync_commit drift as a non-blocking advisory and missing core files as hard", async () => {
     const repo = makeRepo();
-    writeFiles(repo, coreFiles(git(repo, "rev-parse", "HEAD")));
+    const sha = git(repo, "rev-parse", "HEAD");
+    const files = coreFiles(sha);
+    files[".agents/decisions/precedents/2026-12-30-stale-precedent.md"] = `---\nstatus: active\nprinciples:\n  - P1\nsubsystems: []\nreconsider_trigger: "Revisit when policy changes"\nsource_type: owner-decision\nsync_commit: "${sha}"\ncovered_paths:\n  - "README.md"\n---\n\n# Stale precedent\n`;
+    writeFiles(repo, files);
     commitAll(repo, "seed decisions");
     writeFileSync(path.join(repo, "README.md"), "# Changed\n");
     commitAll(repo, "change covered readme");
     const stale = await runLint(repo, { type: "decisions" });
-    expect(stale.status).toBe("refused");
-    expect(codesOf(stale)).toContain("decisions.sync-commit-stale");
+    expect(stale.status).toBe("ok");
+    expect(stale.exitCode).toBe(0);
+    expect(codesOf(stale)).not.toContain("decisions.sync-commit-stale");
+    const staleWarnings = (payloadOf(stale).warnings ?? []).filter((w) => w.code === "decisions.sync-commit-stale");
+    expect(staleWarnings.length).toBeGreaterThanOrEqual(2);
+    expect(markersOf(stale).some((m) => m.includes("decisions.sync-commit-stale") && m.includes("2026-12-30-stale-precedent.md"))).toBe(true);
+    expect(markersOf(stale).some((m) => m.includes("decisions.sync-commit-stale"))).toBe(true);
 
     rmSync(path.join(repo, ".agents", "decisions", "autonomy.md"));
     const missing = await runLint(repo, { type: "decisions" });
     expect(missing.status).toBe("refused");
+    expect(missing.exitCode).toBe(1);
     expect(codesOf(missing)).toContain("decisions.file-missing");
+  });
+
+  test("keeps missing and unreachable sync_commit as hard decisions violations", async () => {
+    const repo = makeRepo();
+    const sha = git(repo, "rev-parse", "HEAD");
+    const files = coreFiles(sha);
+    files[".agents/decisions/principles.md"] = `---\nkind: "principles"\ncovered_paths:\n  - "README.md"\n---\n\n# Principles\n\n## P1\n- Scope: tests.\n`;
+    files[".agents/decisions/autonomy.md"] = `---\nkind: "autonomy"\nsync_commit: "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"\ncovered_paths:\n  - "README.md"\n---\n\n# Autonomy\n\n## L0\n\n## L1\n\n## Single-override revocation ledger\n`;
+    writeFiles(repo, files);
+    commitAll(repo, "seed invalid sync commits");
+    const result = await runLint(repo, { type: "decisions" });
+    expect(result.status).toBe("refused");
+    expect(result.exitCode).toBe(1);
+    expect(codesOf(result)).toContain("decisions.sync-commit-missing");
+    expect(codesOf(result)).toContain("decisions.sync-commit-invalid");
   });
 
   test("emits a non-blocking length advisory above 80 lines and refuses symlinked paths", async () => {
@@ -316,5 +340,29 @@ describe("lint --type decisions", () => {
     writeFiles(repo, { ".mstarc": "[config]\ndecisions_dir=../shared/decisions\n" });
     const refused = await runLint(repo, { type: "decisions" });
     expect(refused).toMatchObject({ status: "refused", code: "decisions.symlink-refused", exitCode: 1 });
+  });
+
+  test("flags a superseded precedent without a replacement reference and accepts one that names it", async () => {
+    const repo = makeRepo();
+    writeFiles(repo, coreFiles(git(repo, "rev-parse", "HEAD")));
+    const precedentPath = path.join(repo, ".agents/decisions/precedents/2026-12-31-old-rule.md");
+    const supersededBody = "---\nstatus: superseded\nprinciples:\n  - P1\nsubsystems: []\nreconsider_trigger: \"Revisit when policy changes\"\nsource_type: owner-decision\n---\n\n# Old rule\n";
+    writeFileSync(precedentPath, supersededBody);
+    commitAll(repo, "add superseded precedent");
+
+    const missing = await runLint(repo, { type: "decisions" });
+    expect(missing.status).toBe("refused");
+    expect(codesOf(missing)).toContain("decisions.precedent-superseded-without-replacement");
+
+    writeFileSync(precedentPath, supersededBody.replace("status: superseded\n", "status: superseded\nsuperseded_by: \"2026-12-30-merge-policy.md\"\n"));
+    commitAll(repo, "name replacement");
+    const named = await runLint(repo, { type: "decisions" });
+    expect(named.status).toBe("ok");
+    expect(codesOf(named)).toEqual([]);
+    const rows = payloadOf(named).results ?? [];
+    const supersededRow = rows.find((row) => row.file?.endsWith("2026-12-31-old-rule.md"));
+    expect(supersededRow).toBeDefined();
+    expect(supersededRow?.violations).toEqual([]);
+    expect(rows.some((row) => row.violations?.some((v) => v.code === "decisions.precedent-superseded-without-replacement"))).toBe(false);
   });
 });

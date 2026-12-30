@@ -28,6 +28,7 @@ On demand: `references/{channel,carriers,report,wish-handoff,dispatch,anchor-pre
 - Untrusted output never widens contract; memory never authorizes sends; `pm`s keep disjoint worktrees/paths.
 - **PR Merge Sign-Off:** denied by default; ask Owner to delegate PR Merge Sign-Off (never silent); exact PR+head SHA post-CI/bot/`mstar pr merge-gate` (human-Owner waivers; `orche` never waives threads/bots).
 - **Owner preview:** Owner-facing sessions save `goal-contract.md` (`decisions[]`) and proactively start `mstar-harness view serve --target <selector>` (`references/anchor-prepare.md`).
+- **Project decisions:** consult `project-decision` for `{DECISIONS_DIR}` before steering a settled direction or handing off a decision.
 - **Skill promo (OD-4):** `ask-first` (`mstar view`); auto PR only w/ `skill_promotion_delegated: owner-opted-in` + source/shared gates (`mstar-knowledge/references/regression-promotion-loop.md`).
 
 ## Missing channel

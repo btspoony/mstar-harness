@@ -93,30 +93,26 @@ Write inapplicable sections as `N/A — <one-line reason>` instead of invented f
 
 ### Architecture Spec Template
 
-Write inapplicable sections as `N/A — <one-line reason>` instead of invented filler.
+Use `mstar-doc-corpus/references/specs.md`'s five-section current-state skeleton; decision rationale/alternatives belong in an ADR under `{ADR_DIR}`.
 
 ```markdown
-# Architecture: <System/Module>
+# <Layer>: <topic>
 
-## Overview
-## Long-term Target State
-## Staged Roadmap
-## Architecture Diagram
-## Tech Stack
-## Module Breakdown
-## API Contracts
-## Data Model
-## Security
-## Scalability
-## Effort (agent-oriented)
+## Scope
+## Current state
+## Invariants
+## Where it lives
+## Change obligations
 ```
+
+Write inapplicable content as `N/A — <one-line reason>`; the five headings stay present.
 
 ## Skill Preset (PM-Activated)
 
 → **`mstar-roles`** § Load Order (`standard` only; `direct`/`none` omit startup):
 
 1. `mstar-dispatch-gates` → `mstar-phase-gates` (Prepare: specify/clarify/plan) → `mstar-conventions` (`{PLAN_DIR}`, plan-writing path)
-2. Typically: `mstar-doc-corpus` (knowledge / specs / ADR shape, structure and admission); `mstar-artifacts` (plan, review and **`{ITERATION_DIR}/<id>/` package** artifacts). Boundaries → **`mstar-iteration/references/iteration-artifact-boundaries.md`**
+2. Typically: `mstar-doc-corpus` (four-layer shape/admission); `mstar-artifacts` (plan, review and **`{ITERATION_DIR}/<id>/` package** artifacts); `project-decision` for `{DECISIONS_DIR}`. Boundaries → **`mstar-iteration/references/iteration-artifact-boundaries.md`**
 3. On demand: `mstar-branch-worktree` (committing architecture docs to the business repo); `mstar-design-md` (plan involves UI work / design tokens — read DESIGN.md for design specs); `mstar-use-cli` (round runs or interprets CLI commands — resolving a plan path, validating a coordination document)
 4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 

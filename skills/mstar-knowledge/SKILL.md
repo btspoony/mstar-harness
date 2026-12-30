@@ -13,7 +13,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load on demand from the call
 
 One artifact family (`{KNOWLEDGE_DIR}` + `<repo-root>/CONCEPTS.md`), one shape (`mstar-doc-corpus/references/knowledge-format.md`, `mstar-doc-corpus/references/schema.yaml`, `mstar-doc-corpus/assets/knowledge-skeleton.md`), two workflows: **Capture** 记录已解决的问题供复用；**Maintain** 让既有文档对抗代码漂移重新可信。
 
-**Storage**: `{KNOWLEDGE_DIR}`（默认 `.agents/knowledge/`，可由 `.mstarc` `knowledge_dir` 覆盖）→ `<category>/<slug>.md`；`CONCEPTS.md` 在仓库根；发现链 → `mstar-conventions`。产出工程经验而非当前状态；边界 → `mstar-doc-corpus` § The three layers。
+**Storage**: `{KNOWLEDGE_DIR}`（默认 `.agents/knowledge/`，可由 `.mstarc` `knowledge_dir` 覆盖）→ `<category>/<slug>.md`；`CONCEPTS.md` 在仓库根；发现链 → `mstar-conventions`。产出工程经验而非当前状态；边界 → `mstar-doc-corpus` § The four layers。
 
 ## Decision Rules
 
@@ -53,7 +53,7 @@ One artifact family (`{KNOWLEDGE_DIR}` + `<repo-root>/CONCEPTS.md`), one shape (
 
 **Capture** — 正确结果 = 一篇**可发现**的结晶文档：`{KNOWLEDGE_DIR}/<category>/<slug>.md` 通过 **`mstar-doc-corpus`** `references/schema.yaml` frontmatter 校验 + 达标领域词入 `CONCEPTS.md` + 源文件（若有）标注 `Promoted to: <knowledge-path>` + 位于解析后的 `{KNOWLEDGE_DIR}` 下、可经 `listDocuments` / `getDocument` 发现（无登记步骤）。
 
-**Maintain** — 正确结果 = 每篇候选文档有明确 verdict（Keep / Update / Consolidate / Replace / Delete）并落到产物：文档改动 + 维护报告（reviewed / kept / updated / consolidated / replaced / deleted / flagged）+ `CONCEPTS.md` 对账 + 落点核对（文档位于解析后的 `{KNOWLEDGE_DIR}`，frontmatter `lifecycle` 与正文现状一致；无登记行）。
+**Maintain** — 正确结果 = 每篇候选文档有明确 verdict（Keep / Update / Consolidate / Replace / Delete）并落到产物：文档改动 + 维护报告（reviewed / kept / updated / consolidated / replaced / deleted / flagged）+ `CONCEPTS.md` 对账 + 落点核对（文档位于解析后的 `{KNOWLEDGE_DIR}`；frontmatter 不声明 `lifecycle`；无登记行）。
 
 ## References
 

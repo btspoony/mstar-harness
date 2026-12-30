@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { refreshAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "@mstar-harness/engine/kernel";
 import { CLI_ONLY_COMMANDS, isCliOnlyCommand } from "../src/cli-only.js";
 import { executeCommand, getCommandDefinitions, getCommandSchemas, owningSkillFor } from "../src/index.js";
@@ -700,6 +701,104 @@ describe("skill-draft.promote", () => {
     expect(existsSync(path.join(repo, "docs", "knowledge"))).toBe(false);
   });
 
+  test("accepts precedent subsystems/covered-paths and knowledge module/category/severity flags", async () => {
+    const generated = okData<{ draftPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ overwrite: true }), context()),
+    );
+    const head = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const precedent = okData<{ targetFile: string }>(
+      await executeCommand(
+        "skill-draft.promote",
+        {
+          draft: generated.draftPath,
+          to: "precedent",
+          principles: "P1",
+          sourceType: "adr",
+          subsystems: "engine, cli",
+          coveredPaths: "src/a.ts, packages/engine",
+        },
+        context(),
+      ),
+    );
+    const precedentFm = parseDocumentFrontmatter(extractFrontmatterAndBody(readFileSync(precedent.targetFile, "utf8")).frontmatter, "precedent.md");
+    expect(precedentFm.subsystems).toEqual(["engine", "cli"]);
+    expect(precedentFm.covered_paths).toEqual(["src/a.ts", "packages/engine"]);
+    expect(precedentFm.sync_commit).toBe(head);
+
+    const knowledge = okData<{ targetFile: string; category: string }>(
+      await executeCommand(
+        "skill-draft.promote",
+        {
+          draft: generated.draftPath,
+          to: "knowledge",
+          module: "engine",
+          category: "conventions",
+          severity: "medium",
+        },
+        context(),
+      ),
+    );
+    expect(knowledge.category).toBe("conventions");
+    expect(knowledge.targetFile).toBe(path.join(repo, ".agents", "knowledge", "conventions", `${NAME}.md`));
+    const knowledgeFm = parseDocumentFrontmatter(extractFrontmatterAndBody(readFileSync(knowledge.targetFile, "utf8")).frontmatter, "knowledge.md");
+    expect(knowledgeFm).toMatchObject({ module: "engine", category: "conventions", problem_type: "convention", severity: "medium" });
+
+    const inferDraft = path.join(tempRoot, "drafts", "inferred-knowledge");
+    writeText(
+      path.join(inferDraft, "SKILL.md"),
+      draftWith(["Load Order", "Workflow", "Decision Rules", "Evidence", "References"])
+        .replace("name: handcrafted-draft", "name: inferred-knowledge")
+        .replace("\n---\n\n# Handcrafted Draft", "\nmodule: docs\ncategory: conventions\nseverity: high\n---\n\n# Handcrafted Draft"),
+    );
+    const inferred = okData<{ targetFile: string; category: string }>(
+      await executeCommand("skill-draft.promote", { draft: inferDraft, to: "knowledge" }, context()),
+    );
+    expect(inferred.category).toBe("conventions");
+    const inferredFm = parseDocumentFrontmatter(extractFrontmatterAndBody(readFileSync(inferred.targetFile, "utf8")).frontmatter, "knowledge.md");
+    expect(inferredFm).toMatchObject({ module: "docs", category: "conventions", problem_type: "convention", severity: "high" });
+  });
+
+  test("rejects unsafe and unknown knowledge categories with an executable recovery", async () => {
+    const generated = okData<{ draftPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ overwrite: true }), context()),
+    );
+    for (const category of ["../../escape", "not-a-known-category", "build-errors"]) {
+      const refused = refusalOf(
+        await executeCommand("skill-draft.promote", { draft: generated.draftPath, to: "knowledge", category }, context()),
+      );
+      expect(refused.code).toBe("skill-draft.knowledge-path-invalid");
+      const recovery = String(refused.details?.recovery ?? "");
+      expect(recovery).toContain("mstar skill-draft promote");
+      expect(recovery).toContain("best-practices");
+      expect(recovery).toContain("conventions");
+      expect(recovery).not.toContain("build-errors");
+    }
+    expect(existsSync(path.join(repo, "escape"))).toBe(false);
+    expect(existsSync(path.join(repo, ".agents", "knowledge", "not-a-known-category"))).toBe(false);
+    expect(existsSync(path.join(repo, ".agents", "knowledge", "build-errors"))).toBe(false);
+  });
+
+  test("rejects an illegal severity from draft metadata or --severity", async () => {
+    const draftDir = path.join(tempRoot, "drafts", "bad-severity");
+    writeText(
+      path.join(draftDir, "SKILL.md"),
+      draftWith(["Load Order", "Workflow", "Decision Rules", "Evidence", "References"])
+        .replace("name: handcrafted-draft", "name: bad-severity")
+        .replace("\n---\n\n# Handcrafted Draft", "\nseverity: warning\n---\n\n# Handcrafted Draft"),
+    );
+    for (const input of [
+      { draft: draftDir, to: "knowledge" },
+      { draft: draftDir, to: "knowledge", severity: "warning" },
+    ]) {
+      const refused = refusalOf(await executeCommand("skill-draft.promote", input, context()));
+      expect(refused.code).toBe("skill-draft.knowledge-path-invalid");
+      const recovery = String(refused.details?.recovery ?? "");
+      expect(recovery).toContain("mstar skill-draft promote");
+      expect(recovery).toContain("--severity");
+    }
+    expect(existsSync(path.join(repo, ".agents", "knowledge", "best-practices", "bad-severity.md"))).toBe(false);
+  });
+
   test("refuses lint-failing, budget-failing, invalid and symlinked drafts before touching the target", async () => {
     const headings = ["Load Order", "Workflow", "Decision Rules", "Evidence", "References"];
 
@@ -1145,10 +1244,10 @@ describe("skill-draft gate refusals", () => {
     const generated = okData<{ draftPath: string }>(
       await executeCommand("skill-draft.generate", generateInput({ name: "repo-local-helper", overwrite: true }), context()),
     );
-    const promoted = okData<{ agentsIndex: { updated: boolean; skillCount?: number } }>(
+    const promoted = okData<{ agentsIndex: { updated: boolean; skills?: string[] } }>(
       await executeCommand("skill-draft.promote", { draft: generated.draftPath, to: "workflow-skill" }, context()),
     );
-    expect(promoted.agentsIndex).toMatchObject({ updated: true, skillCount: 1 });
+    expect(promoted.agentsIndex).toMatchObject({ updated: true, skills: ["repo-local-helper"] });
     const updatedAgents = readFileSync(agentsPath, "utf8");
     expect(updatedAgents.startsWith(beforeBlock)).toBe(true);
     expect(updatedAgents.endsWith(afterBlock)).toBe(true);
@@ -1183,8 +1282,7 @@ describe("skill-draft gate refusals", () => {
     );
     const altTarget = path.join(repo, ".agents", "skills", "custom-dir");
     okData(await executeCommand("skill-draft.promote", { draft: altDraft, target: altTarget }, context()));
-    const { refreshAgentsRepoSkillsIndex } = await import("@mstar-harness/engine/skill-draft");
-    expect(refreshAgentsRepoSkillsIndex(repo)).toMatchObject({ updated: true, skillCount: 2 });
+    expect(refreshAgentsRepoSkillsIndex(repo)).toMatchObject({ updated: true, skills: ["custom-dir", "repo-local-helper"] });
     const withAlt = readFileSync(agentsPath, "utf8");
     expect(withAlt).toContain("[`renamed-skill`](.agents/skills/custom-dir/SKILL.md)");
     expect(withAlt).not.toContain("(.agents/skills/renamed-skill/SKILL.md)");

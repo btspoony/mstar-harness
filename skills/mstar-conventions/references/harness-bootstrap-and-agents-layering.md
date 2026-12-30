@@ -7,17 +7,17 @@
 给新仓提供一套可复制的启动方式，确保：
 
 - 文件原生 run ledger（`{RUNS_DIR}`）、authored plan、review bundle 与 `{HARNESS_DIR}/evidence/` 各有唯一落点；issues/milestones 与 GitHub/Linear binding 按 collaboration（`local`/`mirror`）或 bound provider（`remote`）边界归位；
-- 三层记忆（`planboard.md` / `{NOTES_DIR}` / collaboration lane）与 tracked 语料分层清晰；
+- 三层记忆（`planboard.md` / `{NOTES_DIR}` / collaboration lane）与 tracked 四层语料（knowledge / specs / ADR / decisions）分层清晰；
 - 根规则与 harness 规则不互相覆盖；目录级 `AGENTS.md` 只承载增量边界，不变成重复手册。
 
 ## Bootstrap 最小步骤
 
-1. **Bootstrap 唯一路径 = `mstar harness init` + `mstar store upgrade --operator <name>`**：`mstar harness init` scaffold 创建固定 `{HARNESS_DIR}`（`<repo-root>/.mstar/`，整体 gitignored）下的进程目录（`plans/` / `iterations/` / `sdd/` / `reviews/`）与 `{NOTES_DIR}`（默认 `notes/`），写入仓库根 tracked `.mstarc`（只写与默认不同的 corpus / 子目录键，不写 `harness_dir`），并按解析结果创建 tracked 语料 `.agents/knowledge|specs|adr`（`{ADR_DIR}` 种子 README + 两个模板 + 四个桶目录）。
+1. **Bootstrap 唯一路径 = `mstar harness init` + `mstar store upgrade --operator <name>`**：`mstar harness init` scaffold 创建固定 `{HARNESS_DIR}`（`<repo-root>/.mstar/`，整体 gitignored）下的进程目录（`plans/` / `iterations/` / `sdd/` / `reviews/`）与 `{NOTES_DIR}`（默认 `notes/`），写入仓库根 tracked `.mstarc`（只写与默认不同的 corpus / 子目录键，含可选 `decisions_dir` 与 `design_system_check`，不写 `harness_dir`），并按解析结果创建 tracked 四层语料 `.agents/knowledge|specs|adr|decisions`（`{ADR_DIR}` 种子 README + 两个模板 + 四个桶目录）。
 2. **Collaboration lane**：`mstar store upgrade --operator <name>` 推进已存在 collaboration lane 的 schema ladder；当本 scope 尚无协作权威时创建 ACTIVE lane（user-level `~/.mstar/repos/<host>/<owner>/<repo>/collaboration.db`，按仓库远端身份定位）。它从不创建或导入执行态数据库。run ledger 无需预激活，由 `mstar run init` 在 `{RUNS_DIR}/<run-id>/` 落盘 `ledger.json` / `ledger.md`。协作库缺失时 issue/milestone 命令拒 `collaboration.not-initialized`（exit `1`），运行 `mstar store upgrade --operator <name>` 后重试；备份与恢复用 `mstar store backup` 与 `mstar store collaboration restore`。
 3. **per-plan SDD 子目录**：`{SDD_DIR}`（`sdd/<plan-id>/`）由 `mstar-sdd` 流程直接按需创建（`sdd/` 根已由 scaffold 建好）。`runs/` 与 `evidence/` 分别由 `mstar run` 与 `mstar verify` 按需写入，位于 `{HARNESS_DIR}` 内随根整体忽略。
 4. 项目根 `.gitignore` 具备 canonical snippet（`mstar harness init` 已按作者所有规则处理；完整契约 → `references/git-tracking-and-gitignore.md`）。
 5. 可选：为 `{ITERATION_DIR}` / `{KNOWLEDGE_DIR}` 补导览 `README.md`（散文，无登记义务）；内容边界见 `mstar-conventions` SKILL.md、`mstar-doc-corpus` 与 `mstar-artifacts/references/knowledge-and-designs.md`。
-6. 确认 `.agents/AGENTS.md`（harness 规则；**tracked**）：可复述 `{HARNESS_DIR}`、`{PLAN_DIR}`、`{RUNS_DIR}`、`{ITERATION_DIR}`、`{KNOWLEDGE_DIR}`、`{SPECS_DIR}`、`{ADR_DIR}` 与 `docs/` 分工。它是唯一被跟踪的 harness 规则文件位置——`.mstar/` 整体被忽略。
+6. 确认 `.agents/AGENTS.md`（harness 规则；**tracked**）：可复述 `{HARNESS_DIR}`、`{PLAN_DIR}`、`{RUNS_DIR}`、`{ITERATION_DIR}`、`{KNOWLEDGE_DIR}`、`{SPECS_DIR}`、`{ADR_DIR}`、`{DECISIONS_DIR}` 与 `docs/` 分工。它是唯一被跟踪的 harness 规则文件位置——`.mstar/` 整体被忽略。
 7. 校准根 `AGENTS.md`：只保留仓库级长期约束，显式引用 `.agents/AGENTS.md` 作为 harness SSOT。
 8. 仅在确有稳定边界时新增目录级 `AGENTS.md`（如 `contracts/`、`gateway/`、`sdk/`）。
 
@@ -34,10 +34,10 @@
 | 类别 | 默认 tracked | 默认 gitignored |
 |------|--------------|-----------------|
 | 布局声明 | `.mstarc`（仓库根，corpus / 子目录键） | — |
-| 结果（跨 clone handoff） | `.agents/AGENTS.md`、`{KNOWLEDGE_DIR}/**`、`{SPECS_DIR}/**`、`{ADR_DIR}/**` | — |
+| 结果（跨 clone handoff） | `.agents/AGENTS.md`、`{KNOWLEDGE_DIR}/**`、`{SPECS_DIR}/**`、`{ADR_DIR}/**`、`{DECISIONS_DIR}/**` | — |
 | 进程（run ledger 与三层记忆本地层） | — | `{HARNESS_DIR}` 整体：`runs/`（`{RUNS_DIR}`，含 `ledger.json`/`ledger.md`/`merge.lock`）、`evidence/`、`plans/`、`iterations/`、`sdd/`、`reviews/`、`notes/`（`{NOTES_DIR}`）、`planboard.md`、`archived/` |
 
-跨 clone 须持久的决策或经验：经 **`mstar-knowledge`** 提升入 `{KNOWLEDGE_DIR}/`、写入 `{SPECS_DIR}/`，或记入 tracked `.agents/AGENTS.md`。跨 clone 须共享的 open findings 用 `mstar issue add` 记入 collaboration lane（或 `mstar issue-sync` 同步），**勿**默认 `git add` `plans/` 或 `runs/`。
+跨 clone 须持久的决策或经验：经 **`mstar-knowledge`** 提升入 `{KNOWLEDGE_DIR}/`、写入 `{SPECS_DIR}/` / `{ADR_DIR}` / `{DECISIONS_DIR}`，或记入 tracked `.agents/AGENTS.md`。跨 clone 须共享的 open findings 用 `mstar issue add` 记入 collaboration lane（或 `mstar issue-sync` 同步），**勿**默认 `git add` `plans/` 或 `runs/`。
 
 ## 三层 `AGENTS.md` 职责切分
 
