@@ -165,6 +165,27 @@ function extraFileMtime(bundleDir: string, name: string): number {
   return mtimeOf(path);
 }
 
+function hasDirectSteeringMemo(bundleDir: string): boolean {
+  const steeringDir = join(bundleDir, "steering");
+  let dirStat;
+  try {
+    dirStat = lstatSync(steeringDir);
+  } catch {
+    return false;
+  }
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory() || !isContainedPath(bundleDir, steeringDir)) return false;
+  let entries;
+  try {
+    entries = readdirSync(steeringDir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  return entries.some((entry) => {
+    if (entry.isSymbolicLink() || !entry.isFile() || !MARKDOWN_EXT.test(entry.name)) return false;
+    return isRegularContainedFile(steeringDir, join(steeringDir, entry.name));
+  });
+}
+
 function parseSteeringOpenStatus(content: string): { open: boolean; memoId: string | null } {
   const { frontmatter, body, fenced } = extractFrontmatterAndBody(content);
   if (fenced) {
@@ -376,7 +397,8 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
         if (!isRegularContainedFile(planDir, join(planDir, "manifest.json"))) continue;
         plans.push(plan);
       }
-      if (plans.length === 0 || isRegularContainedFile(runDir, join(runDir, "manifest.json"))) add(run);
+      const hasOwnManifest = isRegularContainedFile(runDir, join(runDir, "manifest.json"));
+      if (plans.length === 0 || hasOwnManifest || hasDirectSteeringMemo(runDir)) add(run);
       for (const plan of plans) add(`${run}/${plan}`);
     }
   } else {
