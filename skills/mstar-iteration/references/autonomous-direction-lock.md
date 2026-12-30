@@ -4,12 +4,12 @@
 
 ## Preconditions and ranking
 
-先读 roadmap/milestones、`mstar issue list --disposition open`、`{ADR_DIR}/proposed/` 与 `.agents/skills/{design-principles,project-goals}/SKILL.md`（若存在）。每个候选引用路径或 issue id；无证据不创造 roadmap 工作。Shortlist 2–4 个，逐项记录 trade-off，再锁一个：
+先读 roadmap/milestones、`mstar issue list --disposition open`、`{ADR_DIR}/proposed/` 与 `{DECISIONS_DIR}`（经 `project-decision` 路由，若存在）。每个候选引用路径或 issue id；无证据不创造 roadmap 工作。Shortlist 2–4 个，逐项记录 trade-off，再锁一个：
 
 1. 上一迭代 `## Roadmap Position` 的 deferred / next。
 2. Open issues：critical/high 优先，milestone-linked 是交付证据。
 3. Proposed ADR：有论证与验收标准、尚未实现。
-4. 设计原则与项目目标对齐（`.agents/skills/{design-principles,project-goals}/SKILL.md`）。
+4. 设计原则与项目目标对齐（`{DECISIONS_DIR}/{principles.md,goals.md}` 与 active `precedents/`）。
 5. 产品完整性：用户可见缺口。
 6. 风险/blast radius：同分时选更小可交付切片。
 

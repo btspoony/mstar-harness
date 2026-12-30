@@ -17,12 +17,13 @@
 | **Run assignments** | `{RUNS_DIR}/<run-id>/assignments/`（run 身份写家；另两种身份写家为 `{SDD_DIR}/assignments/` 与 `{ITERATION_DIR}/<id>/assignments/`；`{HARNESS_DIR}/assignments/` 只读） | Assignment 派发方（`resolveAssignmentDir`） |
 | **review 运行目录（review report + evidence）** | `{REVIEW_DIR}/<date>-codebase-<level>-<round>/README.md` 与 `{REVIEW_DIR}/<date>-pr<N>/report.md` + `stage<N>-<slug>.md`（默认 `{HARNESS_DIR}/reviews/`，gitignored） | `mstar-audit`（`mstar audit report` 写）、`code-reviewer`、`mstar review report-path` |
 | **local dated notes（`{NOTES_DIR}`）** | `{NOTES_DIR}/YYYY-MM-DD/<slug>.md` 及 Anchor Bundle `{NOTES_DIR}/YYYY-MM-DD/<slug>/{goal-contract.md, prototypes/}`（默认 `{HARNESS_DIR}/notes/`；`.mstarc` `notes_dir` 权威；gitignored、create-only、无 DB/gate） | `mstar-conventions`、`orche`、`mstar-prepare`、`prototyper`、`mstar-artifacts` |
-| **Skill drafts** | `{NOTES_DIR}/<date>/skill-drafts/<slug>/`（gitignored 草稿；promote 目标默认 `<project>/.agents/skills/<name>/`） | `mstar-skill-authoring`（`mstar skill-draft generate/promote`） |
+| **Skill drafts** | `{NOTES_DIR}/<date>/skill-drafts/<slug>/`（gitignored 草稿；promote 目的地 `--to`（precedent / knowledge / workflow-skill）或显式 `--target`） | `mstar-skill-authoring`（`mstar skill-draft generate/promote`） |
 | **Iteration package 与原型** | `{ITERATION_DIR}/<iteration-id>/`（`prototypes/`、`direction-lock.md`、`delivery-compass.md`、`guides/`、`specs/`、可选散文 `README.md`；均 gitignored） | `mstar-iteration`（读写）；`mstar-knowledge` 在收口消费合格材料 |
 | **planboard（本地指针板）** | `{HARNESS_DIR}/planboard.md`（gitignored；本地于 control checkout，不镜像、不发 provider；三层记忆的短期层） | `mstar planboard show`（读与漂移检查）/ `add` / `done` / `prune`；指针语义见 `mstar-collaboration` |
 | **repository issue / milestone / GitHub/Linear binding** | local/mirror：user-level `~/.mstar/repos/<host>/<owner>/<repo>/collaboration.db`（gitignored，不在 `{HARNESS_DIR}` 内；issues / `milestones` / `repository_binding` 权威）。remote：bound provider project（本地仅 observation cache） | `mstar issue …` / `mstar milestone …` / `mstar issue-sync …` / `mstar store collaboration bind|show` |
 | **规格** | `{SPECS_DIR}/`（默认 `.agents/specs/`；解析 `.mstarc` `specs_dir` 权威 → `.agents/specs` → `docs/specs` → 根 `specs`） | `mstar-artifacts` |
 | **ADR** | `{ADR_DIR}/{bucket}/{class}/yyyy-mm-dd-topic.md`（默认 `.agents/adr/`；命名与生命周期 → `mstar-doc-corpus/references/adr.md`） | `mstar-doc-corpus`（记录形状 / 生命周期） |
+| **决策规则** | `{DECISIONS_DIR}/{principles.md,goals.md,autonomy.md,precedents/*.md}`（默认 `.agents/decisions/`；解析 `.mstarc` `decisions_dir` 权威 → `.agents/decisions` → `docs/decisions`） | `mstar-doc-corpus`（契约）；`project-decision`（只读路由） |
 | **harness AGENTS** | `.agents/AGENTS.md`（tracked；`.mstar/` 整体被忽略，其中的规则文件无法共享） | `mstar harness init` 写；PM 维护 |
 | **archived corpus** | `.mstar/archived/knowledge/` 与 `.mstar/archived/specs/`（保留原 `{KNOWLEDGE_DIR}` / `{SPECS_DIR}` 相对路径；gitignored） | `mstar-iteration` corpus hygiene、`mstar-artifacts` |
 
@@ -35,7 +36,7 @@
 | 产物 | 解析后路径 | 读写的技能 |
 |------|----------|-----------|
 | **CONCEPTS.md** | `<repo-root>/CONCEPTS.md` | `mstar-knowledge`（Capture 写/协同；Maintain reconciliation/bootstrapping） |
-| **compass skills** | `.agents/skills/{design-principles,project-goals}/SKILL.md` | `mstar-knowledge`（bootstrap Phase 2 读写） / `mstar harness init --compass` |
+| **decision router** | `.agents/skills/project-decision/SKILL.md`（静态只读路由器，零 CLI，不内嵌可变规则） | `mstar harness init --decisions` / `mstar harness sync-agents --apply` |
 | **AGENTS.md 更新** | `<repo-root>/AGENTS.md`（或 `CLAUDE.md`） | `mstar-knowledge`（可发现性检查与索引编辑） / `mstar harness sync-agents --apply` |
 
 ## 禁止操作区域
