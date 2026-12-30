@@ -123,95 +123,6 @@ export type PromotedSkillDraft = {
   files: string[];
 };
 
-export const AGENTS_SKILLS_MARKER_START = "<!-- mstar:repo-skills:start -->";
-export const AGENTS_SKILLS_MARKER_END = "<!-- mstar:repo-skills:end -->";
-
-export type AgentsIndexRefreshResult =
-  | { updated: true; path: string; skillCount: number }
-  | { updated: false; reason: "agents-md-absent" | "markers-absent" | "symlink-refused" | "custom-target" | "read-failed" | "write-failed"; path?: string; error?: string };
-
-function truncateSummary(text: string, maxChars: number = 120): string {
-  const oneLine = text.replace(/\s+/g, " ").trim();
-  if (oneLine.length <= maxChars) return oneLine;
-  return `${oneLine.slice(0, maxChars - 1).trimEnd()}\u2026`;
-}
-
-function collectRepoSkills(skillsRoot: string): Array<{ dirName: string; name: string; summary: string }> {
-  const rootStat = lstatOrNull(skillsRoot);
-  if (rootStat === null || rootStat.isSymbolicLink() || !rootStat.isDirectory()) return [];
-  const realRoot = canonicalPath(skillsRoot);
-  const entries = readdirSync(skillsRoot, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  const skills: Array<{ dirName: string; name: string; summary: string }> = [];
-  for (const entry of entries) {
-    if (entry.name.startsWith(".") || entry.isSymbolicLink() || !entry.isDirectory()) continue;
-    const skillDir = join(skillsRoot, entry.name);
-    if (!isAtOrBelow(canonicalPath(skillDir), realRoot)) continue;
-    const skillFile = join(skillDir, SKILL_DRAFT_FILE);
-    const skillStat = lstatOrNull(skillFile);
-    if (skillStat === null || skillStat.isSymbolicLink() || !skillStat.isFile()) continue;
-    if (!isAtOrBelow(canonicalPath(skillFile), realRoot)) continue;
-    let text: string;
-    try {
-      text = readFileSync(skillFile, "utf8");
-    } catch {
-      continue;
-    }
-    const { frontmatter, fenced } = extractFrontmatterAndBody(text);
-    let name = entry.name;
-    let description = "";
-    if (fenced) {
-      try {
-        const parsed = parseDocumentFrontmatter(frontmatter, SKILL_DRAFT_FILE);
-        if (typeof parsed.name === "string" && parsed.name.trim() !== "") name = parsed.name.trim();
-        if (typeof parsed.description === "string") description = parsed.description;
-      } catch {}
-    }
-    skills.push({ dirName: entry.name, name, summary: truncateSummary(description || `Project skill ${name}.`) });
-  }
-  return skills.sort((a, b) => a.dirName.localeCompare(b.dirName));
-}
-
-/**
- * Idempotently refresh ONLY the interior of `<!-- mstar:repo-skills:start/end -->`
- * in `<repoRoot>/AGENTS.md` using project-local `.agents/skills/*` directories.
- * Never touches `CLAUDE.md`, never inserts markers if absent, and never lists plugin skills.
- */
-export function refreshAgentsRepoSkillsIndex(repoRoot: string): AgentsIndexRefreshResult {
-  const agentsPath = join(resolve(repoRoot), "AGENTS.md");
-  const stat = lstatOrNull(agentsPath);
-  if (stat === null) return { updated: false, reason: "agents-md-absent", path: agentsPath };
-  if (stat.isSymbolicLink() || !stat.isFile()) return { updated: false, reason: "symlink-refused", path: agentsPath };
-  let original: string;
-  try {
-    original = readFileSync(agentsPath, "utf8");
-  } catch (error) {
-    return { updated: false, reason: "read-failed", path: agentsPath, error: error instanceof Error ? error.message : String(error) };
-  }
-  const startIdx = original.indexOf(AGENTS_SKILLS_MARKER_START);
-  const endIdx = original.indexOf(AGENTS_SKILLS_MARKER_END);
-  if (startIdx === -1 || endIdx === -1 || endIdx <= startIdx) {
-    return { updated: false, reason: "markers-absent", path: agentsPath };
-  }
-  const skills = collectRepoSkills(join(resolve(repoRoot), ".agents", "skills"));
-  const blockLines = [
-    AGENTS_SKILLS_MARKER_START,
-    "## Project Skills (`.agents/skills/`)",
-    "",
-    "Read the matching repo-local skill before editing covered areas (no Morning Star plugin required):",
-    "",
-    ...skills.map((skill) => `- [\`${skill.name}\`](.agents/skills/${skill.dirName}/SKILL.md) \u2014 ${skill.summary}`),
-    AGENTS_SKILLS_MARKER_END,
-  ];
-  const updated = original.slice(0, startIdx) + blockLines.join("\n") + original.slice(endIdx + AGENTS_SKILLS_MARKER_END.length);
-  if (updated !== original) {
-    try {
-      writeFileSync(agentsPath, updated, "utf8");
-    } catch (error) {
-      return { updated: false, reason: "write-failed", path: agentsPath, error: error instanceof Error ? error.message : String(error) };
-    }
-  }
-  return { updated: true, path: agentsPath, skillCount: skills.length };
-}
 
 function draftBodyWithoutFrontmatter(draft: SkillDraftInspection): string {
   const { body } = extractFrontmatterAndBody(draft.text);
@@ -255,10 +166,15 @@ export function renderPrecedentFromDraft(
     principles: readonly string[];
     sourceType: PrecedentSourceType;
     reconsiderTrigger?: string;
+    subsystems?: readonly string[];
+    coveredPaths?: readonly string[];
+    syncCommit?: string;
   },
 ): RenderedPromotedDocument {
   const date = options.date ?? new Date().toISOString().slice(0, 10);
   const principles = options.principles.map((entry) => entry.trim()).filter((entry) => entry !== "");
+  const subsystems = (options.subsystems ?? []).map((entry) => entry.trim()).filter((entry) => entry !== "");
+  const coveredPaths = (options.coveredPaths ?? []).map((entry) => entry.trim()).filter((entry) => entry !== "");
   if (principles.length === 0 || principles.some((entry) => !/^P\d+$/.test(entry))) {
     throw new SkillDraftError(
       "skill-draft.precedent-fields-required",
@@ -294,9 +210,15 @@ export function renderPrecedentFromDraft(
     "status: active",
     "principles:",
     ...principles.map((entry) => `  - ${quoteFrontmatterScalar(entry)}`),
-    "subsystems: []",
+    ...(subsystems.length > 0
+      ? ["subsystems:", ...subsystems.map((entry) => `  - ${quoteFrontmatterScalar(entry)}`)]
+      : ["subsystems: []"]),
     `reconsider_trigger: ${quotePrecedentTrigger(reconsiderTrigger)}`,
     `source_type: ${options.sourceType}`,
+    ...(coveredPaths.length > 0 && options.syncCommit !== undefined && options.syncCommit.trim() !== ""
+      ? [`sync_commit: ${quoteFrontmatterScalar(options.syncCommit.trim())}`]
+      : []),
+    ...(coveredPaths.length > 0 ? ["covered_paths:", ...coveredPaths.map((entry) => `  - ${quoteFrontmatterScalar(entry)}`)] : []),
     "---",
     "",
     `# Precedent: ${draft.name}`,
@@ -307,21 +229,36 @@ export function renderPrecedentFromDraft(
   return { fileName: `${date}-${draft.name}.md`, content };
 }
 
+function draftFrontmatterValue(draft: SkillDraftInspection, key: string): string | undefined {
+  const { frontmatter, fenced } = extractFrontmatterAndBody(draft.text);
+  if (!fenced) return undefined;
+  try {
+    const parsed = parseDocumentFrontmatter(frontmatter, SKILL_DRAFT_FILE);
+    const value = parsed[key];
+    return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Render a clean knowledge entry for `{KNOWLEDGE_DIR}/<category>/<slug>.md`. */
 export function renderKnowledgeFromDraft(
   draft: SkillDraftInspection,
-  options: { date?: string } = {},
+  options: { date?: string; module?: string; category?: string; severity?: string; problemType?: string } = {},
 ): RenderedPromotedDocument & { category: string } {
   const date = options.date ?? new Date().toISOString().slice(0, 10);
   const body = draftBodyWithoutFrontmatter(draft);
-  const category = "best-practices";
+  const moduleName = options.module?.trim() || draftFrontmatterValue(draft, "module") || "workflow";
+  const category = options.category?.trim() || draftFrontmatterValue(draft, "category") || "best-practices";
+  const severity = options.severity?.trim() || draftFrontmatterValue(draft, "severity") || "low";
+  const problemType = options.problemType?.trim() || draftFrontmatterValue(draft, "problem_type") || "best_practice";
   const content = [
     "---",
-    "module: workflow",
+    `module: ${quoteFrontmatterScalar(moduleName)}`,
     `date: "${date}"`,
-    "problem_type: best_practice",
-    `category: ${category}`,
-    "severity: low",
+    `problem_type: ${quoteFrontmatterScalar(problemType)}`,
+    `category: ${quoteFrontmatterScalar(category)}`,
+    `severity: ${quoteFrontmatterScalar(severity)}`,
     "---",
     "",
     `# ${draft.name}`,

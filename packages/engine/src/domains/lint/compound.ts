@@ -513,6 +513,23 @@ export function referenceExists(repoRoot: string, docText: string): ReferenceChe
   return { ok: violations.length === 0, violations, checked };
 }
 
+/** see skills/mstar-doc-corpus/references/category-mapping.md - problem_type whose mapped category matches the directory name. */
+export function knowledgeProblemTypeForCategory(category: string): string | null {
+  for (const [problemType, mapped] of Object.entries(KNOWLEDGE_CATEGORY_MAP)) {
+    if (mapped === category) return problemType;
+  }
+  return null;
+}
+
+/** see skills/mstar-knowledge/SKILL.md - project referenceExists() findings onto the lint advisory code. */
+export function knowledgeReferenceAdvisories(repoRoot: string, docRelPath: string, docText: string): ValidationResult[] {
+  return referenceExists(repoRoot, docText).violations.map((entry) => ({
+    ...entry,
+    code: "compound.reference-missing",
+    message: `${docRelPath}: ${entry.message}`,
+  }));
+}
+
 /**
  * The knowledge half of corpus validation: every body under `{KNOWLEDGE_DIR}` is
  * a document in its own right, so the check reads each one directly (the Git

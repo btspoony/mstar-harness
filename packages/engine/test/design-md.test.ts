@@ -556,3 +556,109 @@ describe("knownTokensByTheme generated stylesheet tokens", () => {
     expect(scan.dangling.map((d) => `${d.name}@${d.theme}`)).toEqual(["ms-dark-only@light"]);
   });
 });
+
+const SEMANTIC_FM = `---
+version: 0.1.0
+name: "Semantic Design"
+description: "Semantic role tokens only."
+colors:
+  bg-canvas: "#f6f7f8"
+  bg-surface: "#ffffff"
+  text-primary: "#191c20"
+  text-secondary: "#565d67"
+  text-muted: "#6d727b"
+  accent: "#2f6fed"
+  success: "#17784a"
+  warning: "#96590a"
+  danger: "#b3261e"
+typography:
+  page-title:
+    fontFamily: Geist Sans
+    fontSize: 20px
+    fontWeight: 600
+    lineHeight: 28px
+    letterSpacing: 0
+  screen-title:
+    fontFamily: Geist Sans
+    fontSize: 16px
+    fontWeight: 600
+    lineHeight: 24px
+    letterSpacing: 0
+  emphasis:
+    fontFamily: Geist Sans
+    fontSize: 14px
+    fontWeight: 500
+    lineHeight: 20px
+    letterSpacing: 0
+  body:
+    fontFamily: Geist Sans
+    fontSize: 13px
+    fontWeight: 400
+    lineHeight: 20px
+    letterSpacing: 0
+spacing:
+  base: 4px
+  1: 4px
+  2: 8px
+  3: 12px
+  4: 16px
+  6: 24px
+rounded:
+  sm: 4px
+---
+`;
+
+const SEMANTIC_DARK_CSS = `[data-ms-theme="dark"] {
+  --ms-bg-canvas: #0c0e11;
+  --ms-bg-surface: #14171b;
+  --ms-text-primary: #e7eaee;
+  --ms-text-secondary: #a4acb7;
+  --ms-text-muted: #7c8491;
+  --ms-accent: #7aa2ff;
+  --ms-success: #4cbd85;
+  --ms-warning: #dda65c;
+  --ms-danger: #f08078;
+}`;
+
+describe("semantic role token completeness and contrast", () => {
+  test("audits semantic role tokens at Level 1 and rejects missing semantic roles", () => {
+    const result = completenessLevel(SEMANTIC_FM);
+    expect(result.level).toBe("MVP");
+    for (const id of ["colors-background", "colors-text", "colors-accent", "colors-semantic", "type-copy", "type-heading"]) {
+      expect(result.items.find((item) => item.id === id)?.ok).toBe(true);
+    }
+
+    const noMuted = completenessLevel(SEMANTIC_FM.replace('  text-muted: "#6d727b"\n', ""));
+    expect(noMuted.level).toBe("BELOW_MVP");
+    expect(noMuted.missing).toContain("colors-text");
+
+    const noAccent = completenessLevel(SEMANTIC_FM.replace('  accent: "#2f6fed"\n', ""));
+    expect(noAccent.missing).toContain("colors-accent");
+
+    const noDanger = completenessLevel(SEMANTIC_FM.replace('  danger: "#b3261e"\n', ""));
+    expect(noDanger.missing).toContain("colors-semantic");
+  });
+
+  test("recognizes a dark block in the generated stylesheet as single-file dark parity", () => {
+    const dual = completenessLevel(SEMANTIC_FM, undefined, { generatedStylesheetCss: SEMANTIC_DARK_CSS });
+    expect(dual.level).toBe("MVP");
+    expect(dual.items.find((item) => item.id === "dark-exists")?.ok).toBe(true);
+    expect(dual.items.find((item) => item.id === "dark-parity")?.ok).toBe(true);
+
+    const lightOnly = completenessLevel(SEMANTIC_FM, undefined, { generatedStylesheetCss: ":root { --ms-bg-surface: #ffffff; }\n" });
+    expect(lightOnly.items.find((item) => item.id === "dark-exists")?.ok).toBe(false);
+  });
+
+  test("measures semantic text, accent and status pairs for light and dark themes", () => {
+    const result = checkDesignContrast(SEMANTIC_FM, undefined, undefined, SEMANTIC_DARK_CSS);
+    expect(result.ok).toBe(true);
+    expect(result.measurements.length).toBeGreaterThan(0);
+    expect(result.measurements.some((m) => m.theme === "light" && m.foreground === "text-primary" && m.background === "bg-surface")).toBe(true);
+    expect(result.measurements.some((m) => m.theme === "dark" && m.foreground === "text-primary" && m.background === "bg-canvas")).toBe(true);
+    expect(result.measurements.some((m) => m.theme === "light" && m.foreground === "danger")).toBe(true);
+
+    const low = checkDesignContrast(SEMANTIC_FM.replace('  text-primary: "#191c20"', '  text-primary: "#cccccc"'));
+    expect(low.ok).toBe(false);
+    expect(low.violations.some((v) => v.code === "design-md.contrast.text-aa")).toBe(true);
+  });
+});

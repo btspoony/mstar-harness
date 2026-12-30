@@ -317,4 +317,24 @@ describe("lint --type decisions", () => {
     const refused = await runLint(repo, { type: "decisions" });
     expect(refused).toMatchObject({ status: "refused", code: "decisions.symlink-refused", exitCode: 1 });
   });
+
+  test("flags a superseded precedent without a replacement reference and accepts one that names it", async () => {
+    const repo = makeRepo();
+    writeFiles(repo, coreFiles(git(repo, "rev-parse", "HEAD")));
+    const precedentPath = path.join(repo, ".agents/decisions/precedents/2026-12-31-old-rule.md");
+    const supersededBody = "---\nstatus: superseded\nprinciples:\n  - P1\nsubsystems: []\nreconsider_trigger: \"Revisit when policy changes\"\nsource_type: owner-decision\n---\n\n# Old rule\n";
+    writeFileSync(precedentPath, supersededBody);
+    commitAll(repo, "add superseded precedent");
+
+    const missing = await runLint(repo, { type: "decisions" });
+    expect(missing.status).toBe("refused");
+    expect(codesOf(missing)).toContain("decisions.precedent-superseded-without-replacement");
+
+    writeFileSync(precedentPath, supersededBody.replace("status: superseded\n", "status: superseded\nsuperseded_by: \"2026-12-30-merge-policy.md\"\n"));
+    commitAll(repo, "name replacement");
+    const named = await runLint(repo, { type: "decisions" });
+    expect(named.status).toBe("ok");
+    expect(codesOf(named)).toEqual([]);
+    expect(payloadOf(named).precedents).toEqual({ active: 1, total: 2 });
+  });
 });

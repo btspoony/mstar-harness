@@ -2,8 +2,9 @@ import { z } from "zod";
 import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { join, resolve } from "node:path";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter, resolveKnowledgeDir, resolveTrackedResultDir, type ValidationResult } from "@mstar-harness/engine/kernel";
+import { refreshAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
 import { showIssueLocal } from "@mstar-harness/engine/application/issue";
-import { findEphemeralCitations, lintFiveQuestion, lintFrontmatter, stripFrontmatter } from "@mstar-harness/engine/lint";
+import { findEphemeralCitations, knowledgeProblemTypeForCategory, lintFiveQuestion, lintFrontmatter, stripFrontmatter } from "@mstar-harness/engine/lint";
 import {
   SKILL_DRAFT_FILE,
   SkillDraftError,
@@ -16,7 +17,6 @@ import {
   promoteSkillDraft,
   readSkillDraft,
   redactSkillDraftText,
-  refreshAgentsRepoSkillsIndex,
   renderKnowledgeFromDraft,
   renderPrecedentFromDraft,
   renderSkillDraft,
@@ -37,6 +37,18 @@ const GENERATE_ID = "skill-draft.generate";
 const PROMOTE_ID = "skill-draft.promote";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function csvList(value: string | undefined): string[] {
+  return (value ?? "").split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
+}
+
+function refreshRepoSkillsIndexSafe(root: string): { updated: boolean; reason: string; skills: string[]; error?: string } {
+  try {
+    return refreshAgentsRepoSkillsIndex(root);
+  } catch (error) {
+    return { updated: false, reason: "write-failed", skills: [], error: error instanceof Error ? error.message : String(error) };
+  }
+}
 
 function isCalendarDate(value: string): boolean {
   if (!DATE_RE.test(value)) return false;
@@ -68,6 +80,11 @@ const promoteInputSchema = z.object({
   principles: z.string().min(1).optional(),
   sourceType: z.enum(["owner-decision", "override", "adr", "pr-disagreement"]).optional(),
   reconsiderTrigger: z.string().min(1).optional(),
+  subsystems: z.string().min(1).optional(),
+  coveredPaths: z.string().min(1).optional(),
+  module: z.string().min(1).optional(),
+  category: z.string().min(1).optional(),
+  severity: z.enum(["critical", "high", "medium", "low"]).optional(),
   force: z.boolean().default(false),
 }).strict();
 type PromoteInput = z.infer<typeof promoteInputSchema>;
@@ -448,7 +465,14 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
   const harnessDir = destination === "precedent" || destination === "knowledge"
     ? resolveSkillDraftHarnessDir(context.cwd)
     : null;
-  let precedentFields: { principles: string[]; sourceType: "owner-decision" | "override" | "adr" | "pr-disagreement"; reconsiderTrigger?: string } | undefined;
+  let precedentFields: {
+    principles: string[];
+    sourceType: "owner-decision" | "override" | "adr" | "pr-disagreement";
+    reconsiderTrigger?: string;
+    subsystems?: string[];
+    coveredPaths?: string[];
+    syncCommit?: string;
+  } | undefined;
   if (destination === "precedent") {
     const principles = (parsed.data.principles ?? "").split(",").map((entry) => entry.trim()).filter((entry) => entry !== "");
     const sourceType = parsed.data.sourceType;
@@ -463,10 +487,16 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
         recovery: "Rerun mstar skill-draft promote <draft-dir> --to precedent --principles P1,P2 --source-type owner-decision (or override | adr | pr-disagreement).",
       });
     }
+    const subsystems = csvList(parsed.data.subsystems);
+    const coveredPaths = csvList(parsed.data.coveredPaths);
+    const syncCommit = coveredPaths.length > 0 ? resolveHeadCommitSha(context.cwd) ?? resolveHeadCommitSha(checkoutRoot) : null;
     precedentFields = {
       principles,
       sourceType,
       ...(parsed.data.reconsiderTrigger !== undefined ? { reconsiderTrigger: parsed.data.reconsiderTrigger } : {}),
+      ...(subsystems.length > 0 ? { subsystems } : {}),
+      ...(coveredPaths.length > 0 ? { coveredPaths } : {}),
+      ...(coveredPaths.length > 0 && syncCommit !== null ? { syncCommit } : {}),
     };
   }
   if ((destination === "precedent" || destination === "knowledge") && harnessDir === null) {
@@ -501,7 +531,26 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
     }
     if (destination === "knowledge" && harnessDir !== null) {
       const knowledgeDir = resolveTrackedResultDir(checkoutRoot, harnessDir, "knowledgeDir");
-      const rendered = renderKnowledgeFromDraft(draft);
+      const { frontmatter, fenced } = extractFrontmatterAndBody(draft.text);
+      let draftFm: Record<string, unknown> = {};
+      if (fenced) {
+        try {
+          draftFm = parseDocumentFrontmatter(frontmatter, SKILL_DRAFT_FILE);
+        } catch {
+          draftFm = {};
+        }
+      }
+      const fmString = (value: unknown): string | undefined => (typeof value === "string" && value.trim() !== "" ? value.trim() : undefined);
+      const category = fmString(parsed.data.category) ?? fmString(draftFm.category) ?? "best-practices";
+      const problemType = knowledgeProblemTypeForCategory(category) ?? fmString(draftFm.problem_type) ?? "best_practice";
+      const moduleName = fmString(parsed.data.module);
+      const severity = fmString(parsed.data.severity);
+      const rendered = renderKnowledgeFromDraft(draft, {
+        category,
+        problemType,
+        ...(moduleName !== undefined ? { module: moduleName } : {}),
+        ...(severity !== undefined ? { severity } : {}),
+      });
       const written = writePromotedDocumentFile({
         targetFile: join(knowledgeDir, rendered.category, rendered.fileName),
         content: rendered.content,
@@ -523,8 +572,8 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
     const promoted = promoteSkillDraft({ draftDir, targetDir, force: parsed.data.force, rootDir: checkoutRoot });
     const isRepoSkillTarget = resolve(targetDir) === resolve(defaultTarget);
     const agentsIndex = isRepoSkillTarget
-      ? refreshAgentsRepoSkillsIndex(checkoutRoot)
-      : { updated: false as const, reason: "custom-target" as const };
+      ? refreshRepoSkillsIndexSafe(checkoutRoot)
+      : { updated: false as const, reason: "custom-target" as const, skills: [] as string[] };
     return {
       version: 1,
       command: PROMOTE_ID,
@@ -628,6 +677,11 @@ const promoteCli: CommandDefinition["cli"] = {
     { key: "principles", flags: "--principles <P1,P2>", required: false, help: "Required with --to precedent: comma-separated P# principle ids recorded in the precedent frontmatter." },
     { key: "sourceType", flags: "--source-type <owner-decision|override|adr|pr-disagreement>", required: false, help: "Required with --to precedent: the real decision source type recorded in the precedent frontmatter." },
     { key: "reconsiderTrigger", flags: "--reconsider-trigger <text>", required: false, help: "Optional with --to precedent: observable condition that reopens the ruling." },
+    { key: "subsystems", flags: "--subsystems <csv>", required: false, help: "Optional with --to precedent: comma-separated subsystem names recorded in the precedent frontmatter." },
+    { key: "coveredPaths", flags: "--covered-paths <csv>", required: false, help: "Optional with --to precedent: comma-separated covered paths; auto-pins sync_commit to HEAD." },
+    { key: "module", flags: "--module <name>", required: false, help: "Optional with --to knowledge: knowledge frontmatter module (defaults to draft metadata or workflow)." },
+    { key: "category", flags: "--category <dir>", required: false, help: "Optional with --to knowledge: knowledge category directory and frontmatter value (defaults to draft metadata or best-practices)." },
+    { key: "severity", flags: "--severity <critical|high|medium|low>", required: false, help: "Optional with --to knowledge: knowledge frontmatter severity (defaults to draft metadata or low)." },
     { key: "target", flags: "--target <dir>", required: false, help: "Explicit custom destination directory (mutually exclusive with --to; omitting both --to and --target refuses skill-draft.destination-required)." },
     { key: "force", flags: "--force", required: false, help: "Overwrite an existing destination skill directory or promoted file." },
   ],

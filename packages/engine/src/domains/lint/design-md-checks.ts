@@ -918,13 +918,42 @@ function resolveColorLiteral(value: unknown, colors: Record<string, unknown>): {
   return { label: value, color: value };
 }
 
+type ContrastRecorder = (kind: "text" | "nontext", fg: string, bg: string, fgVal: string, bgVal: string) => void;
+
+const SEMANTIC_SURFACES = ["bg-surface", "bg-canvas"] as const;
+const SEMANTIC_TEXT_ROLES = ["text-primary", "text-secondary", "text-muted"] as const;
+const SEMANTIC_STATUS_ROLES = ["success", "warning", "danger"] as const;
+
+function measureSemanticPairs(record: ContrastRecorder, colors: Record<string, unknown>): void {
+  const surface = resolveColorLiteral(colors["bg-surface"], colors)?.color;
+  const canvas = resolveColorLiteral(colors["bg-canvas"], colors)?.color;
+  for (const role of SEMANTIC_TEXT_ROLES) {
+    const fg = resolveColorLiteral(colors[role], colors)?.color;
+    if (fg === undefined) continue;
+    if (surface !== undefined) record("text", role, "bg-surface", fg, surface);
+    if (canvas !== undefined) record("text", role, "bg-canvas", fg, canvas);
+  }
+  const accent = resolveColorLiteral(colors["accent"], colors)?.color;
+  if (accent !== undefined) {
+    if (surface !== undefined) record("text", "accent", "bg-surface", accent, surface);
+    if (canvas !== undefined) record("nontext", "accent", "bg-canvas", accent, canvas);
+  }
+  for (const role of SEMANTIC_STATUS_ROLES) {
+    const fg = resolveColorLiteral(colors[role], colors)?.color;
+    if (fg === undefined) continue;
+    for (const [bg, bgVal] of [["bg-surface", surface], ["bg-canvas", canvas]] as const) {
+      if (bgVal !== undefined) record("nontext", role, bg, fg, bgVal);
+    }
+  }
+}
+
 function measureContrastPairsForTheme(
   theme: string,
   colors: Record<string, unknown>,
   components: Record<string, unknown>,
   out: ContrastMeasurement[],
 ): void {
-  const record = (kind: "text" | "nontext", fg: string, bg: string, fgVal: string, bgVal: string) => {
+  const record: ContrastRecorder = (kind, fg, bg, fgVal, bgVal) => {
     const ratio = wcagContrastRatio(fgVal, bgVal);
     if (ratio === null) return;
     const minRatio = kind === "text" ? TEXT_CONTRAST_MIN : NONTEXT_CONTRAST_MIN;
@@ -962,6 +991,31 @@ function measureContrastPairsForTheme(
       }
     }
   }
+
+  measureSemanticPairs(record, colors);
+}
+
+function darkThemeColorsFromStylesheet(css: string): Record<string, string> {
+  const stripped = css.replace(BLOCK_COMMENT_RE, "");
+  const vars: Record<string, string> = {};
+  for (const block of stripped.matchAll(CSS_SHEET_BLOCK_RE)) {
+    const prefix = block[1]!;
+    const statementCut = prefix.lastIndexOf(";");
+    const selector = (statementCut >= 0 ? prefix.slice(statementCut + 1) : prefix).trim();
+    if (!selector.split(",").some((part) => CSS_DARK_SELECTOR_RE.test(part.trim()))) continue;
+    for (const decl of block[2]!.matchAll(CSS_DECLARATION_RE)) {
+      const value = decl[2]!.trim();
+      if (value === "" || /^var\s*\(/.test(value)) continue;
+      vars[decl[1]!.slice(2)] = value;
+    }
+  }
+  const names = Object.keys(vars);
+  const colors: Record<string, string> = {};
+  for (const role of [...SEMANTIC_SURFACES, ...SEMANTIC_TEXT_ROLES, "accent", ...SEMANTIC_STATUS_ROLES]) {
+    const key = names.find((name) => name === role || name.endsWith(`-${role}`));
+    if (key !== undefined) colors[role] = vars[key]!;
+  }
+  return colors;
 }
 
 /** Check WCAG AA text (>= 4.5:1) and non-text/chart (>= 3.0:1) contrast across declared themes. */
@@ -969,6 +1023,7 @@ export function checkDesignContrast(
   lightText: string,
   darkText?: string,
   fixture?: FixtureThemes,
+  generatedStylesheetCss?: string,
 ): ContrastCheckResult {
   const measurements: ContrastMeasurement[] = [];
   const lightFm = parseDesignFrontmatter(lightText);
@@ -980,6 +1035,8 @@ export function checkDesignContrast(
     if (darkFm !== null) {
       measureContrastPairsForTheme("dark", darkFm.colors, darkFm.components, measurements);
     }
+  } else if (generatedStylesheetCss !== undefined) {
+    measureContrastPairsForTheme("dark", darkThemeColorsFromStylesheet(generatedStylesheetCss), {}, measurements);
   }
   if (fixture !== undefined) {
     const alreadyMeasured = new Set(

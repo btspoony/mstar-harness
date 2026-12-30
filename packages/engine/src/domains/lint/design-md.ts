@@ -669,6 +669,26 @@ function hasComponent(fm: DesignFrontmatter | null, name: string): boolean {
   return isMap(group[name]);
 }
 
+const SEMANTIC_TEXT_ROLES = ["text-primary", "text-secondary", "text-muted"] as const;
+const SEMANTIC_STATUS_ROLES = ["success", "warning", "danger"] as const;
+
+/** see skills/mstar-design-md/SKILL.md - single-file dual-theme parity: a dark selector block carrying declarations. */
+function stylesheetDeclaresDarkTheme(css: string | undefined): boolean {
+  if (css === undefined) return false;
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const block of stripped.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selector = block[1]!.trim();
+    if (/\[data-ms-theme\s*=\s*["']?dark["']?\]/.test(selector) && /--[a-z0-9-]+\s*:/.test(block[2]!)) return true;
+  }
+  return false;
+}
+
+/** Options for frontmatter-external evidence `completenessLevel` cannot read from the document alone. */
+export type CompletenessOptions = {
+  generatedStylesheetCss?: string;
+  hasDarkFile?: boolean;
+};
+
 const LEVEL_RANK: Record<CompletenessLevel, number> = { BELOW_MVP: 0, MVP: 1, Standard: 2, Production: 3 };
 
 /**
@@ -685,10 +705,16 @@ const LEVEL_RANK: Record<CompletenessLevel, number> = { BELOW_MVP: 0, MVP: 1, St
  * Placeholder detection scans for `LEVEL2_PLACEHOLDER` / `LEVEL3_PLACEHOLDER`
  * markers (design-md-spec §5) and suggests the implied upgrade target.
  */
-export function completenessLevel(frontmatterText: string, checklist?: readonly string[]): CompletenessResult {
+export function completenessLevel(
+  frontmatterText: string,
+  checklist?: readonly string[],
+  options: CompletenessOptions = {},
+): CompletenessResult {
   const fm = parseDesignFrontmatter(frontmatterText);
   const bodyUnverified = checklist === undefined;
-  const bodyOk = (id: string) => (checklist ?? []).includes(id);
+  const darkConfirmed = options.hasDarkFile === true || stylesheetDeclaresDarkTheme(options.generatedStylesheetCss);
+  const bodyOk = (id: string) =>
+    (checklist ?? []).includes(id) || (darkConfirmed && (id === "dark-exists" || id === "dark-parity"));
 
   const items: CompletenessItem[] = [];
   const add = (id: string, level: 1 | 2 | 3, source: "frontmatter" | "body", ok: boolean) => {
@@ -704,12 +730,46 @@ export function completenessLevel(frontmatterText: string, checklist?: readonly 
     "frontmatter",
     fm !== null && typeof fm.name === "string" && isConcrete(fm.name) && typeof fm.description === "string" && isConcrete(fm.description),
   );
-  add("colors-background", 1, "frontmatter", groupHasConcrete(fm, "colors", "background-100"));
-  add("colors-text", 1, "frontmatter", groupHasConcrete(fm, "colors", "gray-1000") && groupHasConcrete(fm, "colors", "gray-900"));
-  add("colors-accent", 1, "frontmatter", ACCENT_SCALES.some((a) => groupHasConcrete(fm, "colors", `${a}-700`)));
-  add("colors-semantic", 1, "frontmatter", groupHasConcrete(fm, "colors", "red-700") && groupHasConcrete(fm, "colors", "amber-700"));
-  add("type-copy", 1, "frontmatter", countRoleTokens(fm, "copy") >= 1);
-  add("type-heading", 1, "frontmatter", countRoleTokens(fm, "heading") >= 1);
+  add(
+    "colors-background",
+    1,
+    "frontmatter",
+    groupHasConcrete(fm, "colors", "background-100") ||
+      groupHasConcrete(fm, "colors", "bg-canvas") ||
+      groupHasConcrete(fm, "colors", "bg-surface"),
+  );
+  add(
+    "colors-text",
+    1,
+    "frontmatter",
+    (groupHasConcrete(fm, "colors", "gray-1000") && groupHasConcrete(fm, "colors", "gray-900")) ||
+      SEMANTIC_TEXT_ROLES.every((key) => groupHasConcrete(fm, "colors", key)),
+  );
+  add(
+    "colors-accent",
+    1,
+    "frontmatter",
+    ACCENT_SCALES.some((a) => groupHasConcrete(fm, "colors", `${a}-700`)) || groupHasConcrete(fm, "colors", "accent"),
+  );
+  add(
+    "colors-semantic",
+    1,
+    "frontmatter",
+    (groupHasConcrete(fm, "colors", "red-700") && groupHasConcrete(fm, "colors", "amber-700")) ||
+      SEMANTIC_STATUS_ROLES.every((key) => groupHasConcrete(fm, "colors", key)),
+  );
+  add(
+    "type-copy",
+    1,
+    "frontmatter",
+    countRoleTokens(fm, "copy") >= 1 || ["body", "emphasis"].some((key) => typographyTokenComplete(fm, key)),
+  );
+  add(
+    "type-heading",
+    1,
+    "frontmatter",
+    countRoleTokens(fm, "heading") >= 1 || ["page-title", "screen-title"].some((key) => typographyTokenComplete(fm, key)),
+  );
   add("spacing-scale", 1, "frontmatter", groupHasConcrete(fm, "spacing", "base") && countNumericSpacingSteps(fm) >= 5);
   add("rounded-sm", 1, "frontmatter", groupHasConcrete(fm, "rounded", "sm"));
   add("breakpoints-2", 1, "body", bodyOk("breakpoints-2"));
@@ -773,7 +833,7 @@ export function completenessLevel(frontmatterText: string, checklist?: readonly 
   add("voice-content", 3, "body", bodyOk("voice-content"));
 
   // see skills/mstar-design-md/SKILL.md - Level computation: body items participate only when a checklist was given.
-  const participating = items.filter((it) => it.source === "frontmatter" || !bodyUnverified);
+  const participating = items.filter((it) => it.source === "frontmatter" || !bodyUnverified || it.ok);
   const failing = (level: number) => participating.filter((it) => it.level === level && !it.ok).map((it) => it.id);
   const fail1 = failing(1);
   const fail2 = failing(2);
@@ -798,7 +858,7 @@ export function completenessLevel(frontmatterText: string, checklist?: readonly 
     // without body confirmation the engine cannot certify it. (In this
     // branch `checklist` is undefined by definition of bodyUnverified.)
     level = "Standard";
-    missing = [...L3_BODY_ITEM_IDS];
+    missing = L3_BODY_ITEM_IDS.filter((id) => !bodyOk(id));
   }
 
   // see skills/mstar-design-md/SKILL.md - Placeholder markers (design-md-spec §5) → upgrade suggestion.

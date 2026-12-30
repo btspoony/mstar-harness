@@ -612,3 +612,100 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
     }
   });
 });
+
+function semanticDesignMd(): string {
+  return `---
+version: 1.0.0
+name: "Semantic Design"
+description: "Semantic role tokens with a single-file dark theme."
+colors:
+  bg-canvas: "#f6f7f8"
+  bg-surface: "#ffffff"
+  text-primary: "#191c20"
+  text-secondary: "#565d67"
+  text-muted: "#6d727b"
+  accent: "#2f6fed"
+  success: "#17784a"
+  warning: "#96590a"
+  danger: "#b3261e"
+typography:
+  page-title:
+    fontFamily: Geist Sans
+    fontSize: 20px
+    fontWeight: 600
+    lineHeight: 28px
+    letterSpacing: 0
+  screen-title:
+    fontFamily: Geist Sans
+    fontSize: 16px
+    fontWeight: 600
+    lineHeight: 24px
+    letterSpacing: 0
+  emphasis:
+    fontFamily: Geist Sans
+    fontSize: 14px
+    fontWeight: 500
+    lineHeight: 20px
+    letterSpacing: 0
+  body:
+    fontFamily: Geist Sans
+    fontSize: 13px
+    fontWeight: 400
+    lineHeight: 20px
+    letterSpacing: 0
+spacing:
+  base: 4px
+  1: 4px
+  2: 8px
+  3: 12px
+  4: 16px
+  6: 24px
+rounded:
+  sm: 4px
+designSystem:
+  generatedStylesheet: "design-system/tokens.css"
+---
+
+# Semantic Design
+`;
+}
+
+const SEMANTIC_TOKENS_CSS = `[data-ms-theme="dark"] {
+  --ms-bg-canvas: #0c0e11;
+  --ms-bg-surface: #14171b;
+  --ms-text-primary: #e7eaee;
+  --ms-text-secondary: #a4acb7;
+  --ms-text-muted: #7c8491;
+  --ms-accent: #7aa2ff;
+  --ms-success: #4cbd85;
+  --ms-warning: #dda65c;
+  --ms-danger: #f08078;
+}
+`;
+
+describe("mstar lint --type design-md default target", () => {
+  test("defaults to repo-root DESIGN.md and reports semantic completeness and dark contrast", async () => {
+    const repo = makeTempRepo();
+    writeFile(repo, "DESIGN.md", semanticDesignMd());
+    writeFile(repo, "design-system/tokens.css", SEMANTIC_TOKENS_CSS);
+    const res = await executeCommand("lint", { type: "design-md", profile: "mstar" }, makeContext(repo));
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    const data = res.data as { completeness: { level: string }; contrast: { measurements: { theme: string }[] } };
+    expect(data.completeness.level).not.toBe("BELOW_MVP");
+    expect(data.contrast.measurements.length).toBeGreaterThan(0);
+    expect(data.contrast.measurements.some((m) => m.theme === "dark")).toBe(true);
+  });
+
+  test("refuses with lint.corpus.absent and recovery when repo-root DESIGN.md is absent", async () => {
+    const repo = makeTempRepo();
+    writeFile(repo, "README.md", "# Empty\n");
+    const res = await executeCommand("lint", { type: "design-md", profile: "mstar" }, makeContext(repo));
+    expect(res.status).toBe("refused");
+    if (res.status !== "refused") return;
+    expect(res.code).toBe("lint.corpus.absent");
+    expect(String(res.details?.recovery ?? "")).toContain("DESIGN.md");
+    expect(String(res.details?.recovery ?? "")).toContain("mstar lint --type design-md");
+    expect(fs.existsSync(path.join(repo, "DESIGN.md"))).toBe(false);
+  });
+});
