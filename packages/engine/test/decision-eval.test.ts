@@ -511,5 +511,20 @@ describe("decision-eval engine", () => {
       expect(error).toBeInstanceOf(DecisionEvalError);
       expect((error as DecisionEvalError).code).toBe("audit.decision-eval.cohort-invalid");
     }
+
+    const validScoreDir = path.join(root, "valid-score");
+    initDecisionEval({ evalDir: validScoreDir });
+    const malformedPred = path.join(root, "malformed-pred.json");
+    writeFileSync(malformedPred, "{not-valid-json");
+    try {
+      scoreDecisionEval({ evalDir: validScoreDir, armBFile: malformedPred });
+      throw new Error("expected invalid-json for malformed prediction file");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionEvalError);
+      const typed = error as DecisionEvalError;
+      expect(typed.code).toBe("audit.decision-eval.invalid-json");
+      expect(typed.recovery).toContain("mstar audit decision-eval score --dir <abs> --arm-b <file>");
+      expect(typed.recovery).not.toContain("decision-eval lint");
+    }
   });
 });

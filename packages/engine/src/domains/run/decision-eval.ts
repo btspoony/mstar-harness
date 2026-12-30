@@ -330,20 +330,24 @@ function assertNotSymlinkIfPresent(targetPath: string, label: string): "absent" 
   return "other";
 }
 
-function readTextFileNoFollow(filePath: string, label: string): string {
+function readTextFileNoFollow(
+  filePath: string,
+  label: string,
+  rerunCommand: string = "mstar audit decision-eval lint --dir <abs>",
+): string {
   const kind = assertNotSymlinkIfPresent(filePath, label);
   if (kind === "absent") {
     throw new DecisionEvalError(
       "audit.decision-eval.missing",
       `${label} not found: ${filePath}`,
-      "Run mstar audit decision-eval init --dir <abs> first or pass an existing file path.",
+      `Confirm the file path exists, then rerun ${rerunCommand}.`,
     );
   }
   if (kind !== "file") {
     throw new DecisionEvalError(
       "audit.decision-eval.invalid-file",
       `${label} is not a regular file: ${filePath}`,
-      "Replace the target with a regular file, then rerun mstar audit decision-eval lint --dir <abs>.",
+      `Replace the target with a regular file, then rerun ${rerunCommand}.`,
     );
   }
   let fd: number | undefined;
@@ -354,22 +358,26 @@ function readTextFileNoFollow(filePath: string, label: string): string {
     throw new DecisionEvalError(
       "audit.decision-eval.unreadable",
       `${label} unreadable: ${filePath}`,
-      "Restore read access to the file, then rerun mstar audit decision-eval lint --dir <abs>.",
+      `Restore read access to the file, then rerun ${rerunCommand}.`,
     );
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
 }
 
-function readJsonFileNoFollow(filePath: string, label: string): unknown {
-  const text = readTextFileNoFollow(filePath, label);
+function readJsonFileNoFollow(
+  filePath: string,
+  label: string,
+  rerunCommand: string = "mstar audit decision-eval lint --dir <abs>",
+): unknown {
+  const text = readTextFileNoFollow(filePath, label, rerunCommand);
   try {
     return JSON.parse(text);
   } catch {
     throw new DecisionEvalError(
       "audit.decision-eval.invalid-json",
       `${label} is not valid JSON: ${filePath}`,
-      "Fix the JSON syntax errors in the file, then rerun mstar audit decision-eval lint --dir <abs>.",
+      `Fix the JSON syntax errors in the file, then rerun ${rerunCommand}.`,
     );
   }
 }
@@ -1181,7 +1189,11 @@ function parsePredictionsFile(filePath: string, defaultArm: string, truthIds: Re
   arm: string;
   predictions: Map<string, string>;
 } {
-  const raw = readJsonFileNoFollow(filePath, `${defaultArm} predictions file`);
+  const raw = readJsonFileNoFollow(
+    filePath,
+    `${defaultArm} predictions file`,
+    "mstar audit decision-eval score --dir <abs> --arm-b <file>",
+  );
   if (!isRecord(raw) || raw.schema !== DECISION_EVAL_PREDICTIONS_SCHEMA || !Array.isArray(raw.predictions)) {
     throw new DecisionEvalError(
       "audit.decision-eval.invalid-predictions",
