@@ -17,7 +17,7 @@ Layer 3 methods 按需加载；Standalone task pack → `references/entry-contra
 
 ## 信息源优先级
 
-用户 > 项目 `AGENTS.md` / `CLAUDE.md` > knowledge > `mstar-*` skills > `mstar-roles`。细则 / standalone harness / 版本对齐 / 研发守则 → **`references/execution-contract.md`**。
+用户 > 项目 `AGENTS.md` / `CLAUDE.md` > decisions > specs > knowledge > ADR > `mstar-*` skills > `mstar-roles`。细则 / standalone harness / 版本对齐 / 研发守则 → **`references/execution-contract.md`**。
 
 ## Entry contract
 
@@ -74,7 +74,7 @@ Boot → `references/entry-contract.md`；细则 → **`references/execution-con
 | `mstar-audit` | unified read-only review |
 | `mstar-coding-behavior` | 工程、审查 |
 | `mstar-knowledge` | 知识结晶 |
-| `mstar-doc-corpus` | knowledge/specs/ADR |
+| `mstar-doc-corpus` | knowledge/specs/ADR/decisions |
 | `mstar-skill-authoring` | skill 撰写 |
 | `mstar-prose` | HEAD 可解性 |
 | `mstar-wish` | product wish |

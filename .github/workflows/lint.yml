@@ -3,10 +3,10 @@
 #
 #   jobs:
 #     lint:
-#       uses: btspoony/mstar-harness/.github/workflows/lint.yml@v5
+#       uses: btspoony/mstar-harness/.github/workflows/lint.yml@v7
 #       with:
 #         checks: code
-#         version: 5.0.2
+#         version: 7.0.0
 #
 # A caller with its own job graph pins it with `needs:` on that job instead.
 # The input table and the check -> command mapping are documented in
@@ -23,7 +23,7 @@ on:
   workflow_call:
     inputs:
       checks:
-        description: Comma-separated subset of code, adr, specs, knowledge, skill, markdown
+        description: Comma-separated subset of code, adr, specs, knowledge, decisions, repo-skills, design-md, skill, markdown
         required: true
         type: string
       version:
@@ -36,7 +36,7 @@ on:
         type: string
         default: generic
       target:
-        description: Target of the code, skill and markdown checks only
+        description: Target of the code, design-md, skill and markdown checks only
         required: false
         type: string
         default: "."
@@ -83,15 +83,15 @@ jobs:
           # Each prerelease identifier follows the same rule the release
           # validator enforces: numeric segments have NO leading zero unless
           # the segment is exactly 0, and every segment needs at least one
-          # alphanumeric character ("5.0.2-.." / "5.0.2-alpha.01" refuse).
+          # alphanumeric character ("7.0.0-.." / "7.0.0-alpha.01" refuse).
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-([0-9]|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.([0-9]|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$ ]]; then
-            echo "::error::version must be an exact published @mstar-harness/cli version like 5.0.2 (X.Y.Z, optionally X.Y.Z-<prerelease>); got \"$(log_escape "$VERSION")\""
+            echo "::error::version must be an exact published @mstar-harness/cli version like 7.0.0 (X.Y.Z, optionally X.Y.Z-<prerelease>); got \"$(log_escape "$VERSION")\""
             exit 1
           fi
           # A physical newline is NOT a separator: items split on commas only.
           case "$CHECKS" in
             *$'\n'*|*$'\r'*)
-              echo "::error::checks must be a subset of code, adr, specs, knowledge, skill, markdown; got \"$(log_escape "$CHECKS")\""
+              echo "::error::checks must be a subset of code, adr, specs, knowledge, decisions, repo-skills, design-md, skill, markdown; got \"$(log_escape "$CHECKS")\""
               exit 1
               ;;
           esac
@@ -104,9 +104,9 @@ jobs:
             value="${value%"${value##*[![:space:]]}"}"
             if [ -z "$value" ]; then continue; fi
             case "$value" in
-              code|adr|specs|knowledge|skill|markdown) ;;
+              code|adr|specs|knowledge|decisions|repo-skills|design-md|skill|markdown) ;;
               *)
-                echo "::error::checks must be a subset of code, adr, specs, knowledge, skill, markdown; got \"$(log_escape "$CHECKS")\""
+                echo "::error::checks must be a subset of code, adr, specs, knowledge, decisions, repo-skills, design-md, skill, markdown; got \"$(log_escape "$CHECKS")\""
                 exit 1
                 ;;
             esac
@@ -116,7 +116,7 @@ jobs:
             esac
           done < <(printf '%s' "$CHECKS" | tr ',' '\n')
           if [ -z "$selected" ]; then
-            echo "::error::checks must be a subset of code, adr, specs, knowledge, skill, markdown; got \"$(log_escape "$CHECKS")\""
+            echo "::error::checks must be a subset of code, adr, specs, knowledge, decisions, repo-skills, design-md, skill, markdown; got \"$(log_escape "$CHECKS")\""
             exit 1
           fi
           case "$PROFILE" in
@@ -137,7 +137,7 @@ jobs:
           esac
           # The checks run in the docs/reusable-lint-workflow.md table's order regardless of input order.
           ordered=""
-          for value in code adr specs knowledge skill markdown; do
+          for value in code adr specs knowledge decisions repo-skills design-md skill markdown; do
             case " $selected " in
               *" $value "*) ordered="$ordered $value" ;;
             esac
@@ -185,7 +185,7 @@ jobs:
           fi
           echo "merge=$merge" >> "$GITHUB_OUTPUT"
 
-      # A call at @v5 must BE the commit v<version> points at, so a consumer
+      # A call at @v7 must BE the commit v<version> points at, so a consumer
       # never runs unreleased code. `job.workflow_ref` / `job.workflow_sha` are
       # the only properties that name the CALLED reusable workflow and its
       # commit; `github.workflow_ref` / `github.workflow_sha` and the runner's
@@ -351,6 +351,55 @@ jobs:
           if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
           if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
           mstar-harness lint "${args[@]}"
+
+      - name: Lint decisions
+        if: contains(steps.validate.outputs.checks, ' decisions ')
+        env:
+          PROFILE: ${{ inputs.profile }}
+          ANNOTATIONS: ${{ inputs.annotations }}
+          HAS_PROFILE: ${{ steps.install.outputs.profile }}
+          HAS_ANNOTATIONS: ${{ steps.install.outputs.annotations }}
+          BASE: ${{ steps.base.outputs.merge }}
+        run: |
+          set -euo pipefail
+          args=(--type decisions)
+          if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
+          if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
+          if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
+          mstar-harness lint "${args[@]}"
+
+      - name: Lint repo-skills
+        if: contains(steps.validate.outputs.checks, ' repo-skills ')
+        env:
+          PROFILE: ${{ inputs.profile }}
+          ANNOTATIONS: ${{ inputs.annotations }}
+          HAS_PROFILE: ${{ steps.install.outputs.profile }}
+          HAS_ANNOTATIONS: ${{ steps.install.outputs.annotations }}
+          BASE: ${{ steps.base.outputs.merge }}
+        run: |
+          set -euo pipefail
+          args=(--type repo-skills)
+          if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
+          if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
+          if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
+          mstar-harness lint "${args[@]}"
+
+      - name: Lint design-md
+        if: contains(steps.validate.outputs.checks, ' design-md ')
+        env:
+          TARGET: ${{ inputs.target }}
+          PROFILE: ${{ inputs.profile }}
+          ANNOTATIONS: ${{ inputs.annotations }}
+          HAS_PROFILE: ${{ steps.install.outputs.profile }}
+          HAS_ANNOTATIONS: ${{ steps.install.outputs.annotations }}
+          BASE: ${{ steps.base.outputs.merge }}
+        run: |
+          set -euo pipefail
+          args=(--type design-md)
+          if [ "$HAS_PROFILE" = "true" ]; then args+=(--profile "$PROFILE"); fi
+          if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
+          if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
+          mstar-harness lint "$TARGET" "${args[@]}"
 
       - name: Lint skill
         if: contains(steps.validate.outputs.checks, ' skill ')

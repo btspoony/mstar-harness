@@ -108,7 +108,7 @@ track_rules:
 optional_fields:
   plan_id:
     type: string
-    description: "Registered workflow/plan identity (ACTIVE execution_plans row)"
+    description: "Registered plan identity, when one exists"
   tags:
     type: array
     max_items: 8
@@ -120,3 +120,12 @@ optional_fields:
   related_components:
     type: array
     description: "Other components involved"
+  sync_commit:
+    type: string
+    description: "Reviewed commit SHA; refresh when the covered source paths drift"
+  affected_paths:
+    type: array
+    description: "Source paths whose state this knowledge document covers"
+  promote_candidate:
+    type: boolean
+    description: "Whether this document is a candidate for promotion into a reusable skill"

@@ -23,7 +23,7 @@ If dispatched as an SDD implementer or task reviewer, skip PM orchestration. Fol
 
 **Default:** Direct Contract — Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; no mandatory execution-store, plan-run or workspace commands. Fresh implementer per task. Strict Review-Once gives PR-bot repositories zero local static seats after writing and prohibits local static re-review of bot-fix deltas after PR open; no-PR-bot/offline repositories may optionally run one unified `code-reviewer`.
 
-**Goal Checkpoints:** honor declared `## Verification Checkpoints` / `## Async Verification`; `on-track` continues, drift halts only gated dependents. Missing checkpoints or incomplete sidecars soft-land at closure (`verification.incomplete`); only open Steering Memos hard-stop → `mstar-verification/references/shared/evidence-contract.md`.
+**Goal Checkpoints:** honor declared `## Verification Checkpoints` / `## Async Verification`; `on-track` continues, drift halts only gated dependents. Missing checkpoints or incomplete sidecars soft-land at closure; only open Steering Memos hard-stop → `mstar-verification/references/shared/evidence-contract.md`.
 
 **Backstops:** PR CI + `mstar-inspector`; continue between tasks, stopping only for BLOCKED, ambiguity or all tasks complete.
 
@@ -39,6 +39,7 @@ If dispatched as an SDD implementer or task reviewer, skip PM orchestration. Fol
 
 **Per-task loop (PM only):** record `BASE_SHA` → lock failing contracts via `mstar verify lock-tests --paths <p1,p2,...>` for non-trivial tasks → dispatch implementer with task slice, owned Files and `task_budget` → inspect diff/evidence → if selected, dispatch a fresh read-only L2 task reviewer → author fixes → release ready dependents. Record optional progress with `mstar run track --run <id>`; never raw-write ledger state. Details → **`references/per-task-loop.md`**.
 
+**Mid-plan checkpoints:** for `sync-checkpoint` plans, run the checkpoint pulse at each declared slice boundary or high-risk pivot; for `async-sidecar`, capture each declared CP-k before releasing dependents. Do not defer both to "After all tasks".
 **After all tasks:** one bounded read-only independent `verifier` (default model) → Strict `Review-Once` → evidence-backed acceptance only when lifecycle authority is active. No L3 plan QC, dual seats, consolidated decision or local re-review after PR open. Check `mstar verify status --run <id>` and resolve memos with `mstar verify resolve-memo --run <id>`; acceptance → `skills/pm/references/acceptance.md`; Done → `mstar-harness-core`.
 
 ## Progress ledger（Evidence）

@@ -23,7 +23,7 @@ Only an activated review lifecycle uses `{SDD_DIR}/review/` as a gitignored, eph
 
 The `../` prefix is required for the last two rows: they live at `{SDD_DIR}` root. Implementer and reviewer reports never overwrite each other. Strict Review-Once gives PR-bot repositories zero local static seats after writing and prohibits local static re-review of bot-fix deltas after PR open; `mstar-inspector` + CI own that review. There is no formal plan-level multi-wave review seat or consolidation artifact.
 
-When acceptance is activated, preserve a compact `## Review Gate Summary` and `## PM Acceptance Summary` in the main plan: scope, evidence pointers, result, applicability/gaps, blocking outcome, residual issue ids/severity/owner, and an ADR pointer when rationale must outlive the bundle (`skills/pm/references/acceptance.md`). A Direct Contract task records equivalent evidence in its task/PR completion.
+When acceptance is activated, preserve a compact `## Review Gate Summary` and `## PM Acceptance Summary` in the main plan: scope, evidence pointers, result, applicability/gaps, blocking outcome, residual issue ids/severity/owner, and the explicit line `ADR: <path|none>` naming the implemented record when rationale must outlive the bundle (`skills/pm/references/acceptance.md`). A Direct Contract task records equivalent evidence in its task/PR completion.
 
 ## Residual findings（R#）索引与权威
 - **Open 条目 SSOT** 是 collaboration issue store（字段与捕获契约 → `references/severity-and-findings.md` 与 `mstar-collaboration`「Issue capture」）。会话 handoff 与关闭以 issue 状态为准；跨 clone 须持久的决策提升入 tracked `{KNOWLEDGE_DIR}/` / `{SPECS_DIR}/`。

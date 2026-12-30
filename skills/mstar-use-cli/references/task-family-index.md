@@ -39,12 +39,12 @@ Pass `--run <id>` to address a run ledger, `--id <id>` to address an issue, and 
 | Lint a skill's frontmatter and five-question body | `mstar lint --type skill` |
 | Validate role mapping, capability declarations and load-order corpus | `mstar roles validate` |
 | Validate knowledge docs (frontmatter; Git discovery, no README index) | `mstar lint --type knowledge` (`--type compound` for one file) |
-| Validate DESIGN.md tokens and light/dark parity | `mstar lint --type design-md` |
+| Validate DESIGN.md, project skills and decisions | `mstar lint --type design-md` · `mstar lint --type repo-skills --profile mstar` · `mstar lint --type decisions --profile mstar`; `mstar design-md init-skill --force` |
 | Resolve harness/corpus/runs paths or check Git ownership of resolved dirs | `mstar harness paths` (`--check` for ownership gate) |
-| Bootstrap a control harness scaffold (`.mstarc`, directories, `.agents/AGENTS.md`, gitignore) | `mstar harness init` |
+| Bootstrap a control harness, optionally with decisions; refresh tracked agent files | `mstar harness init [--decisions]` · `mstar harness sync-agents [--apply]` |
 | Set process language in config.ini or draft an offline redacted harness issue report | `mstar harness config` · `mstar harness report` |
 | Detect the active host, resolve a loaded skill root, validate a plugin package | `mstar host detect` · `mstar host skill-root` · `mstar host plugin` |
-| Scaffold audit review report, run static security scans, validate scans, mine drift | `mstar audit report` (writes), `mstar audit scan secret-scan` / `supply-chain`, `mstar audit validate`, `mstar audit drift` (read-only) |
+| Scaffold audit report, scan, mine drift or decision/subsystem health | `mstar audit report` (writes), `mstar audit scan secret-scan` / `supply-chain`, `mstar audit validate`, `mstar audit drift`, `mstar audit health`, `mstar audit decision-eval init|lint|score` |
 | Pack, verify or unpack a portable artifact / evidence bundle | `mstar artifact verify` (read-only) · `mstar artifact pack` / `unpack` (write `--out`) |
 | Generate or promote an offline skill draft | `mstar skill-draft generate` / `promote` (via `mstar skill-draft` group help) |
 | Discover a payload schema, command contract or family members | `mstar schema` (`<type>`, `--command <id>`, or `--family <name>`) |

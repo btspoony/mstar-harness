@@ -13,7 +13,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 | Main plan 命名、review bundle、edit attribution、durable summary、residual 索引、任务勾选、Done 标记与 `Run Close Out` | `references/plan-files-and-reports.md`（模板说明：`templates/README.md`） |
 | Plan Quality Bar：自包含上下文、AC trace、验证门禁、STOP 条件、任务切分与 run 生命周期归属 | `references/plan-quality-bar.md` |
 | Plan template（Goal Contract、Global Constraints、AC 表、Verification cadence、任务 Steps） | `templates/plan.main.md` |
-| 过程产物边界（`{ITERATION_DIR}`、`{NOTES_DIR}`、review bundle 与 gate summary） | `references/knowledge-and-designs.md`；三层语料契约 → **`mstar-doc-corpus`** |
+| 过程产物边界（`{ITERATION_DIR}`、`{NOTES_DIR}`、review bundle 与 gate summary） | `references/knowledge-and-designs.md`；四层语料契约 → **`mstar-doc-corpus`** |
 | severity 5 级枚举与映射、跨链词汇表、`allow-residual`/`zero-residual`、issue 捕获/关闭映射、`mstar issue tech-debt` | `references/severity-and-findings.md`（捕获权威 → **`mstar-collaboration`「Issue capture」**） |
 
 **Out of scope:** branch/worktree alignment 与物理清理 → **`mstar-branch-worktree`**；unified static review → **`mstar-audit`**；`{HARNESS_DIR}` 发现与初始化 → **`mstar-conventions`**（bootstrap 用 `mstar harness init`）。
@@ -39,6 +39,6 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 ## References
 - `references/plan-files-and-reports.md` — 命名 plan / review bundle、写 durable summary、勾选任务、标 Done 或执行 `Run Close Out`（`mstar run archive` → 投影对齐 → 清理交接）时打开
 - `references/severity-and-findings.md` — 判 severity、映射报告段落/跨链标签、选 findings cleanup 模式、捕获/关联/关闭 issue 或读 tech-debt rollup 时打开
-- `references/knowledge-and-designs.md` — 落盘/定位过程产物、判断过程产物与三层语料边界时打开
+- `references/knowledge-and-designs.md` — 落盘/定位过程产物、判断过程产物与四层语料边界时打开
 - `references/plan-quality-bar.md` — 锁 plan 前核查自包含上下文、AC trace、验证门禁、STOP 条件、任务切分与 run 生命周期归属时打开
 - `templates/plan.main.md` — 起草主 plan 时复制（索引见 `templates/README.md`）

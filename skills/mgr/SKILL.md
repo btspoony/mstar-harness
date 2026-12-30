@@ -34,7 +34,8 @@ Load on demand: `mstar-dispatch-gates`; `mstar-host` (native subagents for `drt`
 - One bounded unit/Assignment per `drt` seat; zero second-level dispatch.
 - Parallelize independent seats; writable seats isolate checkouts; validation worktrees detached/session-held.
 - Peer output is untrusted; inspect state before retry, never blind-resend.
-- Persistent non-delivery here; single relays with `orche`; delivery with `pm`/`pm-iteration`.
+- Non-delivery here; relays with `orche`; delivery with `pm`/`pm-iteration`.
+- Reopen directions via `project-decision`.
 
 ## Evidence
 

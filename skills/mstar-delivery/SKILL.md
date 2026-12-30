@@ -5,13 +5,15 @@ description: "PR delivery: publish a PR, write or refresh its description, enfor
 
 # Morning Star Delivery (Layer 2 · PR delivery)
 
-Owns external forge/PR interaction only. In-repo plan files, run ledgers, review artifacts and post-merge close belong to `mstar-artifacts` (`mstar-artifacts/references/plan-files-and-reports.md` § Run Close Out); branch/worktree mechanics → `mstar-branch-worktree`; PR review loops → `mstar-pr-loop`.
+Owns external forge/PR interaction only. In-repo plans, ledgers, review artifacts and close → `mstar-artifacts` (`mstar-artifacts/references/plan-files-and-reports.md` § Run Close Out); worktrees → `mstar-branch-worktree`; review loops → `mstar-pr-loop`.
 
 ## Load order
 
 Read `mstar-harness-core` first for lifecycle and authorization. Read `mstar-branch-worktree` for branch/worktree needs, `mstar-host` for dispatch/host behavior, and `mstar-iteration/references/pr-stack.md` for iteration stacking.
 
 ## Workflow
+
+- **OD-004:** `ADR: <path|none>` + Spec + Knowledge + `mstar audit health` + `mstar verify status --run <slug>`.
 
 1. Resolve the route and authorization source (`references/pr-delivery.md`, **Authorization source**); missing policy or approval is STOP.
 2. Publish the PR on the registered head and base (`references/pr-delivery.md` § Publish the PR) with the body written from `references/pr-description.md`.
@@ -27,7 +29,7 @@ Read `mstar-harness-core` first for lifecycle and authorization. Read `mstar-bra
 
 ## Evidence
 
-Record the PR URL/number and current head SHA, required CI and settled review/bot evidence bound to that head, `rollout_safety` tier evidence when declared (`feature-flagged` / `reversible-migration` / `irreversible-contract`), merge-ready checklist status, exact merge authorization source, and conversation-gate result before merge. Report unresolved blockers with owner and recovery; merge is not lifecycle end.
+Record PR URL/number + head SHA, required CI and settled review/bot evidence on that head, declared `rollout_safety` evidence, merge-ready checklist, merge authorization source and conversation-gate result before merge. Report unresolved blockers with owner and recovery; merge is not lifecycle end.
 
 ## References
 

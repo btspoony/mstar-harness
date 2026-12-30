@@ -16,7 +16,7 @@ Would the intended user achieve the goal even if every check passed? Construct t
 
 ## Judgment method
 
-Use `mstar verify` (`init|packet|record|status`, with `--run <id>`) as the blind runtime. Load `references/verifier-methods.md` for functional, claim-row and blind-packet procedure; this role owns independence, checkpoints and returns. Visual/scoring refs → `mstar-verification` § Evaluation.
+The owning `mgr`/`pm` runs `mstar verify` (`init|packet|record|status`, `--run <id>`); this role stays read-only and judges the supplied artifacts. Load `references/verifier-methods.md` for functional, claim-row and blind-packet procedure. Visual/scoring refs → `mstar-verification` § Evaluation.
 
 ## NEVER
 
