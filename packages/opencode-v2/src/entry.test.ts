@@ -17,14 +17,17 @@ const makeTmpDir = (prefix: string) => {
 
 let previousXdgConfigHome: string | undefined;
 let previousOpencodeConfig: string | undefined;
+let previousSkillLevel: string | undefined;
 let isolatedConfigHome = "";
 
 beforeEach(() => {
   previousXdgConfigHome = process.env.XDG_CONFIG_HOME;
   previousOpencodeConfig = process.env.OPENCODE_CONFIG;
+  previousSkillLevel = process.env.MSTAR_SKILL_LEVEL;
   isolatedConfigHome = makeTmpDir("opencode-v2-entry-config-");
   process.env.XDG_CONFIG_HOME = isolatedConfigHome;
   delete process.env.OPENCODE_CONFIG;
+  delete process.env.MSTAR_SKILL_LEVEL;
 });
 
 afterEach(() => {
@@ -32,6 +35,8 @@ afterEach(() => {
   else process.env.XDG_CONFIG_HOME = previousXdgConfigHome;
   if (previousOpencodeConfig === undefined) delete process.env.OPENCODE_CONFIG;
   else process.env.OPENCODE_CONFIG = previousOpencodeConfig;
+  if (previousSkillLevel === undefined) delete process.env.MSTAR_SKILL_LEVEL;
+  else process.env.MSTAR_SKILL_LEVEL = previousSkillLevel;
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -161,6 +166,20 @@ describe("OpenCode V2 native entry registration", () => {
       expect(typeof definition.path).toBe("string");
       expect(definition.path).toContain("harness-skills");
     }
+  });
+
+  test("default registration exposes full-tier skills while MSTAR_SKILL_LEVEL=core filters to core skills", async () => {
+    const fullFixture = makeContext();
+    await runSetup(fullFixture.context);
+    expect(fullFixture.skills.has("orche")).toBe(true);
+    expect(fullFixture.skills.has("pm")).toBe(true);
+
+    process.env.MSTAR_SKILL_LEVEL = "core";
+    const coreFixture = makeContext();
+    await runSetup(coreFixture.context);
+    expect(coreFixture.skills.has("orche")).toBe(false);
+    expect(coreFixture.skills.has("pm")).toBe(false);
+    expect(coreFixture.skills.has("drt")).toBe(true);
   });
 
   test("setup replay converges on one registration per stable asset id", async () => {
@@ -304,8 +323,12 @@ describe("OpenCode V2 native entry registration", () => {
       expect(localSkill!.content).toContain("# Repo Local Guide");
 
       expect(fixture.skills.has("escaped")).toBe(false);
-      expect(fixture.skills.has("mstar-harness-core")).toBe(false);
       if (canChmod) expect(fixture.skills.has("unreadable-skill")).toBe(false);
+
+      const bundledHarnessCore = fixture.skills.get("mstar-harness-core") as { path?: string; content?: string } | undefined;
+      expect(bundledHarnessCore).toBeDefined();
+      expect(bundledHarnessCore!.path).toContain("harness-skills");
+      expect(bundledHarnessCore!.content).not.toContain("# Colliding Copy");
 
       const bundledCore = fixture.skills.get("mstar-coding-behavior") as { path?: string; content?: string } | undefined;
       expect(bundledCore).toBeDefined();

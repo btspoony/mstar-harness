@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
 const HOOK_BUNDLE = join(ROOT, "hooks", "pre", "mstar-gates.js");
-const EXTENSIONS = ["goal-verification.js", "mcp-identity.js"] as const;
+const EXTENSIONS = ["goal-verification.js", "mcp-identity.js", "skill-tier.js"] as const;
 
 const PLUGIN_NAME = "@mstar-harness/omp";
 const SENTINEL_PLUGIN = "mstar-bundle-probe";
@@ -204,7 +204,7 @@ describe("@mstar-harness/omp bundle smoke", () => {
     expect(existsSync(HOOK_BUNDLE)).toBe(true);
   });
 
-  test("extensions contains exactly goal-verification.js and mcp-identity.js", () => {
+  test("extensions contains exactly goal-verification.js, mcp-identity.js and skill-tier.js", () => {
     expect(readdirSync(join(ROOT, "extensions")).sort()).toEqual([...EXTENSIONS]);
   });
 
@@ -268,9 +268,10 @@ describe("@mstar-harness/omp packed artifact", () => {
           expect(existsSync(join(pkgRoot, "skills", skill, "SKILL.md"))).toBe(true);
         }
         for (const skill of ["orche", "pm", "pm-iteration", "mgr", "mstar-harness-core"]) {
-          expect(existsSync(join(pkgRoot, "skills", skill, "SKILL.md"))).toBe(false);
-          expect(existsSync(join(pkgRoot, "skills-full", skill, "SKILL.md"))).toBe(true);
+          expect(existsSync(join(pkgRoot, "skills", skill, "SKILL.md"))).toBe(true);
+          expect(existsSync(join(pkgRoot, "skills-full", skill, "SKILL.md"))).toBe(false);
         }
+        expect(existsSync(join(pkgRoot, "skills-full"))).toBe(false);
         for (const cmd of ["amazing-audit", "amazing-e2e-check", "codebase-comment-cleanup"]) {
           expect(existsSync(join(pkgRoot, "commands", `${cmd}.md`))).toBe(true);
         }
@@ -287,7 +288,7 @@ describe("@mstar-harness/omp packed artifact", () => {
   );
 
   test(
-    "packed artifact loads goal-verification and mcp-identity through host discovery",
+    "packed artifact loads goal-verification, mcp-identity and skill-tier through host discovery",
     () => {
       const hostRoot = makeScratch("omp-bundle-host-");
       const project = join(hostRoot, "project");
@@ -321,6 +322,7 @@ describe("@mstar-harness/omp packed artifact", () => {
       expect(report.extensionPaths).toEqual([
         join(pkgRoot, "extensions", "goal-verification.js"),
         join(pkgRoot, "extensions", "mcp-identity.js"),
+        join(pkgRoot, "extensions", "skill-tier.js"),
       ]);
       expect(report.packedNodeModules).toBe(false);
       expect("error" in report.engineFromPackedRoot).toBe(true);
@@ -332,6 +334,7 @@ describe("@mstar-harness/omp packed artifact", () => {
           handlers: ["before_subagent_spawn", "tool_call", "input", "turn_end"],
         },
         { suffix: "/extensions/mcp-identity.js", tools: [], handlers: ["tool_call"] },
+        { suffix: "/extensions/skill-tier.js", tools: [], handlers: ["session_start", "session_switch"] },
       ]);
       expect(report.schema.parsedBind).toBeNull();
       expect(report.schema.rejectsUnknownOperation).toBe(false);

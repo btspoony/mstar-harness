@@ -4,89 +4,15 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { runCliCommand } from "../exec";
-import { fullSkillLevelNote, type SkillLevel } from "../setup/skill-tiers";
+import { type SkillLevel } from "../setup/skill-tiers";
 import type { AgentAdapter, InstallInitFlags, Scope } from "../types";
-import { ensureObject, readHarnessVersion, readJson, resolveProjectRoot, writeJson } from "../utils";
+import { readHarnessVersion, resolveProjectRoot } from "../utils";
 import { ensureHostPresent } from "./host-presence";
 import { writeMcpServersFile } from "./mcp-config";
 
 const OMP_PLUGIN_NAME = "@mstar-harness/omp";
-const OMP_FULL_SKILLS_DIRNAME = "skills-full";
-const OMP_FULL_SKILLS_SUFFIX = path.join("node_modules", OMP_PLUGIN_NAME, OMP_FULL_SKILLS_DIRNAME);
-
-function configureProjectSkillLevel(
-  projectRoot: string,
-  pluginsRoot: string,
-  level: SkillLevel,
-  dryRun: boolean,
-  notes: string[],
-): void {
-  const home = homedir();
-  if (path.resolve(projectRoot) === path.resolve(home)) {
-    notes.push("Skipped project .omp/settings.json skill-level update: project root is the home directory (global ~/.omp settings are never written).");
-    return;
-  }
-  const settingsPath = path.join(projectRoot, ".omp", "settings.json");
-  const fullDir = path.join(pluginsRoot, OMP_FULL_SKILLS_SUFFIX);
-  if (level === "full") {
-    if (dryRun) {
-      notes.push(`Would register full skill directory in project .omp/settings.json: ${fullDir}`);
-      return;
-    }
-    if (!fs.existsSync(fullDir)) {
-      notes.push(`Skipped project .omp/settings.json skill-level update: installed omp plugin is missing ${fullDir}. Reinstall @mstar-harness/omp and re-run init.`);
-      return;
-    }
-    const settings = readJson(settingsPath);
-    const existingSkills = settings.skills;
-    if (existingSkills !== undefined && existingSkills !== null && (typeof existingSkills !== "object" || Array.isArray(existingSkills))) {
-      notes.push(`Skipped project .omp/settings.json skill-level update: existing skills setting is not an object (${settingsPath}).`);
-      return;
-    }
-    const skills = ensureObject(existingSkills);
-    const existingDirs = Array.isArray(skills.customDirectories)
-      ? skills.customDirectories.filter((entry): entry is string => typeof entry === "string")
-      : [];
-    if (!existingDirs.includes(fullDir)) existingDirs.push(fullDir);
-    skills.customDirectories = existingDirs;
-    settings.skills = skills;
-    writeJson(settingsPath, settings);
-    notes.push(`Registered full skill directory in project .omp/settings.json: ${fullDir}`);
-    return;
-  }
-  if (dryRun) {
-    notes.push("Would keep project .omp/settings.json at core skill exposure (no skills-full directory registered).");
-    return;
-  }
-  if (!fs.existsSync(settingsPath)) {
-    notes.push("Project .omp/settings.json keeps core skill exposure (no skills-full directory registered).");
-    return;
-  }
-  const settings = readJson(settingsPath);
-  const existingSkills = settings.skills;
-  if (existingSkills === undefined || existingSkills === null || typeof existingSkills !== "object" || Array.isArray(existingSkills)) {
-    notes.push("Project .omp/settings.json keeps core skill exposure (no skills-full directory registered).");
-    return;
-  }
-  const skills = existingSkills as Record<string, unknown>;
-  if (!Array.isArray(skills.customDirectories)) {
-    notes.push("Project .omp/settings.json keeps core skill exposure (no skills-full directory registered).");
-    return;
-  }
-  const filtered = skills.customDirectories.filter(
-    (entry) => typeof entry !== "string" || entry === "" || !path.normalize(entry).endsWith(OMP_FULL_SKILLS_SUFFIX),
-  );
-  if (filtered.length === skills.customDirectories.length) {
-    notes.push("Project .omp/settings.json keeps core skill exposure (no skills-full directory registered).");
-    return;
-  }
-  if (filtered.length > 0) skills.customDirectories = filtered;
-  else delete skills.customDirectories;
-  if (Object.keys(skills).length === 0) delete settings.skills;
-  else settings.skills = skills;
-  writeJson(settingsPath, settings);
-  notes.push("Removed the managed full skill directory from project .omp/settings.json (core skill exposure).");
-}
+const OMP_CORE_TIER_COMMAND = ["omp", "plugin", "config", "set", OMP_PLUGIN_NAME, "skillTier", "core"] as const;
+const OMP_CORE_TIER_COMMAND_TEXT = OMP_CORE_TIER_COMMAND.join(" ");
 
 /**
  * The plugin root omp materializes installs in: its documented default under the
@@ -298,7 +224,7 @@ function installedPluginEntry(entries: Array<Record<string, unknown>>): Record<s
 
 async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const notes: string[] = [];
-  const level: SkillLevel = initFlags?.level ?? "core";
+  const level: SkillLevel = initFlags?.level ?? "full";
   if (scope === "project") {
     throw ompRefusal(
       "omp has no project-scoped plugin installation",
@@ -316,7 +242,11 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
     const location = ompPluginsRoot();
     notes.push("omp CLI presence is unchecked under --dry-run (would-run preview); install Oh My Pi (`omp`) before executing init.");
     notes.push(`Would run: omp plugin install ${spec}`);
-    configureProjectSkillLevel(projectRoot, location, level, true, notes);
+    notes.push(
+      level === "core"
+        ? `Would run (user-wide omp setting): ${OMP_CORE_TIER_COMMAND_TEXT}`
+        : `Default skill tier is full (all skills exposed); opt into core with the user-wide omp setting: ${OMP_CORE_TIER_COMMAND_TEXT}`,
+    );
     if (withMcp) writeMcpServersFile(mcpConfigPath, version, mcpProfile, { dryRun: true, notes, extraArgs: ["--trust-caller-session-id"] });
     return { location, notes };
   }
@@ -332,11 +262,22 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
   }
   verifyOmpInstall(notes, version);
   const location = ompEntryRoots(scope, projectRoot)[0] ?? ompPluginsRoot();
-  configureProjectSkillLevel(projectRoot, location, level, false, notes);
+  if (level === "core") {
+    try {
+      runCliCommand([...OMP_CORE_TIER_COMMAND], { dryRun: false });
+    } catch (error) {
+      throw ompRefusal(
+        `${OMP_CORE_TIER_COMMAND_TEXT} failed`,
+        String(error),
+        `run \`${OMP_CORE_TIER_COMMAND_TEXT}\` and inspect its output`,
+      );
+    }
+    notes.push(`Native skill tier set to core (user-wide omp setting, applies to all projects): ${OMP_CORE_TIER_COMMAND_TEXT} (hidden skills stay loadable via /skill:<name> and skill://<name>)`);
+  } else {
+    notes.push(`Default skill tier is full (all skills exposed); opt into core with the user-wide omp setting: ${OMP_CORE_TIER_COMMAND_TEXT}`);
+  }
   if (withMcp) writeMcpServersFile(mcpConfigPath, version, mcpProfile, { dryRun: false, notes, extraArgs: ["--trust-caller-session-id"] });
-  const levelNote = fullSkillLevelNote(level);
-  if (levelNote !== null) notes.push(levelNote);
-  notes.push("Verify with: omp plugin list", "Enter direct work with /skill:drt; use --level full for /skill:orche, /skill:pm, /skill:pm-iteration, and /skill:mgr");
+  notes.push("Verify with: omp plugin list", "Enter direct work with /skill:drt, /skill:pm, or /skill:pm-iteration");
   return { location, notes, pluginVersion: version };
 }
 

@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { COMPANION_SKILLS, CORE_ENTRY_SKILLS } from "@mstar-harness/engine/kernel";
+import { COMPANION_SKILLS, CORE_ENTRY_SKILLS, isCoreTierSkill } from "@mstar-harness/engine/kernel";
 import { Effect } from "effect";
 import type { Plugin as EffectPlugin } from "@opencode/plugin/effect";
 import type { Context } from "@opencode/plugin/effect/plugin";
@@ -12,9 +12,7 @@ import plugin from "../src/entry";
 const packageRoot = resolve(import.meta.dir, "..");
 const repoRoot = resolve(packageRoot, "..", "..");
 const repoSkills = join(repoRoot, "skills");
-const coreSkillsDir = join(packageRoot, "harness-skills");
-const fullSkillsDir = join(packageRoot, "harness-skills-full");
-const CORE_SKILL_SET = new Set<string>([...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS]);
+const skillsDir = join(packageRoot, "harness-skills");
 
 function skillDirs(root: string): string[] {
   if (!existsSync(root)) return [];
@@ -102,64 +100,59 @@ function assertReadableSkill(root: string, name: string) {
 }
 
 describe("opencode-v2 package skill tiering", () => {
-  test("default registration exposes the core entry and companion skills only", async () => {
+  test("default registration exposes every bundled skill", async () => {
     const skills = await registerWithLevel(undefined);
     const ids = [...skills.keys()].sort();
+    expect(ids).toEqual(skillDirs(repoSkills));
+    for (const skill of skills.values()) {
+      expect(skill.path.startsWith(skillsDir)).toBe(true);
+      expect(readFileSync(skill.path, "utf8").trim().length).toBeGreaterThan(0);
+    }
+    for (const name of ["orche", "pm", "pm-iteration", "mgr", "mstar-harness-core"]) {
+      expect(skills.has(name)).toBe(true);
+    }
+  });
+
+  test("explicit core selection registers only core entry and companion skills", async () => {
+    const skills = await registerWithLevel("core");
+    const ids = [...skills.keys()].sort();
     expect(ids).toEqual([...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS].sort());
-    const fullOnly = skillDirs(repoSkills).filter((name) => !CORE_SKILL_SET.has(name));
+    const fullOnly = skillDirs(repoSkills).filter((name) => !isCoreTierSkill(name));
+    expect(fullOnly.length).toBeGreaterThan(0);
     for (const name of fullOnly) {
       expect(skills.has(name)).toBe(false);
     }
     for (const skill of skills.values()) {
-      expect(skill.path.startsWith(coreSkillsDir)).toBe(true);
+      expect(skill.path.startsWith(skillsDir)).toBe(true);
       expect(readFileSync(skill.path, "utf8").trim().length).toBeGreaterThan(0);
     }
   });
 
-  test("explicit full selection registers every bundled skill and keeps companions", async () => {
-    const skills = await registerWithLevel("full");
-    const ids = [...skills.keys()].sort();
+  test("invalid MSTAR_SKILL_LEVEL fails closed naming core and full", async () => {
+    await expect(registerWithLevel("bogus")).rejects.toThrow(/core.*full/);
+  });
+
+  test("packaged tree is a single harness-skills/ directory with every repo skill", () => {
     const repo = skillDirs(repoSkills);
-    expect(ids).toEqual(repo);
-    for (const name of COMPANION_SKILLS) {
-      expect(skills.has(name)).toBe(true);
+    const packaged = skillDirs(skillsDir);
+    expect(packaged).toEqual(repo);
+    expect(existsSync(join(packageRoot, "harness-skills-full"))).toBe(false);
+    for (const name of repo) {
+      assertReadableSkill(skillsDir, name);
     }
-    const fullOnly = repo.filter((name) => !CORE_SKILL_SET.has(name));
+    const fullOnly = repo.filter((name) => !isCoreTierSkill(name));
     expect(fullOnly.length).toBeGreaterThan(0);
     for (const name of fullOnly) {
-      const skill = skills.get(name);
-      expect(skill).toBeDefined();
-      if (!skill) continue;
-      expect(skill.path.startsWith(fullSkillsDir)).toBe(true);
-      expect(readFileSync(skill.path, "utf8").trim().length).toBeGreaterThan(0);
-    }
-  });
-
-  test("full-only skill files stay packaged and readable by path", () => {
-    const repo = skillDirs(repoSkills);
-    const fullOnly = repo.filter((name) => !CORE_SKILL_SET.has(name));
-    const packagedCore = skillDirs(coreSkillsDir);
-    const packagedFull = skillDirs(fullSkillsDir);
-    expect(packagedFull).toEqual(fullOnly);
-    for (const name of fullOnly) {
-      expect(packagedCore).not.toContain(name);
-      assertReadableSkill(fullSkillsDir, name);
-    }
-    for (const name of ["orche", "pm", "pm-iteration", "mgr", "mstar-harness-core"]) {
-      expect(packagedFull).toContain(name);
-      expect(packagedCore).not.toContain(name);
+      expect(packaged).toContain(name);
     }
     for (const name of COMPANION_SKILLS) {
-      expect(packagedCore).toContain(name);
-      expect(packagedFull).not.toContain(name);
-      assertReadableSkill(coreSkillsDir, name);
+      expect(packaged).toContain(name);
     }
-    expect([...packagedCore, ...packagedFull].sort()).toEqual(repo);
   });
 
-  test("package manifest ships both skill directories", () => {
+  test("package manifest ships only the single skill directory", () => {
     const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { files?: string[] };
     expect(manifest.files).toContain("harness-skills");
-    expect(manifest.files).toContain("harness-skills-full");
+    expect(manifest.files).not.toContain("harness-skills-full");
   });
 });

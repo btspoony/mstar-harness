@@ -149,8 +149,8 @@ export const opencodeAdapter: AgentAdapter = {
  } else {
   printV2Summary(typeof v2 === "string" ? v2 : v2.package, opts?.withMcp === true, opts?.mcpProfile ?? "runtime");
  }
- if (opts?.level === "full") {
-  console.log("Skill level hint: full \u2014 opencode.json carries no skill-directory surface; opencode-v2 reads explicit full selection from MSTAR_SKILL_LEVEL=full.");
+ if (opts?.level === "core") {
+  console.log("Skill level hint: core \u2014 opencode.json carries no skill-directory surface; opencode-v2 reads explicit core selection from MSTAR_SKILL_LEVEL=core (default is full).");
  }
  },
 };

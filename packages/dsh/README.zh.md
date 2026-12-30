@@ -112,7 +112,7 @@ dsh plugin --profile headless add @mstar-harness/dsh
 
 `apply` 构造 `ctx.dshMstar`（组合/测试门面）与 `ctx.dshHostAdapter`（`host: 'dsh'`）。适配器与插件内闸门共用同一校验核心：`beforeStatusWrite(path, doc)`、`beforeDispatch(assignment)`、`beforeMerge(lease)`。
 
-mstar 技能通过 dsh skill-filesystem 提供者以单一规范挂载（`providerName: 'mstar'`，`includeDefaultRoots: false`）。`bundledSkillDir` 默认指向包内 `harness-skills/` 镜像——完整仓库根 `skills/` 树，没有 `harness-skills-full/` 拆分；默认 `core` 暴露六个方法核技能（`mstar-prepare`、`mstar-coding-behavior`、`mstar-verification`、`mstar-design-md`、`mstar-design-system`、`drt`）加九个辅助技能，仅 full 可用的主题技能仍可按路径读取。dsh 挂载不做 `--level` 过滤：`init --target dsh --level full` 只在 `init` 备注中记录选择。
+mstar 技能通过 dsh skill-filesystem 提供者以单一规范挂载（`providerName: 'mstar'`，`includeDefaultRoots: false`）。`bundledSkillDir` 默认指向包内 `harness-skills/` 镜像——完整仓库根 `skills/` 树，没有 `harness-skills-full/` 拆分；默认暴露全部内置技能（`full` 层级），`core` 层级为显式 opt-in。dsh 挂载不做 `--level` 过滤：`init --target dsh --level core` 只在 `init` 备注中记录选择。
 
 ## 命令
 

@@ -16,21 +16,21 @@ describe("opencode skill-root tiering", () => {
     expect(resolveSkillRoot("opencode", { skill: "mstar-verification", rel: "references/shared/evidence-contract.md" }))
       .toBe("harness-skills/mstar-verification/references/shared/evidence-contract.md");
     expect(resolveSkillRoot("opencode", { skill: "mstar-harness-core", rel: "references/entry-contract.md" }))
-      .toBe("harness-skills-full/mstar-harness-core/references/entry-contract.md");
+      .toBe("harness-skills/mstar-harness-core/references/entry-contract.md");
     expect(resolveSkillRoot("opencode", { skill: "bro", rel: "SKILL.md" })).toBe("harness-skills/bro/SKILL.md");
   });
 
-  test("full-only mstar-* topic skills resolve under harness-skills-full/", () => {
+  test("full-only mstar-* topic skills resolve under the same harness-skills/ root", () => {
     expect(resolveSkillRoot("opencode", { skill: "mstar-host", rel: "references/hosts/opencode.md" }))
-      .toBe("harness-skills-full/mstar-host/references/hosts/opencode.md");
-    expect(resolveSkillRoot("opencode", { skill: "mstar-roles" })).toBe("harness-skills-full/mstar-roles");
-    expect(resolveSkillRoot("opencode", { skill: "mstar-sdd", rel: "" })).toBe("harness-skills-full/mstar-sdd");
+      .toBe("harness-skills/mstar-host/references/hosts/opencode.md");
+    expect(resolveSkillRoot("opencode", { skill: "mstar-roles" })).toBe("harness-skills/mstar-roles");
+    expect(resolveSkillRoot("opencode", { skill: "mstar-sdd", rel: "" })).toBe("harness-skills/mstar-sdd");
   });
 
-  test("full-only orchestrator skills resolve under harness-skills-full/ while custom skills stay core", () => {
+  test("full-only orchestrator skills resolve under harness-skills/ while custom skills stay core", () => {
     for (const skill of ["orche", "pm", "pm-iteration", "mgr"]) {
       expect(isCoreTierSkill(skill)).toBe(false);
-      expect(resolveSkillRoot("opencode", { skill })).toBe(`harness-skills-full/${skill}`);
+      expect(resolveSkillRoot("opencode", { skill })).toBe(`harness-skills/${skill}`);
     }
     expect(isCoreTierSkill("custom-skill")).toBe(true);
     expect(resolveSkillRoot("opencode", { skill: "custom-skill", rel: "SKILL.md" }))

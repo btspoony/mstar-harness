@@ -7,10 +7,12 @@ import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "@mstar-harnes
 import { Agent } from "@opencode/schema/agent";
 import {
   loadAgentsFromDir,
+  loadBundledSkills,
   loadCommandsFromDir,
   loadSkillsFromDir,
   packageRoot,
   projectAgentDefinition,
+  resolveSkillLevel,
 } from "./assets";
 import type { CommandDefinition } from "./assets";
 
@@ -64,6 +66,25 @@ function orchestratorFixture() {
   const base = agents["orchestrator"];
   return { base, projected: projectAgentDefinition(base) };
 }
+
+describe("skill level resolution", () => {
+  test("defaults to full and accepts explicit core", () => {
+    expect(resolveSkillLevel(undefined)).toBe("full");
+    expect(resolveSkillLevel("")).toBe("full");
+    expect(resolveSkillLevel("full")).toBe("full");
+    expect(resolveSkillLevel("core")).toBe("core");
+    expect(() => resolveSkillLevel("bogus")).toThrow(/core/);
+  });
+
+  test("loadBundledSkills defaults to every bundled skill and filters core on request", () => {
+    const all = loadBundledSkills();
+    const core = loadBundledSkills("core");
+    expect(all.length).toBeGreaterThan(core.length);
+    expect(core.some((skill) => skill.name === "orche")).toBe(false);
+    expect(core.some((skill) => skill.name === "drt")).toBe(true);
+    expect(all.some((skill) => skill.name === "orche")).toBe(true);
+  });
+});
 
 describe("frontmatter parsing", () => {
   test("extracts frontmatter and body", () => {

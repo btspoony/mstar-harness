@@ -37,7 +37,7 @@ Morning Star 是一款面向已支持 AI 编程工具的确定性多代理交付
 
 ## 安装
 
-可通过各宿主原生插件管理器安装，或在支持 CLI 初始化的宿主上运行 `@mstar-harness/cli init`。完成宿主安装后，运行 `@mstar-harness/cli setup` 获取仓库本地就绪报告，并将宿主无关的 Git hooks 安装到 `.mstar/hooks`。技能默认使用 `core` 层级（六个方法核技能——`mstar-prepare`、`mstar-coding-behavior`、`mstar-verification`、`mstar-design-md`、`mstar-design-system`、`drt`——加 9 个精选辅助技能）；`--level full` 暴露全部内置技能目录，包括编排入口（`orche`、`pm`、`pm-iteration`、`mgr`、`mstar-harness-core`），仅在 full 层级可用的主题技能仍可在包内读取。默认安装暴露 0 个 MCP tools；用 `--with-mcp`（可选 `--mcp-profile runtime|full`）显式开启。前置要求、作用域与完整校验步骤见 [`INSTALL.md`](INSTALL.md)。
+可通过各宿主原生插件管理器安装，或在支持 CLI 初始化的宿主上运行 `@mstar-harness/cli init`。完成宿主安装后，运行 `@mstar-harness/cli setup` 获取仓库本地就绪报告，并将宿主无关的 Git hooks 安装到 `.mstar/hooks`。技能默认使用 `full` 层级（全部内置技能目录，包括编排入口 `orche`、`pm`、`pm-iteration`、`mgr`、`mstar-harness-core` 与 `mstar-*` 主题技能）；如需较小的 `core` 层级可显式开启（`--level core`、omp 的 `skillTier` 插件设置，或 opencode-v2 的 `MSTAR_SKILL_LEVEL=core`），被隐藏技能仍可按路径加载。默认安装暴露 0 个 MCP tools；用 `--with-mcp`（可选 `--mcp-profile runtime|full`）显式开启。前置要求、作用域与完整校验步骤见 [`INSTALL.md`](INSTALL.md)。
 
 | 宿主 | MCP（需显式 opt-in） | 角色子代理 | 运行时门禁与 Hooks | 跨会话 `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
@@ -104,13 +104,13 @@ Morning Star 是一款面向已支持 AI 编程工具的确定性多代理交付
 
 ## 使用
 
-> **单个有界单元从 `drt` 开始，`--level full` 后从 `orche` 开始：** 描述愿望或目标即可先获得只读 Wish Report，随后跨 worktree 与多仓库拉起并巡检并行的 `pm` / `mgr` / `drt` 轨道。单个计划或热修复（full 层级）使用 `pm`，单个有界单元使用 `drt`。
+> **单个有界单元从 `drt` 开始，跨会话巡检从 `orche` 开始：** 描述愿望或目标即可先获得只读 Wish Report，随后跨 worktree 与多仓库拉起并巡检并行的 `pm` / `mgr` / `drt` 轨道。单个计划或热修复使用 `pm`，单个有界单元使用 `drt`。
 
 | 身份 | 入口 | 职责 |
 | --- | --- | --- |
 | `orche` | `orche` skill | 面向 Owner：产出 Wish Report，拉起并巡检并行的 `pm` / `mgr` / `drt` 轨道，汇总进度与证据，针对已确认偏移进行纠偏，中继有界消息，并在确定性门禁全部通过且获得显式 Owner 委托时签发 PR 合并放行。 |
 | `mgr` | `mgr` skill | 面向独立验证的持久多 `drt` 编排：异步 shadow 验证、多席位 codebase/PR 审计、多场景 E2E 与跨仓调研。 |
-| `pm`（入口：`pm`、`pm-iteration`） | `pm` 或 `pm-iteration` skill（full 层级） | 软件交付生命周期：Prepare、Goal Contract、worktree 隔离、结构化执行派发、`Review-Once` 验证、PM Acceptance、分层 PR 交付、文件原生 `mstar run` 账本与 Run Close Out，并唯一负责 Done 签核。 |
+| `pm`（入口：`pm`、`pm-iteration`） | `pm` 或 `pm-iteration` skill | 软件交付生命周期：Prepare、Goal Contract、worktree 隔离、结构化执行派发、`Review-Once` 验证、PM Acceptance、分层 PR 交付、文件原生 `mstar run` 账本与 Run Close Out，并唯一负责 Done 签核。 |
 | `drt` | `drt` skill | 单席位执行单个有界单元，止于报告、`AC \| Evidence \| Result` 表或已授权的验证报告。 |
 
 ### 交付 lead 入口
@@ -236,7 +236,7 @@ jobs:
 
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) — 组件、存储布局、角色与技能、CLI 及 MCP 参考。
 - [`INSTALL.md`](INSTALL.md) — 已支持宿主的安装与校验说明，以及 `harness report` 用法。
-- [`docs/commands.md`](docs/commands.md) — 直接命令（`amazing-*`、`codebase-*`）与 skill 入口（core 含 `drt`；`orche`、`mgr`、`pm`、`pm-iteration` 需 `--level full`）。
+- [`docs/commands.md`](docs/commands.md) — 直接命令（`amazing-*`、`codebase-*`）与 skill 入口（默认暴露全部内置技能；显式 `core` 仅含 `drt` 与辅助技能）。
 - 可移植 Artifact Bundle（`mstar artifact pack|verify|unpack`）、只读偏移挖掘器（`mstar audit drift`）与提示词转技能草稿（`mstar skill-draft generate|promote`）见 [`docs/commands.md`](docs/commands.md)。
 - [`docs/reusable-lint-workflow.md`](docs/reusable-lint-workflow.md) — 完整调用工作流、输入参考、检查命令与故障排查。
 - [`CONCEPTS.md`](CONCEPTS.md) — 跨 skills 与文档共享的 harness 术语表。

@@ -40,12 +40,12 @@ node node_modules/@mstar-harness/cli/dist/mstar-harness.js init
 
 `init` reads and writes no `.gitignore`: host-specific install paths (`.cursor/plugins/morning-star-harness`, `.codex/agents/*.toml`, `.agents/skills/<name>`, `.zcode/plugin-checkout`) stay untracked until you ignore them yourself. Add the entries you want by hand, or run `npx @mstar-harness/cli harness init` to create the harness tree and append the canonical `.mstar/` snippet.
 
-`init` also accepts `--level core|full` (default `core`, listed in `init --help`) for skill exposure level. `core` exposes the pure method core: the 6 core entry skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, `drt`) plus the 9 curated companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`). `--level full` exposes all bundled skill directories in `skills/`, including the orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`) and the remaining `mstar-*` topic skills. Full-only topic skills remain package-readable in either tier.
+`init` also accepts `--level full|core` (default `full`, listed in `init --help`) for skill exposure level. `full` exposes all bundled skill directories in `skills/`, including the orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`) and the remaining `mstar-*` topic skills. `core` is an explicit opt-in and exposes only the pure method core: the 6 core entry skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, `drt`) plus the 9 curated companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`). Hidden skills remain package-readable in either tier.
 
 Hosts apply the level as follows:
-- `omp` registers the plugin's `skills-full` directory in project `.omp/settings.json` `skills.customDirectories` under `--level full` and removes it again under `--level core` (`core` keeps the entry unchanged when no settings file exists). It never writes global `~/.omp` settings.
-- `opencode` resolves core-tier skills under `harness-skills/` and full-only skills under `harness-skills-full/`; `init` prints the hint that `opencode-v2` reads `MSTAR_SKILL_LEVEL=full` for explicit full selection.
-- Other CLI targets (`cursor`, `codex`, `dsh`, `kimi`, `zcode`, `agy`) record `--level full` in `init` notes and keep their plugin skill mirror. The dsh plugin's `harness-skills/` mirror already contains the whole `skills/` tree, so `--level` does not split what dsh mounts.
+- `omp` ships all skills in one `skills/` directory and exposes `full` by default through the native `skillTier` plugin setting (`omp plugin config set @mstar-harness/omp skillTier core` opts into `core`; `MSTAR_SKILL_LEVEL` is the fallback). omp stores plugin settings user-wide, so this setting applies to every project. `init --target omp` writes no project `.omp/settings.json`; explicit `--level core` runs the `omp plugin config set ... skillTier core` command (printing it under `--dry-run`).
+- `opencode` ships one `harness-skills/` directory and registers every bundled skill by default; `opencode-v2` filters to the core tier when `MSTAR_SKILL_LEVEL=core` is set, and `init --level core` prints that hint.
+- Other CLI targets (`cursor`, `codex`, `dsh`, `kimi`, `zcode`, `agy`) record explicit `--level core` in `init` notes and keep their plugin skill mirror. The dsh plugin's `harness-skills/` mirror already contains the whole `skills/` tree, so `--level` does not split what dsh mounts.
 
 `init` and `setup` are CLI-First: default installs expose 0 MCP tools and write no host MCP configuration. `mstar init --with-mcp` writes the host launch config mounting the Morning Star MCP server, optionally with `--mcp-profile runtime|full` (default `runtime`); `--mcp-profile` without `--with-mcp` exits `2`. `mstar setup --with-mcp` records the opt-in in its readiness report (`mcp.enabled` / profile) without writing host files. `mstar mcp` itself remains available on demand regardless of the install flags. See [Installing the MCP tools](#installing-the-mcp-tools).
 
@@ -231,7 +231,7 @@ StepCode uses its native plugin market; there is no `mstar-harness init --target
 
 Restart StepCode after installation. Default installs expose 0 MCP tools; StepCode is not a CLI target, so opt in by adding the standard stdio server `npx @mstar-harness/cli mcp` manually (see [Installing the MCP tools](#installing-the-mcp-tools)). The [Node.js floor prerequisite](#prerequisites) applies to that launch.
 
-- Enter with `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt` after `--level full` (do not cold-start with `/skill:mstar-harness-core`).
+- Enter with `/skill:orche`, `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, or `/skill:drt` (do not cold-start with `/skill:mstar-harness-core`).
 - `step.plugin.json` declares `skills/`, `agents/`, and `commands/`; `.step-plugin/marketplace.json` points at the repository root.
 - StepCode plugin `entry` is record-only and the host has no file-style hooks. This package provides declarative resources, not a runtime hard-gate extension.
 - Host adapter: **`mstar-host`** → `references/hosts/stepcode.md`.
@@ -304,7 +304,7 @@ qoder plugins install /path/to/extracted-plugin
 # In the Qoder CLI session: /plugins reload
 ```
 
-The ZIP contains Qoder's manifest, hooks, shared skills, commands, and agents, but not other hosts' plugin packages, and ships no default MCP configuration. Node at the declared `packages/cli/package.json#engines` floor and `npx` must be on PATH. Install the CLI matching the ZIP's version with `npm install -g @mstar-harness/cli@<version>` (replace `<version>` with the version without `v`); coordinated workflows use `mstar` on PATH. Select `/morning-star-harness:{orche,pm,pm-iteration,mgr,drt}` after `--level full`; named roles are registered as `morning-star-harness:<role-id>`. Qoder uses native installation only: `mstar-harness init` and `doctor` have no Qoder target. Plugin discovery does not prove hook execution.
+The ZIP contains Qoder's manifest, hooks, shared skills, commands, and agents, but not other hosts' plugin packages, and ships no default MCP configuration. Node at the declared `packages/cli/package.json#engines` floor and `npx` must be on PATH. Install the CLI matching the ZIP's version with `npm install -g @mstar-harness/cli@<version>` (replace `<version>` with the version without `v`); coordinated workflows use `mstar` on PATH. Select `/morning-star-harness:{orche,pm,pm-iteration,mgr,drt}`; named roles are registered as `morning-star-harness:<role-id>`. Qoder uses native installation only: `mstar-harness init` and `doctor` have no Qoder target. Plugin discovery does not prove hook execution.
 
 Maintainers can build the ZIP from a checkout with Bun, Git, and `zip` installed:
 
@@ -631,7 +631,7 @@ npx @mstar-harness/cli host plugin --root ~/.mstar/harness
 Every run that reaches the readiness report prints one JSON readiness report with `level`, `ready`, `repoRoot`, `mcp` (`enabled` and `profile`), `hosts` (detected host list and per-host detection records), `hooks` (hook status plus the action taken), `skills` (`level` and the sorted `exposed` skill names for that level), and a `checks` array whose entries carry `status` (`pass`, `fail`, or `missing`), `detail`, and `nextStep`. The checks cover:
 
 - **Git root** (`git-root`): resolves the repository root with Git. Outside a Git repository, readiness is not complete and the remaining repository checks report `missing` with creation steps.
-- **Detected hosts** (`hosts`): probes host binaries and host markers in the repository and home directory. Under `--level full` an extra `host` check also requires at least one supported host to be detected for `ready` to be `true`; under default `core` detection is reported without gating readiness on it.
+- **Detected hosts** (`hosts`): probes host binaries and host markers in the repository and home directory. Under `--level full` (the default) an extra `host` check also requires at least one supported host to be detected for `ready` to be `true`; under explicit `--level core` detection is reported without gating readiness on it.
 - **Harness files** (`mstar-dir`, `mstarc`): checks that `.mstar/` is a directory and `.mstarc` is a regular file.
 - **Ignore coverage** (`gitignore-mstar`): checks Git's effective ignore rules with `git check-ignore` so `.mstar/` and its contents (including negation-pattern probes) are ignored, naming an uncovered probe when coverage fails.
 - **Hook state** (`git-hooks`): checks that `core.hooksPath` resolves to `.mstar/hooks` and that both `pre-commit` and `pre-push` are present and executable, reporting the `core.hooksPath` value and its source (`local`, `global`, or unset).
@@ -640,7 +640,7 @@ By default, running `@mstar-harness/cli setup` without flags installs the Git ho
 
 | Flag | Behavior |
 | --- | --- |
-| `--level core\|full` | Readiness and skill-report level, default `core`. Selects the pure-method `core` skills (4 method-core + 9 companion) or all catalog skills in `skills.exposed`; `full` also adds the supported-host readiness check. It does not change which skills a host loads. Invalid values exit with code `2`. |
+| `--level full\|core` | Readiness and skill-report level, default `full`. Selects all catalog skills or the pure-method `core` skills (6 method-core + 9 companion) in `skills.exposed`; `full` also adds the supported-host readiness check. It does not change which skills a host loads. Invalid values exit with code `2`. |
 | `--with-mcp` | Reports MCP opt-in as enabled in the `mcp` check (default off, 0 MCP tools). |
 | `--mcp-profile runtime\|full` | MCP tool profile reported for `--with-mcp` (default `runtime`); refused without `--with-mcp`. |
 | `--hooks` | Install the repo-local Git hooks into `.mstar/hooks` (already the default write behavior). |
@@ -800,7 +800,7 @@ Verify read-only before writing anything: `mstar-harness harness paths --check`,
 - The execution-state `store.db` stack and the `plan`, `workflow`, `session`, `iteration`, `sdd`, and `persist` command families are retired with no aliases. Multi-track runs use file-native ledgers under `{HARNESS_DIR}/runs/<run-id>/` via `mstar run init|track|status|land|archive`; `mstar verify --run` replaces `--workflow`. Collaboration data in `collaboration.db` is retained unchanged.
 - `{HARNESS_DIR}/planboard.md` is managed by top-level `mstar planboard show|add|done|prune`; dated notes and `collaboration.db` form the other two tiers of the memory architecture.
 - The legacy `qc-specialist` stack and its commands are retired. `mstar init` moves recognized retired Codex and Antigravity role shells to `.bak` files outside discovery; `mstar doctor` reports any remaining shell and names the matching `init` command. Remove custom copies yourself after reviewing them.
-- The default `core` skill tier exposes 15 skills: six method-core skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, `drt`) plus the nine companion skills. Select `--level full` at init for `orche`, `pm`, `pm-iteration`, `mgr`, and the full topic corpus.
+- The default `full` skill tier exposes every bundled skill, including `orche`, `pm`, `pm-iteration`, `mgr`, and the full topic corpus. Select `--level core` (or omp's `skillTier` setting / `MSTAR_SKILL_LEVEL=core`) for the 15-skill core tier: six method-core skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, `drt`) plus the nine companion skills.
 - Default installs expose 0 MCP tools. Opt in with `mstar init --with-mcp` (optional `--mcp-profile runtime|full`). The default MCP `runtime` profile publishes `status`, `run`, `planboard`, `verify`, `view`, and `schema`.
 - The retired `design-md validate` subcommand is removed; use `mstar lint --type design-md <dir>` instead.
 - Verify with `mstar doctor --target <host>` and inspect authored decisions with `mstar view decisions --pending --bundle <id>`.

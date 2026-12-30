@@ -2,8 +2,7 @@
  * Asset loaders + frontmatter projection for the OpenCode V2 native package.
  *
  * Consumes the bundled asset trees synced by `packages/opencode-v2/scripts/bundle-harness-assets.ts`
- * (`harness-skills/` core exposure, `harness-skills-full/` full-only topic
- * skills, `harness-agents/`, `harness-commands/` — repo-root
+ * (`harness-skills/` all bundled skills, `harness-agents/`, `harness-commands/` — repo-root
  * `skills/`/`agents/`/`commands/` plus this package's V2-only `agents/`
  * overlays) and produces the loader/projection API the entry registers through
  * the V2 editor surface (`ctx.agent.update` upserts, `ctx.command.add`,
@@ -32,7 +31,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractFrontmatterAndBody, parseSimpleFrontmatter } from "@mstar-harness/engine/kernel";
+import { extractFrontmatterAndBody, isCoreTierSkill, parseSimpleFrontmatter } from "@mstar-harness/engine/kernel";
 import type { JsonObject } from "@mstar-harness/engine/kernel";
 
 /** V2 agent-mode literals at v2.5.1
@@ -73,7 +72,6 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const packageRoot = path.resolve(__dirname, "..");
 
 const bundledSkillsDir = path.join(packageRoot, "harness-skills");
-const bundledFullSkillsDir = path.join(packageRoot, "harness-skills-full");
 const bundledAgentsDir = path.join(packageRoot, "harness-agents");
 const bundledCommandsDir = path.join(packageRoot, "harness-commands");
 
@@ -216,18 +214,18 @@ export function loadBundledCommands(): Record<string, CommandDefinition> {
 
 export type SkillLevel = "core" | "full";
 
-/** Explicit full selection comes from `MSTAR_SKILL_LEVEL=full`; default is core. */
+/** Default is full; explicit `MSTAR_SKILL_LEVEL=core` opts into the core tier. */
 export function resolveSkillLevel(value: string | undefined): SkillLevel {
   const normalized = value?.trim();
-  if (normalized === undefined || normalized === "" || normalized === "core") return "core";
-  if (normalized === "full") return "full";
+  if (normalized === undefined || normalized === "" || normalized === "full") return "full";
+  if (normalized === "core") return "core";
   throw new Error(`Invalid skill level "${value}": expected core or full.`);
 }
 
-export function loadBundledSkills(level: SkillLevel = "core"): SkillEntry[] {
-  const core = loadSkillsFromDir(bundledSkillsDir);
-  if (level === "core") return core;
-  return [...core, ...loadSkillsFromDir(bundledFullSkillsDir)].sort((a, b) => a.name.localeCompare(b.name));
+export function loadBundledSkills(level: SkillLevel = "full"): SkillEntry[] {
+  const skills = loadSkillsFromDir(bundledSkillsDir);
+  if (level === "full") return skills;
+  return skills.filter((skill) => isCoreTierSkill(skill.name));
 }
 
 export type WorkspaceSkillEntry = SkillEntry & { content: string };

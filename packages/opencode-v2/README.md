@@ -30,8 +30,7 @@ See [`INSTALL.md`](./INSTALL.md) for the full setup flow and the installer's wri
 
 | Path in package | Contents |
 |-----------------|----------|
-| `harness-skills/` | Default **core** tier registered at startup: the six method-core skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, `drt`) plus all nine companion skills (`bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, `why`) |
-| `harness-skills-full/` | Explicit **full** tier: every remaining `mstar-*` topic skill, shipped in the package and readable by path; registered only when full selection is set |
+| `harness-skills/` | All bundled skills, registered at startup by default (**full** tier); `MSTAR_SKILL_LEVEL=core` registers only the core entry and companion skills |
 | `harness-agents/` | Role shells (`fullstack-dev`, `code-reviewer`, …); the single OpenCode-only primary overlay (`orchestrator`) is merged in at build |
 | `harness-commands/` | The 12 bundled commands — `/amazing-*` and `/codebase-*`; iteration is the `pm-iteration` skill entry; full set → `docs/commands.md` |
 
@@ -39,13 +38,13 @@ The plugin resolves **only paths inside this package** — never `process.cwd()/
 
 ## Skill tiers
 
-Default registration exposes the **core** tier from `harness-skills/`: the six method-core skills plus all nine companion skills. The orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`) and full-only `mstar-*` topic skills live in `harness-skills-full/` and stay readable by path without being registered.
+Default registration exposes the **full** tier from `harness-skills/`: every bundled skill, including the orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`) and all `mstar-*` topic skills.
 
-Select the full tier explicitly with `MSTAR_SKILL_LEVEL=full` in the OpenCode host environment (the plugin also accepts `MSTAR_SKILL_LEVEL=core` or unset for the core default); an invalid value fails closed naming `core` and `full`. `mstar init --target opencode --level full` prints the same hint because `opencode.json` has no skill-directory surface.
+Opt into the smaller **core** tier explicitly with `MSTAR_SKILL_LEVEL=core` in the OpenCode host environment (unset, empty or `full` keeps the full default); an invalid value fails closed naming `core` and `full`. `mstar init --target opencode --level core` prints the same hint because `opencode.json` has no skill-directory surface.
 
 ## Default agent and entries
 
-On registration the plugin selects `orchestrator` as the default agent when no explicit `default_agent` is configured in the project or global `opencode.json`. The bundled overlay is `orchestrator.md` (id `orchestrator`, `name: Orchestrator`, `mode: primary`, `instructions: "Use the orche skill."`), so in `--level full` the default entry loads the `orche` skill while keeping OpenCode's default system prompt; in the default `core` tier `orche` is not exposed, so invoke `drt` or another core skill, or set `MSTAR_SKILL_LEVEL=full`.
+On registration the plugin selects `orchestrator` as the default agent when no explicit `default_agent` is configured in the project or global `opencode.json`. The bundled overlay is `orchestrator.md` (id `orchestrator`, `name: Orchestrator`, `mode: primary`, `instructions: "Use the orche skill."`), so the default entry loads the `orche` skill while keeping OpenCode's default system prompt; under explicit `MSTAR_SKILL_LEVEL=core` `orche` is not registered, so invoke `drt` or another core skill, or unset `MSTAR_SKILL_LEVEL` to return to the full default.
 
 Other entries use OpenCode's native `Build` agent with `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, and `/skill:drt`.
 
@@ -101,7 +100,7 @@ From the repository root:
 
 ```bash
 bun install
-bun run opencode-v2:bundle-assets   # syncs harness-skills/ + harness-skills-full/ + harness-agents/ + harness-commands/
+bun run opencode-v2:bundle-assets   # syncs harness-skills/ + harness-agents/ + harness-commands/
 bun run opencode-v2:build           # bundle-assets + bun build --target node → dist/mstar.js
 ```
 

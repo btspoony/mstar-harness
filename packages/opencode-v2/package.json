@@ -13,7 +13,6 @@
   "files": [
     "dist",
     "harness-skills",
-    "harness-skills-full",
     "harness-agents",
     "harness-commands",
     "AGENTS.md",

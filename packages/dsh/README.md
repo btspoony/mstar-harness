@@ -112,7 +112,7 @@ The optional `dsh-llm-fallbacks` plugin powers role-based subagent configuration
 
 `apply` constructs `ctx.dshMstar` (the composition/test façade) and `ctx.dshHostAdapter` (`host: 'dsh'`). The adapter routes through the same validation cores as the in-plugin gates: `beforeStatusWrite(path, doc)`, `beforeDispatch(assignment)`, and `beforeMerge(lease)`.
 
-The mstar skills mount through the dsh skill-filesystem provider as a single canonical mount (`providerName: 'mstar'`, `includeDefaultRoots: false`). `bundledSkillDir` defaults to the package's own `harness-skills/` mirror — the complete repo-root `skills/` tree, with no `harness-skills-full/` split; default `core` exposes the six method-core skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, `drt`) plus the nine companion skills, and full-only topic skills remain readable by path. There is no `--level` filtering of the dsh mount: `init --target dsh --level full` records the selection in an `init` note only.
+The mstar skills mount through the dsh skill-filesystem provider as a single canonical mount (`providerName: 'mstar'`, `includeDefaultRoots: false`). `bundledSkillDir` defaults to the package's own `harness-skills/` mirror — the complete repo-root `skills/` tree, with no `harness-skills-full/` split; all bundled skills are exposed by default (`full` tier), and the explicit `core` tier is opt-in. There is no `--level` filtering of the dsh mount: `init --target dsh --level core` records the selection in an `init` note only.
 
 ## Commands
 

@@ -1,14 +1,12 @@
 /**
  * Copies repo-root `skills/`, `agents/`, and `commands/` into this package for npm publish,
- * splits skills by the shared tier SSOT (`harness-skills/` default core, `harness-skills-full/`
- * full-only topic skills readable by path), then merges this package's OpenCode-V2-only
- * `agents/` overlays into `harness-agents/`.
+ * keeps all skills in one `harness-skills/` tree (tier filtering happens at load time), then
+ * merges this package's OpenCode-V2-only `agents/` overlays into `harness-agents/`.
  * Run from `packages/opencode-v2` via the `bundle-assets` script (monorepo checkout required).
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { exposedSkillNames } from "../../cli/src/setup/skill-tiers";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const packageRoot = path.resolve(__dirname, "..");
@@ -18,7 +16,6 @@ export const sourceAgents = path.join(repoRoot, "agents");
 export const sourceCommands = path.join(repoRoot, "commands");
 export const sourceOpenCodeAgents = path.join(packageRoot, "agents");
 export const destSkills = path.join(packageRoot, "harness-skills");
-export const destFullSkills = path.join(packageRoot, "harness-skills-full");
 export const destAgents = path.join(packageRoot, "harness-agents");
 export const destCommands = path.join(packageRoot, "harness-commands");
 
@@ -44,29 +41,13 @@ export function mergeTree(label: string, from: string, to: string) {
 // runs under `import.meta.main`, so tests can import this module side-effect
 // free (same seam as the packages/dsh bundle-assets script).
 if (import.meta.main) {
-  if (!fs.existsSync(sourceSkills)) {
-    console.error(`bundle-harness-assets: missing skills directory: ${sourceSkills}`);
-    process.exit(1);
-  }
-  const allSkillNames = fs
-    .readdirSync(sourceSkills, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name)
-    .sort();
-  const coreSkillNames = new Set(exposedSkillNames(allSkillNames, "core"));
-  fs.rmSync(destSkills, { recursive: true, force: true });
-  fs.rmSync(destFullSkills, { recursive: true, force: true });
-  fs.mkdirSync(destSkills, { recursive: true });
-  fs.mkdirSync(destFullSkills, { recursive: true });
-  for (const name of allSkillNames) {
-    const targetRoot = coreSkillNames.has(name) ? destSkills : destFullSkills;
-    fs.cpSync(path.join(sourceSkills, name), path.join(targetRoot, name), { recursive: true });
-  }
+  fs.rmSync(path.join(packageRoot, "harness-skills-full"), { recursive: true, force: true });
+  copyTree("skills", sourceSkills, destSkills);
   copyTree("agents", sourceAgents, destAgents);
   // The single primary overlay (`mode: primary` orchestrator.md) is OpenCode-only —
   // repo-root agents/ is the cross-host subagent surface and must not carry it.
   // see skills/mstar-harness-core/references/entry-contract.md
   mergeTree("opencode-v2-agents", sourceOpenCodeAgents, destAgents);
   copyTree("commands", sourceCommands, destCommands);
-  console.log(`bundle-harness-assets: synced skills (${coreSkillNames.size} core -> ${destSkills}, ${allSkillNames.length - coreSkillNames.size} full -> ${destFullSkills}), agents -> ${destAgents} (+ OpenCode-V2-only overlays), commands -> ${destCommands}`);
+  console.log(`bundle-harness-assets: synced skills -> ${destSkills}, agents -> ${destAgents} (+ OpenCode-V2-only overlays), commands -> ${destCommands}`);
 }

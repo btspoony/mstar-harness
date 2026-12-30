@@ -62,10 +62,10 @@ describe("mstar host detect — tool-shape host matrix", () => {
 // ---------------------------------------------------------------------------
 
 describe("mstar host skill-root — loaded skill-root resolution (audit-004)", () => {
-  test("opencode resolves full-only skills to the package-internal harness-skills-full mount (exit 0)", () => {
+  test("opencode resolves full-only skills to the package-internal harness-skills mount (exit 0)", () => {
     const result = runCli(["host", "skill-root", "--host", "opencode", "--skill", "mstar-roles"]);
     expect(result.exitCode).toBe(0);
-    expect(cliEnvelope(result, "ok", "host.skill-root.ok").data?.root).toBe("harness-skills-full/mstar-roles");
+    expect(cliEnvelope(result, "ok", "host.skill-root.ok").data?.root).toBe("harness-skills/mstar-roles");
   });
 
   test("cursor resolves with a skill-relative path suffix (exit 0)", () => {

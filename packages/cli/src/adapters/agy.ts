@@ -58,7 +58,7 @@ function agyAgentTargetDir(scope: Scope): string {
 
 async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const notes: string[] = [];
-  const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
+  const levelNote = fullSkillLevelNote(initFlags?.level ?? "full");
   if (levelNote !== null) notes.push(levelNote);
   if (!dryRun) await ensureHostPresent("agy");
 

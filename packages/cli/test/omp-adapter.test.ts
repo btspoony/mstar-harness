@@ -332,5 +332,31 @@ console.log(JSON.stringify(notes));
   test("preview selects the published plugin without linking a source checkout", async () => {
     const { notes } = await ompAdapter.runInstallInit!("global", true);
     expect(notes).toContain(`Would run: omp plugin install ${PLUGIN_NAME}@${readHarnessVersion()}`);
+    expect(notes.some((note) => note.includes(`omp plugin config set ${PLUGIN_NAME} skillTier core`))).toBe(true);
+  });
+
+  test("default install leaves the native tier at full and does not run plugin config set", () => {
+    const fixture = childHome();
+    const result = fixture.run(
+      `import { ompAdapter } from ${JSON.stringify(join(import.meta.dir, "..", "src", "adapters", "omp"))};
+const { notes } = await ompAdapter.runInstallInit("global", false);
+console.log(JSON.stringify(notes));
+`,
+    );
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(fixture.argv().some((line) => line.startsWith("plugin config set"))).toBe(false);
+    expect(result.stdout).toContain(`omp plugin config set ${PLUGIN_NAME} skillTier core`);
+  });
+
+  test("explicit core level runs the native omp plugin config set skillTier core command", () => {
+    const fixture = childHome();
+    const result = fixture.run(
+      `import { ompAdapter } from ${JSON.stringify(join(import.meta.dir, "..", "src", "adapters", "omp"))};
+const { notes } = await ompAdapter.runInstallInit("global", false, { level: "core" });
+console.log(JSON.stringify(notes));
+`,
+    );
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(fixture.argv()).toContain(`plugin config set ${PLUGIN_NAME} skillTier core`);
   });
 });
