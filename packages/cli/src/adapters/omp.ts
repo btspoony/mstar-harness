@@ -244,8 +244,8 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
     notes.push(`Would run: omp plugin install ${spec}`);
     notes.push(
       level === "core"
-        ? `Would run: ${OMP_CORE_TIER_COMMAND_TEXT}`
-        : `Default skill tier is full (all skills exposed); opt into core with: ${OMP_CORE_TIER_COMMAND_TEXT}`,
+        ? `Would run (user-wide omp setting): ${OMP_CORE_TIER_COMMAND_TEXT}`
+        : `Default skill tier is full (all skills exposed); opt into core with the user-wide omp setting: ${OMP_CORE_TIER_COMMAND_TEXT}`,
     );
     if (withMcp) writeMcpServersFile(mcpConfigPath, version, mcpProfile, { dryRun: true, notes, extraArgs: ["--trust-caller-session-id"] });
     return { location, notes };
@@ -272,9 +272,9 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
         `run \`${OMP_CORE_TIER_COMMAND_TEXT}\` and inspect its output`,
       );
     }
-    notes.push(`Native skill tier set to core: ${OMP_CORE_TIER_COMMAND_TEXT} (hidden skills stay loadable via /skill:<name> and skill://<name>)`);
+    notes.push(`Native skill tier set to core (user-wide omp setting, applies to all projects): ${OMP_CORE_TIER_COMMAND_TEXT} (hidden skills stay loadable via /skill:<name> and skill://<name>)`);
   } else {
-    notes.push(`Default skill tier is full (all skills exposed); opt into core with: ${OMP_CORE_TIER_COMMAND_TEXT}`);
+    notes.push(`Default skill tier is full (all skills exposed); opt into core with the user-wide omp setting: ${OMP_CORE_TIER_COMMAND_TEXT}`);
   }
   if (withMcp) writeMcpServersFile(mcpConfigPath, version, mcpProfile, { dryRun: false, notes, extraArgs: ["--trust-caller-session-id"] });
   notes.push("Verify with: omp plugin list", "Enter direct work with /skill:drt, /skill:pm, or /skill:pm-iteration");

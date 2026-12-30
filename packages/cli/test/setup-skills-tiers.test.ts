@@ -253,7 +253,7 @@ describe("mstar init skill tier propagation", () => {
       const core = runCli(fixture.repo, env, ["init", "--target", "omp", "--level", "core", "--dry-run", "--no-global-cli"]);
       expect(core.status, core.stderr).toBe(0);
       expect(core.stdout).toContain("Skill level: core");
-      expect(core.stdout).toContain("Would run: omp plugin config set @mstar-harness/omp skillTier core");
+      expect(core.stdout).toContain("Would run (user-wide omp setting): omp plugin config set @mstar-harness/omp skillTier core");
       expect(existsSync(join(fixture.repo, ".omp", "settings.json"))).toBe(false);
       expect(existsSync(join(fixture.home, ".omp", "settings.json"))).toBe(false);
     });
@@ -388,7 +388,7 @@ describe("omp native skill tier configuration", () => {
       const env = withFakeOmp(fixture);
       const result = runCli(fixture.repo, env, ["init", "--target", "omp", "--level", "core", "--dry-run", "--no-global-cli"]);
       expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-      expect(result.stdout).toContain("Would run: omp plugin config set @mstar-harness/omp skillTier core");
+      expect(result.stdout).toContain("Would run (user-wide omp setting): omp plugin config set @mstar-harness/omp skillTier core");
       expect(env.argv()).toEqual([]);
       expect(existsSync(join(fixture.repo, ".omp", "settings.json"))).toBe(false);
     });

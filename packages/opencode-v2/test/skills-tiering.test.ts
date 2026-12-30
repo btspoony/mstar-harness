@@ -13,7 +13,6 @@ const packageRoot = resolve(import.meta.dir, "..");
 const repoRoot = resolve(packageRoot, "..", "..");
 const repoSkills = join(repoRoot, "skills");
 const skillsDir = join(packageRoot, "harness-skills");
-const CORE_SKILL_SET = new Set<string>([...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS]);
 
 function skillDirs(root: string): string[] {
   if (!existsSync(root)) return [];
@@ -141,13 +140,14 @@ describe("opencode-v2 package skill tiering", () => {
     for (const name of repo) {
       assertReadableSkill(skillsDir, name);
     }
-    for (const name of ["orche", "pm", "pm-iteration", "mgr", "mstar-harness-core"]) {
+    const fullOnly = repo.filter((name) => !isCoreTierSkill(name));
+    expect(fullOnly.length).toBeGreaterThan(0);
+    for (const name of fullOnly) {
       expect(packaged).toContain(name);
     }
     for (const name of COMPANION_SKILLS) {
       expect(packaged).toContain(name);
     }
-    expect(CORE_SKILL_SET.size).toBeGreaterThan(0);
   });
 
   test("package manifest ships only the single skill directory", () => {
