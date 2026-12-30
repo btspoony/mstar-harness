@@ -6,6 +6,23 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.0.0-rc.8] - 2026-12-30
+
+### Added
+
+- **Decision override feedback loop (`mstar audit drift --include-decisions`)**: scans `{HARNESS_DIR}/{notes,evidence}` for active (non-superseded) `owner-decisions.md` receipts without following symlinks, detects recommended-option overrides, revisions (`revise`/`request-changes`/`changes_requested`), and sanitized owner notes (redacted via `redactDiagnosticText`), and emits `decisionOverrides[]` plus `totals.decisionsScanned` for OD-4 review only when requested.
+- **Read-only compass & subsystem health miner (`mstar audit health`)**: inspects `.agents/skills/{design-principles,project-goals}/SKILL.md` (symlink-refusing, reusing `resolveSyncCommitDrift` and `compassTable`), reports line budget and `## Autonomy Tiers` as non-blocking advisories, summarizes active decision overrides and `planboard.md` counts (via `@mstar-harness/engine/collaboration`), and emits zero-write `mstar planboard add "<text>" --evidence <token>` suggestions. Refuses `audit.health.compass-missing` with `mstar harness init --compass` when neither compass skill exists. Registered in `gate-registry`, `tool-profiles` (`full`), `navigation-coverage`, `bounded-resolution.manifest.json`, `object-first-command-surface.md`, and command-reference skills.
+- **Close-call decision calibration eval (`mstar audit decision-eval <init|lint|score>`)**: adds a file-native engine module (`packages/engine/src/domains/run/decision-eval.ts`) and full-profile command that separates blind `packets/cases.json` (`closecall-case-public/v1`) from `sealed/ground-truth.json` (`closecall-ground-truth/v1`). `init` scaffolds symlink-safe cohorts (with `--force` and `--from-overrides` seeding redacted `discriminating` stubs from `scanDecisionOverrides`), `lint` runs read-only schema/ID-parity/contamination/regex-leakage/length-and-position-balance checks, and `score` evaluates `closecall-predictions/v1` files by bucket and source type with saturation detection (`armA.discriminating.rate >= 0.75`), verdict (`PASS` / `PARTIAL` / `KILL` / `SINGLE_ARM`), and `l1Eligible` (`discriminating.rate >= 0.85 && discriminating.total >= 5`). Registered across `gate-registry`, `tool-profiles` (`full`), `navigation-coverage`, `bounded-resolution.manifest.json`, and `object-first-command-surface.md`.
+- **Empirical compass sharpenings & cross-track skill wiring**: sharpens `.agents/skills/{design-principles,project-goals}/SKILL.md` with the `>= 2` recurrence bar on `P3`/`NS2`, the `@container` layout-vs-CSP/embed boundary on `P6` and Design System guardrails, and the structural-vs-jitter hybrid gate rule on `P4` (updating `sync_commit`), and cross-wires `mstar audit decision-eval` / `mstar audit health` into `empirical-research.md`, `project-knowledge-bootstrap.md`, and `checks-and-lints.md` within existing budgets.
+
+### Fixed
+
+- Reworded the `audit.decision-eval` command description in `packages/commands/src/families/audit.ts` from `calibration eval` to `calibration evaluation` so the HOL plugin security scanner no longer raises a false-positive `DANGEROUS_DYNAMIC_EXECUTION` finding on the prose preceding the parenthetical mode list.
+
+- Version alignment with harness **7.0.0-rc.8**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.0.0-rc.8**.
+
 ## [7.0.0-rc.7] - 2026-12-29
 
 ### Changed

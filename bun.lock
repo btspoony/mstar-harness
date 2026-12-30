@@ -5,7 +5,7 @@
     "": {
       "name": "morning-star",
       "dependencies": {
-        "@mstar-harness/engine": "^7.0.0-rc.7",
+        "@mstar-harness/engine": "^7.0.0-rc.8",
       },
       "devDependencies": {
         "@oh-my-pi/pi-coding-agent": "^19.9.0",
@@ -25,7 +25,7 @@
     },
     "packages/cli": {
       "name": "@mstar-harness/cli",
-      "version": "7.0.0-rc.7",
+      "version": "7.0.0-rc.8",
       "bin": {
         "mstar-harness": "dist/mstar-harness.js",
         "mstar": "dist/mstar-harness.js",
@@ -44,7 +44,7 @@
     },
     "packages/commands": {
       "name": "@mstar-harness/commands",
-      "version": "7.0.0-rc.7",
+      "version": "7.0.0-rc.8",
       "dependencies": {
         "@mstar-harness/engine": "workspace:*",
         "qrcode": "^1.5.4",
@@ -59,7 +59,7 @@
     },
     "packages/dsh": {
       "name": "@mstar-harness/dsh",
-      "version": "7.0.0-rc.7",
+      "version": "7.0.0-rc.8",
       "dependencies": {
         "zod": "^4.2.0",
       },
@@ -170,12 +170,12 @@
         "@deepseek-ai/dsh-util-workspace-path": "^0.4.0-rc.1",
         "@deepseek-ai/dsh-workspace": "^0.4.0-rc.1",
         "@deepseek-ai/schemastery": "^3.21.0",
-        "@mstar-harness/engine": "^7.0.0-rc.7",
+        "@mstar-harness/engine": "^7.0.0-rc.8",
       },
     },
     "packages/engine": {
       "name": "@mstar-harness/engine",
-      "version": "7.0.0-rc.7",
+      "version": "7.0.0-rc.8",
       "dependencies": {
         "github-slugger": "^2.0.0",
         "hast-util-from-html": "^2.1.0",
@@ -194,7 +194,7 @@
     },
     "packages/omp": {
       "name": "@mstar-harness/omp",
-      "version": "7.0.0-rc.7",
+      "version": "7.0.0-rc.8",
       "devDependencies": {
         "@mstar-harness/engine": "workspace:*",
         "@oh-my-pi/pi-coding-agent": "19.9.0",
@@ -208,7 +208,7 @@
     },
     "packages/opencode-v2": {
       "name": "@mstar-harness/opencode-v2",
-      "version": "7.0.0-rc.7",
+      "version": "7.0.0-rc.8",
       "dependencies": {
         "@opencode/plugin": "2.5.1",
         "@opencode/schema": "2.6.7",

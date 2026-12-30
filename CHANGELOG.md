@@ -8,6 +8,30 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [7.0.0-rc.8] - 2026-12-30
+
+### Added
+
+- **Decision override feedback loop (`mstar audit drift --include-decisions`)**: scans `{HARNESS_DIR}/{notes,evidence}` for active (non-superseded) `owner-decisions.md` receipts without following symlinks, detects recommended-option overrides, revisions (`revise`/`request-changes`/`changes_requested`), and sanitized owner notes (redacted via `redactDiagnosticText`), and emits `decisionOverrides[]` plus `totals.decisionsScanned` for OD-4 review only when requested.
+- **Read-only compass & subsystem health miner (`mstar audit health`)**: inspects `.agents/skills/{design-principles,project-goals}/SKILL.md` (symlink-refusing, reusing `resolveSyncCommitDrift` and `compassTable`), reports line budget and `## Autonomy Tiers` as non-blocking advisories, summarizes active decision overrides and `planboard.md` counts (via `@mstar-harness/engine/collaboration`), and emits zero-write `mstar planboard add "<text>" --evidence <token>` suggestions. Refuses `audit.health.compass-missing` with `mstar harness init --compass` when neither compass skill exists. Registered in `gate-registry`, `tool-profiles` (`full`), `navigation-coverage`, `bounded-resolution.manifest.json`, `object-first-command-surface.md`, and command-reference skills.
+- Added `skills/mstar-prepare/references/empirical-research.md` defining the 4-field **Auditable Empirical Research Card** (`Principle alignment & conflicts`, `Subsystem goal & guardrail impact`, `Live read-only probe`, `Flip condition`) and **Graduated Autonomy & Revocation (`L0` / `L1`)** with single-override circuit-breaker revocation back to `L0`.
+- Wired `mstar-prepare`, `mstar-solution-options`, and `project-knowledge-bootstrap.md` to the new reference, and updated `mstar-wish` Step 1 inline (preserving its standalone pack closure), without raising any existing `scripts/skill-budgets.manifest.json` ceiling (only the new `empirical-research.md` entry is added).
+- Upgraded `scaffold.ts` compass templates (`renderDesignPrinciplesSkill` with `## Autonomy Tiers & Revocation (L0 / L1)` and `renderProjectGoalsSkill` with `Status` and `Baseline -> Target` cues), updated `packages/commands/test/repo-skills-and-sync-agents.test.ts` semantic assertions, and dogfooded both sections in `.agents/skills/{design-principles,project-goals}/SKILL.md`.
+- **Close-call decision calibration eval (`mstar audit decision-eval <init|lint|score>`)**: adds a file-native engine module (`packages/engine/src/domains/run/decision-eval.ts`) and full-profile command that separates blind `packets/cases.json` (`closecall-case-public/v1`) from `sealed/ground-truth.json` (`closecall-ground-truth/v1`). `init` scaffolds symlink-safe cohorts (with `--force` and `--from-overrides` seeding redacted `discriminating` stubs from `scanDecisionOverrides`), `lint` runs read-only schema/ID-parity/contamination/regex-leakage/length-and-position-balance checks, and `score` evaluates `closecall-predictions/v1` files by bucket and source type with saturation detection (`armA.discriminating.rate >= 0.75`), verdict (`PASS` / `PARTIAL` / `KILL` / `SINGLE_ARM`), and `l1Eligible` (`discriminating.rate >= 0.85 && discriminating.total >= 5`). Registered across `gate-registry`, `tool-profiles` (`full`), `navigation-coverage`, `bounded-resolution.manifest.json`, and `object-first-command-surface.md`.
+- **Empirical compass sharpenings & cross-track skill wiring**: sharpens `.agents/skills/{design-principles,project-goals}/SKILL.md` with the `>= 2` recurrence bar on `P3`/`NS2`, the `@container` layout-vs-CSP/embed boundary on `P6` and Design System guardrails, and the structural-vs-jitter hybrid gate rule on `P4` (updating `sync_commit`), and cross-wires `mstar audit decision-eval` / `mstar audit health` into `empirical-research.md`, `project-knowledge-bootstrap.md`, and `checks-and-lints.md` within existing budgets.
+
+### Changed
+
+- Raised the omp host baseline to @oh-my-pi/pi-coding-agent 19.9.0 in the root and @mstar-harness/omp devDependencies, and moved the optional omp peer to ^19.9.0. bun.lock re-resolves the @oh-my-pi/* stack to 19.9.0. No adapter change was required.
+
+### Fixed
+
+- Reworded the `audit.decision-eval` command description in `packages/commands/src/families/audit.ts` from `calibration eval` to `calibration evaluation` so the HOL plugin security scanner no longer raises a false-positive `DANGEROUS_DYNAMIC_EXECUTION` finding on the prose preceding the parenthetical mode list.
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 7.0.0-rc.8**
+
 ## [7.0.0-rc.7] - 2026-12-29
 
 ### Changed

@@ -11051,6 +11051,29 @@ function validateLockedPathsManifestObject(parsed) {
   };
 }
 var JOURNEY_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
+function makeBuiltinMeta(recommended, ids) {
+  return {
+    recommended,
+    optionIds: new Set(ids),
+    uniqueLowerOptionIds: new Map(ids.map((id) => [id.toLowerCase(), id]))
+  };
+}
+var BUILTIN_APPROVE_META = makeBuiltinMeta("approve", ["approve", "request-changes"]);
+var BUILTIN_STEERING_META = makeBuiltinMeta("fix-reverify", ["fix-reverify", "owner-waive", "reopen-plan"]);
+var BUILTIN_PROMOTE_META = makeBuiltinMeta("approve-promote", ["approve-promote", "keep-as-knowledge", "dismiss"]);
+var FORBIDDEN_PACKET_KEYS = new Set([
+  "true_option",
+  "source_ref",
+  "source_type",
+  "decision_key",
+  "owner_note",
+  "rationale",
+  "reconsider_trigger",
+  "compass_refs"
+]);
+var DARWIN_SYSTEM_SYMLINKS = new Set(["/var", "/tmp", "/etc"]);
+var ALLOWED_PUBLIC_CASE_KEYS = new Set(["id", "category", "bucket", "situation", "options", "missing_constraint_check"]);
+var ALLOWED_PUBLIC_OPTION_KEYS = new Set(["id", "text"]);
 var fsStoreInstances = new WeakSet;
 
 // hooks/src/rex-status.mjs
