@@ -996,6 +996,9 @@ jobs:
       - name: Lint knowledge
         run: node packages/cli/dist/mstar-harness.js lint --type knowledge --profile mstar
 
+      - name: Create local harness directory
+        run: mkdir -p .mstar
+
       - name: Verify project harness doctor
         run: node packages/cli/dist/mstar-harness.js verify doctor --app mstar
 
