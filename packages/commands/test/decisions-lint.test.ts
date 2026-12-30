@@ -143,7 +143,10 @@ describe("lint --type decisions", () => {
 
   test("reports stale sync_commit drift as a non-blocking advisory and missing core files as hard", async () => {
     const repo = makeRepo();
-    writeFiles(repo, coreFiles(git(repo, "rev-parse", "HEAD")));
+    const sha = git(repo, "rev-parse", "HEAD");
+    const files = coreFiles(sha);
+    files[".agents/decisions/precedents/2026-12-30-stale-precedent.md"] = `---\nstatus: active\nprinciples:\n  - P1\nsubsystems: []\nreconsider_trigger: "Revisit when policy changes"\nsource_type: owner-decision\nsync_commit: "${sha}"\ncovered_paths:\n  - "README.md"\n---\n\n# Stale precedent\n`;
+    writeFiles(repo, files);
     commitAll(repo, "seed decisions");
     writeFileSync(path.join(repo, "README.md"), "# Changed\n");
     commitAll(repo, "change covered readme");
@@ -151,7 +154,9 @@ describe("lint --type decisions", () => {
     expect(stale.status).toBe("ok");
     expect(stale.exitCode).toBe(0);
     expect(codesOf(stale)).not.toContain("decisions.sync-commit-stale");
-    expect((payloadOf(stale).warnings ?? []).some((w) => w.code === "decisions.sync-commit-stale")).toBe(true);
+    const staleWarnings = (payloadOf(stale).warnings ?? []).filter((w) => w.code === "decisions.sync-commit-stale");
+    expect(staleWarnings.length).toBeGreaterThanOrEqual(2);
+    expect(markersOf(stale).some((m) => m.includes("decisions.sync-commit-stale") && m.includes("2026-12-30-stale-precedent.md"))).toBe(true);
     expect(markersOf(stale).some((m) => m.includes("decisions.sync-commit-stale"))).toBe(true);
 
     rmSync(path.join(repo, ".agents", "decisions", "autonomy.md"));

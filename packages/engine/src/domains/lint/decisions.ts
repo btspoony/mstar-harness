@@ -294,6 +294,7 @@ function validatePrecedent(
   file: string,
   fileName: string,
   row: DecisionsLintRow,
+  warnings: DecisionsLintFinding[],
   options: { headShaOverride?: string | null },
 ): "active" | "inactive" {
   if (!PRECEDENT_FILENAME_RE.test(fileName)) {
@@ -318,7 +319,7 @@ function validatePrecedent(
     );
     return "inactive";
   }
-  const parsed = validateCommon(root, content, fileName, null, row, [], {
+  const parsed = validateCommon(root, content, fileName, null, row, warnings, {
     requireSync: false,
     advisoryLines: false,
     requireCoveredPaths: false,
@@ -637,7 +638,7 @@ export function lintDecisionsCorpus(projectDir: string, options: LintDecisionsOp
           continue;
         }
         precedents.total += 1;
-        if (validatePrecedent(root, target, entry, row, { headShaOverride: options.headShaOverride }) === "active") {
+        if (validatePrecedent(root, target, entry, row, warnings, { headShaOverride: options.headShaOverride }) === "active") {
           precedents.active += 1;
         }
         results.push(row);
