@@ -1,5 +1,5 @@
 ---
-sync_commit: 10c2805b07a1fff0c31127ba89cbcb498d9b79a6
+sync_commit: 6682e89ec6993f4e2ec954d83eef6321c60a5ef6
 ---
 
 # mstar Verification Feature Map
