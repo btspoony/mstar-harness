@@ -798,6 +798,49 @@ export function appendDecision(
       );
     }
   }
+  const steeringTarget =
+    steeringDisposition !== undefined && packet.root === "evidence"
+      ? (() => {
+          const segments = packet.relPath.split("/");
+          const runId = segments[0] ?? "";
+          if (runId === "" || segments.length > 2) return null;
+          const planId = segments.length === 2 ? segments[1] : undefined;
+          const memoId = input.decisionKey.startsWith("steering:")
+            ? input.decisionKey.slice("steering:".length)
+            : input.decisionKey;
+          return { runId, planId, memoId };
+        })()
+      : null;
+  const resolveForTarget = (receipt?: OwnerDecisionRecord): void => {
+    if (steeringTarget === null || steeringDisposition === undefined) return;
+    resolveSteeringMemo({
+      harnessRoot: dirname(roots.evidence),
+      runId: steeringTarget.runId,
+      ...(steeringTarget.planId !== undefined && steeringTarget.planId !== ""
+        ? { planId: steeringTarget.planId }
+        : {}),
+      memoId: steeringTarget.memoId,
+      disposition: steeringDisposition,
+      ...(input.note !== undefined && input.note.trim() !== "" ? { reason: input.note } : {}),
+      ...(steeringDisposition === "owner-waived" && receipt !== undefined
+        ? { ownerWaiverReceipt: receipt.receiptId, ownerDecisionFile: join(packet.bundleDir, "owner-decisions.md") }
+        : {}),
+    });
+  };
+  const refusalRecovery =
+    "Inspect verification state with mstar verify status --run <id> --plan <plan-id>, then rerun mstar view decide --bundle <id> --key steering:<memo-id> --revision <targetRevision> --action <action>.";
+  if (steeringTarget !== null && steeringDisposition !== "owner-waived") {
+    try {
+      resolveForTarget();
+    } catch (error) {
+      return refuse(
+        "view.decision-write-refused",
+        `${input.bundleId}/${input.decisionKey}`,
+        error instanceof Error ? error.message : "steering memo resolution failed",
+        refusalRecovery,
+      );
+    }
+  }
   let receipt: OwnerDecisionRecord;
   try {
     receipt = appendOwnerDecision(packet.bundleDir, {
@@ -817,34 +860,16 @@ export function appendDecision(
       "inspect the bundle owner-decisions.md target and retry from the owner workbench",
     );
   }
-  if (steeringDisposition !== undefined && packet.root === "evidence") {
-    const segments = packet.relPath.split("/");
-    const runId = segments[0] ?? "";
-    const planId = segments.length === 2 ? segments[1] : undefined;
-    if (runId !== "" && segments.length <= 2) {
-      const memoId = input.decisionKey.startsWith("steering:")
-        ? input.decisionKey.slice("steering:".length)
-        : input.decisionKey;
-      try {
-        resolveSteeringMemo({
-          harnessRoot: dirname(roots.evidence),
-          runId,
-          ...(planId !== undefined && planId !== "" ? { planId } : {}),
-          memoId,
-          disposition: steeringDisposition,
-          ...(input.note !== undefined && input.note.trim() !== "" ? { reason: input.note } : {}),
-          ...(steeringDisposition === "owner-waived"
-            ? { ownerWaiverReceipt: receipt.receiptId, ownerDecisionFile: join(packet.bundleDir, "owner-decisions.md") }
-            : {}),
-        });
-      } catch (error) {
-        return refuse(
-          "view.decision-write-refused",
-          `${input.bundleId}/${input.decisionKey}`,
-          error instanceof Error ? error.message : "steering memo resolution failed",
-          "Inspect verification state with mstar verify status --run <id> --plan <plan-id>, then rerun mstar view decide --bundle <id> --key steering:<memo-id> --revision <targetRevision> --action <action>.",
-        );
-      }
+  if (steeringTarget !== null && steeringDisposition === "owner-waived") {
+    try {
+      resolveForTarget(receipt);
+    } catch (error) {
+      return refuse(
+        "view.decision-write-refused",
+        `${input.bundleId}/${input.decisionKey}`,
+        error instanceof Error ? error.message : "steering memo resolution failed",
+        refusalRecovery,
+      );
     }
   }
   return { ok: true, receipt, records: readDecisionRecords(roots) };

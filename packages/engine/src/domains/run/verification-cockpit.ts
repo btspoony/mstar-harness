@@ -99,7 +99,14 @@ function assertContainedTargetPath(projectDir: string, candidatePath: string, fi
   return candidatePath;
 }
 
-function renderBootstrapSkillMd(app: string, skillName: string, syncCommit: string): string {
+function deriveStarterCoveredPaths(projectDir: string): string[] {
+  for (const candidate of ["src", "lib", "app", "packages", "README.md", "AGENTS.md", "package.json"]) {
+    if (existsSync(join(projectDir, candidate))) return [`${candidate}${/\.[a-z0-9]+$/i.test(candidate) ? "" : "/"}`];
+  }
+  return [".agents/"];
+}
+
+function renderBootstrapSkillMd(app: string, skillName: string, syncCommit: string, starterCoveredPaths: readonly string[]): string {
   return [
     "---",
     `name: ${skillName}`,
@@ -107,7 +114,7 @@ function renderBootstrapSkillMd(app: string, skillName: string, syncCommit: stri
     `sync_commit: ${syncCommit}`,
     'kind: "verify"',
     "covered_paths:",
-    '  - "src/"',
+    ...starterCoveredPaths.map((entry) => `  - ${JSON.stringify(entry)}`),
     "---",
     "",
     `# ${skillName}`,
@@ -129,7 +136,7 @@ function renderBootstrapSkillMd(app: string, skillName: string, syncCommit: stri
   ].join("\n");
 }
 
-function renderBootstrapFeaturesReadme(app: string, syncCommit: string): string {
+function renderBootstrapFeaturesReadme(app: string, syncCommit: string, starterCoveredPath: string): string {
   return [
     "---",
     `sync_commit: ${syncCommit}`,
@@ -139,7 +146,7 @@ function renderBootstrapFeaturesReadme(app: string, syncCommit: string): string 
     "",
     "| Feature | Covered paths | Journey scenario | Probe command |",
     "| --- | --- | --- | --- |",
-    "| Example feature | `src/` | `example-smoke` | `<hermetic-command>` |",
+    `| Example feature | \`${starterCoveredPath}\` | \`example-smoke\` | \`<hermetic-command>\` |`,
     "",
   ].join("\n");
 }
@@ -270,9 +277,10 @@ export function bootstrapVerification(input: BootstrapVerificationInput): Bootst
   const syncCommit = resolveGitHeadSha(projectDir);
   const force = input.force === true;
 
+  const starterCoveredPaths = deriveStarterCoveredPaths(projectDir);
   const files: Array<{ path: string; content: string }> = [
-    { path: join(targetDir, "SKILL.md"), content: renderBootstrapSkillMd(app, skillName, syncCommit) },
-    { path: join(targetDir, "features", "README.md"), content: renderBootstrapFeaturesReadme(app, syncCommit) },
+    { path: join(targetDir, "SKILL.md"), content: renderBootstrapSkillMd(app, skillName, syncCommit, starterCoveredPaths) },
+    { path: join(targetDir, "features", "README.md"), content: renderBootstrapFeaturesReadme(app, syncCommit, starterCoveredPaths[0] ?? ".") },
   ];
 
   const created: string[] = [];
@@ -387,9 +395,15 @@ function parseCoveredPathsFromSkillMd(content: string, sourcePath: string): { pa
 function coveredPathExists(projectDir: string, coveredPath: string): boolean {
   const normalized = normalizeCoveredPath(coveredPath);
   if (normalized === "") return true;
-  const wildcardIndex = normalized.search(/[*?\[]/);
-  const prefix = (wildcardIndex >= 0 ? normalized.slice(0, wildcardIndex) : normalized).replace(/\/+$/, "");
-  return existsSync(prefix === "" ? projectDir : join(projectDir, prefix));
+  if (!/[*?\[]/.test(normalized)) return existsSync(join(projectDir, normalized));
+  try {
+    for (const match of new Bun.Glob(normalized).scanSync({ cwd: projectDir, onlyFiles: false, dot: true })) {
+      if (match !== "") return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 function unionCoveredPaths(groups: readonly (readonly string[])[]): string[] {

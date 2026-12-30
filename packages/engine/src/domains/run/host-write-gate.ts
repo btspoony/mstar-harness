@@ -63,7 +63,7 @@ type TamperLockEntry = Readonly<{ matchKey: string; dirPrefix: string | null; re
 type TamperLockManifest =
   | Readonly<{ kind: "absent" }>
   | Readonly<{ kind: "invalid"; detail: string }>
-  | Readonly<{ kind: "valid"; paths: readonly string[]; reason: string; unlocked: readonly string[] }>;
+  | Readonly<{ kind: "valid"; paths: readonly string[]; reason: string }>;
 
 type TamperLockAnchor = Readonly<{
   checkoutRoot: string | null;
@@ -183,7 +183,6 @@ function readTamperLockManifest(manifestRoot: string | null): TamperLockManifest
     kind: "valid",
     paths: validated.paths,
     reason: trimmedReason !== "" ? trimmedReason : "listed in .mstar/locked-paths.json",
-    unlocked: (validated.unlocked_records ?? []).map((record) => record.path),
   };
 }
 
@@ -217,17 +216,6 @@ function displayRepoPath(targetPath: string, root: string): string {
     return rel.split(sep).join("/");
   }
   return targetPath;
-}
-
-function isUnlockedPath(targetPath: string, root: string, unlocked: readonly string[]): boolean {
-  const relKey = comparisonKey(displayRepoPath(targetPath, root).replace(/\/+$/, ""));
-  for (const raw of unlocked) {
-    const normalized = raw.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
-    const unlockedKey = comparisonKey(normalized);
-    if (unlockedKey === "") continue;
-    if (relKey === unlockedKey || relKey.startsWith(`${unlockedKey}/`)) return true;
-  }
-  return false;
 }
 
 function matchesTamperLock(targetCanonical: string, entries: readonly TamperLockEntry[]): TamperLockEntry | null {
@@ -269,12 +257,9 @@ function evaluateTamperLock(
   const envRoot = anchor.checkoutRoot ?? anchor.manifestRoot ?? dirname(targetLanded);
   const envEntries = envPaths.map((rawEntry) => buildTamperLockEntry(rawEntry, envRoot, "listed in MSTAR_LOCKED_PATHS"));
   const displayRoot = anchor.checkoutRoot ?? anchor.manifestRoot ?? envRoot;
+  // see skills/mstar-phase-gates/references/verification.md - unlocked_records are audit history; only the current paths list decides lock state.
   const manifestMatch = matchesTamperLock(targetLanded, manifestEntries);
-  const reasonMatch =
-    manifestMatch !== null && manifest.kind === "valid" && isUnlockedPath(targetLanded, displayRoot, manifest.unlocked)
-      ? null
-      : manifestMatch;
-  const lockMatch = reasonMatch ?? matchesTamperLock(targetLanded, envEntries);
+  const lockMatch = manifestMatch ?? matchesTamperLock(targetLanded, envEntries);
   if (lockMatch !== null) {
     const display = displayRepoPath(targetLanded, displayRoot);
     const recovery = tamperLockRecovery(display);

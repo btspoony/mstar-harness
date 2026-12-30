@@ -924,7 +924,7 @@ describe("verification runtime", () => {
       declared_checkpoints: ["CP1"],
       attempts: [{ attempt_id: "att-001", cp: "CP1", cp_sha: "sha-1", verdict: "on-track", packet_path: null, report_path: null, summary: null, base_observation_path: null, cp_observation_path: null, counterexample: null, gap: null, reusable_l4_scope: "CP1", recorded_at: new Date().toISOString() }],
     }));
-    expect(inspectVerification({ harnessRoot: harness, runId: "wf-root-only" }).gate).toMatchObject({ manifest_path: rootManifestPath, attempts_count: 1, ok: true, missing_checkpoints: [] });
+    expect(inspectVerification({ harnessRoot: harness, runId: "wf-root-only" }).gate).toMatchObject({ manifest_path: rootManifestPath, attempts_count: 1, ok: false, missing_checkpoints: ["CP1"] });
 
     for (const reserved of ["packets", "steering"]) {
       expectVerificationError(() => initVerification({ harnessRoot: harness, runId: "iter-res", planId: reserved, goal: "Bad" }), "verify.invalid-input");

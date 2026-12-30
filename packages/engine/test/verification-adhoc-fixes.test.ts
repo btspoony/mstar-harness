@@ -247,19 +247,17 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     expect(result.warnings.some((warning) => warning.includes("frontmatter could not be parsed"))).toBe(true);
   });
 
-  test("plan-backed manifest keeps pinned prototype_revision conflict guard", () => {
+  test("plan-backed manifest allows explicit forward prototype advance and refuses backward regression", () => {
     const harness = makeTempDir("plan-proto-guard");
     const planPath = writeText(
       join(harness, "plans", "p-guard.md"),
       "---\nplan_id: p-guard\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r1\nprototype_revision: proto-2\n---\n\n## Goal Contract\n- G1: Guard\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
     );
     initVerification({ harnessRoot: harness, runId: "wf-plan-guard", planId: "p-guard", planFilePath: planPath, cwd: harness });
+    const advanced = initVerification({ harnessRoot: harness, runId: "wf-plan-guard", planId: "p-guard", planFilePath: planPath, prototypeRevision: "proto-9", cwd: harness });
+    expect(advanced.manifest.prototype_revision).toBe("proto-9");
     let caught: unknown = null;
-    try {
-      initVerification({ harnessRoot: harness, runId: "wf-plan-guard", planId: "p-guard", planFilePath: planPath, prototypeRevision: "proto-9", cwd: harness });
-    } catch (error) {
-      caught = error;
-    }
+    try { initVerification({ harnessRoot: harness, runId: "wf-plan-guard", planId: "p-guard", planFilePath: planPath, prototypeRevision: "proto-2", cwd: harness }); } catch (error) { caught = error; }
     expect(caught).toBeInstanceOf(VerificationError);
     expect((caught as VerificationError).code).toBe("verify.manifest-conflict");
   });

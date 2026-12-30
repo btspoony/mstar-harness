@@ -1216,10 +1216,11 @@ function assertPrototypeRevisionMatches(
   sourceKey: "existing_prototype_revision" | "plan_prototype_revision",
   recordedRevision: string,
   requestedRevision: string | undefined,
-  options: { allowExistingUpdate?: boolean } = {},
+  options: { allowExistingUpdate?: boolean; allowForwardUpdate?: boolean } = {},
 ): void {
   if (requestedRevision === undefined) return;
   if (sourceKey === "existing_prototype_revision" && options.allowExistingUpdate === true) return;
+  if (sourceKey === "plan_prototype_revision" && options.allowForwardUpdate === true) return;
   const conflicts =
     sourceKey === "existing_prototype_revision"
       ? isPinnedPrototypeRevision(recordedRevision)
@@ -1716,6 +1717,15 @@ function hasCanonicalPacketProvenance(content: string): boolean {
   return CANONICAL_PACKET_METADATA_MARKERS.every((marker) => content.includes(marker));
 }
 
+function parsePacketHeaderMetadata(content: string): { runId: string | null; planId: string | null; cp: string | null } {
+  const header = content.split(/\r?\n##\s+/, 1)[0] ?? "";
+  return {
+    runId: parseHeaderField(header, "run_id"),
+    planId: parseHeaderField(header, "plan_id"),
+    cp: parseHeaderField(header, "cp"),
+  };
+}
+
 function inspectObservationFile(
   filePath: string,
   field: string,
@@ -2174,11 +2184,11 @@ function missingCheckpointsFor(
   if (cadence === "ad-hoc") return [];
   const currentGoalRevision = manifest?.goal_contract_revision;
   const currentPrototypeRevision = manifest?.prototype_revision;
-  // see skills/mstar-phase-gates/references/verification.md - historical attempts without stamped revisions stay compatible; stamped attempts only satisfy the gate at the manifest's current revisions.
+  // see skills/mstar-phase-gates/references/verification.md - missing revision stamps fail closed; historical attempts remain readable in attempts[].
   const attempts = (manifest?.attempts ?? []).filter(
     (attempt) =>
-      (attempt.goal_contract_revision === undefined || attempt.goal_contract_revision === currentGoalRevision) &&
-      (attempt.prototype_revision === undefined || attempt.prototype_revision === currentPrototypeRevision),
+      attempt.goal_contract_revision === currentGoalRevision &&
+      attempt.prototype_revision === currentPrototypeRevision,
   );
   const memos = manifest?.memos ?? [];
   const waivedWhole = (cpNormalized: string | null): boolean =>
@@ -2190,9 +2200,12 @@ function missingCheckpointsFor(
     );
 
   if (cadence === "async-sidecar") {
-    const hasPairedPass = attempts.some(
-      (a) => a.verdict === "on-track" && a.base_observation_path !== null && a.cp_observation_path !== null,
-    );
+    const latest = attempts[attempts.length - 1];
+    const hasPairedPass =
+      latest !== undefined &&
+      latest.verdict === "on-track" &&
+      latest.base_observation_path !== null &&
+      latest.cp_observation_path !== null;
     if (hasPairedPass || waivedWhole(null)) return [];
     return ["sidecar"];
   }
@@ -2238,6 +2251,7 @@ function preparePlanManifestState(args: {
   manifestPath: string;
   planFilePath: string;
   prototypeRevision?: string;
+  existingPrototypeRevision?: string;
   baseShaOverride?: string;
   cwd?: string;
   warnings: string[];
@@ -2245,12 +2259,20 @@ function preparePlanManifestState(args: {
   const { frontmatter, body, resolvedPath } = parsePlanDocument(args.planFilePath);
   const { cadence: rawCadence, surface, goalContractRevision, prototypeRevision: planPrototypeRevision } =
     extractCadenceAndSurface(frontmatter);
+  const explicitForwardFromManifest =
+    args.prototypeRevision !== undefined &&
+    args.existingPrototypeRevision !== undefined &&
+    isPinnedPrototypeRevision(planPrototypeRevision) &&
+    revisionAdvanceState(args.existingPrototypeRevision, args.prototypeRevision) === "forward" &&
+    (revisionAdvanceState(planPrototypeRevision, args.prototypeRevision) === "forward" ||
+      planPrototypeRevision === args.prototypeRevision);
   assertPrototypeRevisionMatches(
     args.runId,
     args.manifestPath,
     "plan_prototype_revision",
     planPrototypeRevision,
     args.prototypeRevision,
+    { allowForwardUpdate: explicitForwardFromManifest },
   );
 
   const cadence = resolvePlanCadence(rawCadence);
@@ -2391,13 +2413,17 @@ export function initVerification(input: InitVerificationInput): InitVerification
             },
           );
         }
+        const adHocForwardAdvance =
+          prototypeRevision !== undefined &&
+          (!isPinnedPrototypeRevision(existing.prototype_revision) ||
+            revisionAdvanceState(existing.prototype_revision, prototypeRevision) === "forward");
         assertPrototypeRevisionMatches(
           input.runId,
           paths.manifestPath,
           "existing_prototype_revision",
           existing.prototype_revision,
           prototypeRevision,
-          { allowExistingUpdate: true },
+          { allowExistingUpdate: adHocForwardAdvance },
         );
         const nextPrototypeRevision =
           prototypeRevision !== undefined
@@ -2461,11 +2487,13 @@ export function initVerification(input: InitVerificationInput): InitVerification
   }
 
   const warnings: string[] = [];
+  const existingManifestSnapshot = existsSync(paths.manifestPath) ? readManifest(paths) : null;
   const planState = preparePlanManifestState({
     runId: input.runId,
     manifestPath: paths.manifestPath,
     planFilePath: candidatePlanPath,
     prototypeRevision,
+    ...(existingManifestSnapshot === null ? {} : { existingPrototypeRevision: existingManifestSnapshot.prototype_revision }),
     baseShaOverride: input.baseSha,
     cwd: input.cwd,
     warnings,
@@ -2511,13 +2539,19 @@ export function initVerification(input: InitVerificationInput): InitVerification
         planPrototypeRevision !== "N/A" &&
         prototypeRevision === planPrototypeRevision &&
         revisionAdvanceState(existing.prototype_revision, prototypeRevision) === "forward";
+      const planPinnedExplicitPrototypeAdvance =
+        prototypeRevision !== undefined &&
+        isPinnedPrototypeRevision(planPrototypeRevision) &&
+        revisionAdvanceState(existing.prototype_revision, prototypeRevision) === "forward" &&
+        (revisionAdvanceState(planPrototypeRevision, prototypeRevision) === "forward" ||
+          planPrototypeRevision === prototypeRevision);
       assertPrototypeRevisionMatches(
         input.runId,
         paths.manifestPath,
         "existing_prototype_revision",
         existing.prototype_revision,
         prototypeRevision,
-        { allowExistingUpdate: planDrivenPrototypeAdvance },
+        { allowExistingUpdate: planDrivenPrototypeAdvance || planPinnedExplicitPrototypeAdvance },
       );
       const requestedGoalRevision = goalContractRevision !== "N/A" ? goalContractRevision : existing.goal_contract_revision;
       assertGoalContractRevisionAdvance(
@@ -2528,10 +2562,11 @@ export function initVerification(input: InitVerificationInput): InitVerification
         requestedGoalRevision,
       );
       const nextPrototypeRevision =
-        planPrototypeRevision !== "N/A"
-          ? planPrototypeRevision
-          : prototypeRevision !== undefined
-            ? prototypeRevision
+        prototypeRevision !== undefined
+          ? prototypeRevision
+          : planPrototypeRevision !== "N/A" &&
+              revisionAdvanceState(existing.prototype_revision, planPrototypeRevision) !== "backward"
+            ? planPrototypeRevision
             : isPinnedPrototypeRevision(existing.prototype_revision)
               ? existing.prototype_revision
               : (prototypeFile ?? existing.prototype_file) !== null
@@ -3185,6 +3220,26 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         { field: "packetPath", path: packetPath, recovery: packetRecovery },
       );
     }
+    const packetMeta = parsePacketHeaderMetadata(inspectedPacket.content);
+    const requestedPlanId = input.planId?.trim() ?? "";
+    const packetTargetMatches =
+      packetMeta.runId !== null &&
+      packetMeta.runId === input.runId &&
+      packetMeta.cp !== null &&
+      normalizeCp(packetMeta.cp) === normalizeCp(cp) &&
+      (requestedPlanId === "" || packetMeta.planId === null || packetMeta.planId === requestedPlanId);
+    if (!packetTargetMatches) {
+      const message =
+        `Packet header metadata does not match this record target (packet run_id=${packetMeta.runId ?? "missing"}, cp=${packetMeta.cp ?? "missing"}, plan_id=${packetMeta.planId ?? "missing"}; target run_id=${input.runId}, cp=${cp}${requestedPlanId === "" ? "" : `, plan_id=${requestedPlanId}`}). Packets are bound to one run, checkpoint, and plan and cannot be replayed across targets. ${packetRecovery}`;
+      throw new VerificationError("verify.packet-contaminated", message, {
+        field: "packetPath",
+        path: packetPath,
+        packet_run_id: packetMeta.runId,
+        packet_cp: packetMeta.cp,
+        packet_plan_id: packetMeta.planId,
+        recovery: packetRecovery,
+      });
+    }
   }
   const obsWarnings: string[] = [];
   const trimmedBaseObs = input.baseObservationPath?.trim() ?? "";
@@ -3423,14 +3478,23 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
   });
 }
 
+function findMemoFailingAttemptIndex(manifest: VerificationManifest, memo: VerificationMemo): number {
+  if (memo.attempt_id === "") return -1;
+  const index = manifest.attempts.findIndex((a) => a.attempt_id === memo.attempt_id);
+  if (index === -1) return -1;
+  const anchor = manifest.attempts[index]!;
+  if (anchor.verdict === "on-track") return -1;
+  if (memo.cp !== "unspecified" && normalizeCp(anchor.cp) !== normalizeCp(memo.cp)) return -1;
+  return index;
+}
+
 function findLatestPostFailureRecovery(
   manifest: VerificationManifest,
   memo: VerificationMemo,
 ): VerificationAttempt | null {
   const memoCp = memo.cp !== "unspecified" ? normalizeCp(memo.cp) : null;
-  const failingIndex = memo.attempt_id !== ""
-    ? manifest.attempts.findIndex((a) => a.attempt_id === memo.attempt_id)
-    : -1;
+  const failingIndex = findMemoFailingAttemptIndex(manifest, memo);
+  if (failingIndex === -1) return null;
   let latestIndex = -1;
   for (let i = manifest.attempts.length - 1; i >= 0; i -= 1) {
     const candidate = manifest.attempts[i]!;
@@ -3675,15 +3739,26 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
             { ...recoveryDetails, recovery_attempt_id: recovery.attempt_id },
           );
         }
-        if (memo.attempt_id !== "") {
-          const memoAttemptIndex = manifest.attempts.findIndex((a) => a.attempt_id === memo!.attempt_id);
-          if (memoAttemptIndex !== -1 && recoveryIndex <= memoAttemptIndex) {
-            throw new VerificationError(
-              "verify.recovery-invalid",
-              `Recovery attempt must be recorded after the failing attempt that opened the memo. Record one with \`${recoveryCommand}\`, then retry.`,
-              { ...recoveryDetails, memo_attempt_id: memo.attempt_id, recovery_attempt_id: recovery.attempt_id },
-            );
+        let failingAnchorIndex = findMemoFailingAttemptIndex(manifest, memo);
+        if (failingAnchorIndex === -1) {
+          for (let i = recoveryIndex - 1; i >= 0; i -= 1) {
+            const candidate = manifest.attempts[i]!;
+            if (memo.cp !== "unspecified" && normalizeCp(candidate.cp) !== normalizeCp(memo.cp)) continue;
+            if (candidate.verdict === "on-track") continue;
+            failingAnchorIndex = i;
+            break;
           }
+        }
+        if (failingAnchorIndex === -1 || recoveryIndex <= failingAnchorIndex) {
+          throw new VerificationError(
+            "verify.recovery-invalid",
+            `Recovery attempt must be recorded after a failing attempt for checkpoint ${memo.cp} that opened the memo. Record a failing attempt, then record an on-track attempt with \`${recoveryCommand}\`, then retry.`,
+            {
+              ...recoveryDetails,
+              ...(failingAnchorIndex === -1 ? {} : { failing_attempt_id: manifest.attempts[failingAnchorIndex]!.attempt_id }),
+              recovery_attempt_id: recovery.attempt_id,
+            },
+          );
         }
         const hasLaterSameCp = manifest.attempts
           .slice(recoveryIndex + 1)
