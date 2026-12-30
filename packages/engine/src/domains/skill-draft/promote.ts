@@ -241,7 +241,7 @@ export type RenderedPromotedDocument = {
 function quotePrecedentTrigger(value: string): string {
   const oneLine = value.replace(/\s+/g, " ").trim();
   const plainSafe = oneLine !== "" && !/[:#"'\\]/.test(oneLine) && !/^[\[\]{}&*!>|%@`-]/.test(oneLine);
-  return plainSafe ? oneLine : `'${oneLine.replace(/'/g, "''")}'`;
+  return plainSafe ? oneLine : `|-\n  ${oneLine}`;
 }
 
 /** Render a clean incremental precedent file for `{DECISIONS_DIR}/precedents/`. */

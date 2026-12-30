@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "@mstar-harness/engine/kernel";
 import { CLI_ONLY_COMMANDS, isCliOnlyCommand } from "../src/cli-only.js";
 import { executeCommand, getCommandDefinitions, getCommandSchemas, owningSkillFor } from "../src/index.js";
 import { getSkillDraftCommandDefinitions } from "../src/families/skill-draft.js";
@@ -580,7 +581,7 @@ describe("skill-draft.promote", () => {
     expect(precedentText).toContain("  - P1");
     expect(precedentText).toContain("  - P2");
     expect(precedentText).toContain("subsystems: []");
-    expect(precedentText).toContain("reconsider_trigger: 'Revisit when policy changes: owner opts in'");
+    expect(precedentText).toContain("reconsider_trigger: |-\n  Revisit when policy changes: owner opts in");
     expect(precedentText).toContain("source_type: override");
     expect(precedentText).not.toContain(".mstar/");
     expect(existsSync(path.join(repo, ".agents", "skills", NAME))).toBe(false);
@@ -620,22 +621,25 @@ describe("skill-draft.promote", () => {
     );
     expect(leakedTrigger).toMatchObject({ status: "refused", code: "skill-draft.lint-failed", exitCode: 1 });
 
-    const quotedTrigger = okData<{ targetFile: string }>(
-      await executeCommand(
-        "skill-draft.promote",
-        {
-          draft: generated.draftPath,
-          to: "precedent",
-          principles: "P1",
-          sourceType: "adr",
-          reconsiderTrigger: 'Revisit when owner says "hold" \\ path',
-          force: true,
-        },
-        context(),
-      ),
-    );
-    const quotedText = readFileSync(quotedTrigger.targetFile, "utf8");
-    expect(quotedText).toContain('reconsider_trigger: \'Revisit when owner says "hold" \\ path\'');
+    for (const trigger of ["It's time: don't break 'quotes'", 'Revisit when: API "v2" at C:\\path # p95']) {
+      const quotedTrigger = okData<{ targetFile: string }>(
+        await executeCommand(
+          "skill-draft.promote",
+          {
+            draft: generated.draftPath,
+            to: "precedent",
+            principles: "P1",
+            sourceType: "adr",
+            reconsiderTrigger: trigger,
+            force: true,
+          },
+          context(),
+        ),
+      );
+      const quotedText = readFileSync(quotedTrigger.targetFile, "utf8");
+      const { frontmatter } = extractFrontmatterAndBody(quotedText);
+      expect(parseDocumentFrontmatter(frontmatter, "precedent.md").reconsider_trigger).toBe(trigger);
+    }
   });
 
   test("routes --to precedent and --to knowledge into the caller linked worktree", async () => {
