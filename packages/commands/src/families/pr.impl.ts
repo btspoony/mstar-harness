@@ -1,4 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { resolveProcessHarnessDir, resolveRunsDir } from "@mstar-harness/engine/kernel";
+import { readRunLedger, scanRunOpenSteeringMemos } from "@mstar-harness/engine/run";
 import {
   DEFAULT_PR_BOT_CHECK,
   decideThreadGate,
@@ -133,12 +136,13 @@ const PR_URL_PATTERN = /^https?:\/\/([^/\s?#]+)\/((?!\.+\/)[A-Za-z0-9._-]+)\/((?
 
 const githubProvider: MergeGateProvider = {
   async resolve({ pr, requested }, context) {
-    const view = await spawn(context, ["gh", "pr", "view", String(pr), "--json", "url,headRefOid"]);
+    const view = await spawn(context, ["gh", "pr", "view", String(pr), "--json", "url,headRefOid,headRefName"]);
     if (view.exitCode !== 0 || view.signal !== null) return { ok: false, refusal: unavailable(view.stderr || "GitHub authentication/target lookup failed") };
     const parsedView: unknown = JSON.parse(view.stdout);
     const viewRecord: Record<string, unknown> = parsedView !== null && typeof parsedView === "object" && !Array.isArray(parsedView) ? Object.fromEntries(Object.entries(parsedView)) : {};
     const url = typeof viewRecord.url === "string" ? viewRecord.url : "";
     const head = typeof viewRecord.headRefOid === "string" ? viewRecord.headRefOid : "";
+    const headRefName = typeof viewRecord.headRefName === "string" ? viewRecord.headRefName : "";
     // why: `gh pr view` and `gh api` may select different hosts when the
     // environment sets one for each, so the host that served the PR is the
     // only host the thread scan may read.
@@ -152,7 +156,7 @@ const githubProvider: MergeGateProvider = {
         recovery: "Select the pull request matching the requested number. Run mstar pr merge-gate --pr <n>.",
       }) };
     }
-    return { ok: true, value: { head, host: target[1]!, owner: target[2]!, repo: target[3]! } };
+    return { ok: true, value: Object.assign({ head, host: target[1]!, owner: target[2]!, repo: target[3]! }, headRefName === "" ? {} : { headRefName }) };
   },
   async threads({ host, owner, repo, pr, after }, context) {
     const query = "query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){headRefOid reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor}nodes{id isResolved isOutdated path line comments(first:1){nodes{author{login} body}}}}}}}";
@@ -466,6 +470,52 @@ export function ensurePrDefaults(): void {
 }
 ensurePrDefaults();
 
+function resolvePrHeadBranch(value: { head: string; host: string; owner: string; repo: string }): string | null {
+  const record = value as Record<string, unknown>;
+  for (const key of ["headRefName", "headBranch", "branch"]) {
+    const branch = record[key];
+    if (typeof branch === "string" && branch.trim() !== "") return branch.trim().replace(/^refs\/heads\//, "");
+  }
+  return null;
+}
+
+function steeringBlockedRuns(
+  harnessDir: string,
+  explicitRun: string | undefined,
+  headBranch: string | null,
+): Array<{ run_id: string; open_memos: string[] }> {
+  const blocked: Array<{ run_id: string; open_memos: string[] }> = [];
+  const consider = (runId: string): void => {
+    const openMemos = scanRunOpenSteeringMemos(harnessDir, runId);
+    if (openMemos.length > 0) blocked.push({ run_id: runId, open_memos: openMemos });
+  };
+  const explicit = explicitRun?.trim() ?? "";
+  if (explicit !== "") {
+    try {
+      const ledger = readRunLedger(harnessDir, explicit);
+      if (ledger.status === "active") consider(ledger.id);
+    } catch {}
+    return blocked;
+  }
+  if (headBranch === null || headBranch === "") return blocked;
+  const runsDir = resolveRunsDir(harnessDir, { harnessDir });
+  let entries;
+  try {
+    entries = readdirSync(runsDir, { withFileTypes: true });
+  } catch {
+    return blocked;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !existsSync(join(runsDir, entry.name, "ledger.json"))) continue;
+    try {
+      const ledger = readRunLedger(harnessDir, entry.name);
+      if (ledger.status !== "active") continue;
+      if (ledger.tracks.some((track) => (track.branch ?? "").trim().replace(/^refs\/heads\//, "") === headBranch)) consider(ledger.id);
+    } catch {}
+  }
+  return blocked;
+}
+
 async function mergeGate(input: Input, context: InvocationContext): Promise<CommandEnvelope> {
   ensurePrDefaults();
   // see skills/mstar-use-cli/references/checks-and-lints.md
@@ -505,6 +555,17 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
   const { head, host, owner, repo } = resolved.value;
   const maxPages = Number(input.maxPages ?? "50");
   if (!Number.isInteger(maxPages) || maxPages < 1) throw new UsageError("--max-pages requires a positive integer");
+  const harnessDir = context.controlRoot ?? resolveProcessHarnessDir(context.cwd);
+  const blocked = harnessDir === null ? [] : steeringBlockedRuns(harnessDir, input.run, resolvePrHeadBranch(resolved.value));
+  if (blocked.length > 0) {
+    const openMemos = [...new Set(blocked.flatMap((entry) => entry.open_memos))].sort();
+    return refusalEnvelope({
+      command: id, status: "refused", code: "coordination.steering-unresolved", exitCode: 1,
+      message: `Active run(s) ${blocked.map((entry) => entry.run_id).join(", ")} still have open Steering Memo(s): ${openMemos.join(", ")}`,
+      details: { head, provider: providerId, run_id: blocked[0]!.run_id, open_memos: openMemos, blocked_runs: blocked },
+      recovery: "Record post-failure evidence with `mstar verify record --run <id> [--plan <plan-id>] --cp <CPk> --verdict <on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing>`, then resolve each open Steering Memo with `mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>`, or record an owner decision with `mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action>`.",
+    });
+  }
   const threads: ReviewThreadFacts[] = [];
   let after: string | null = null;
   for (let page = 0; ; page += 1) {

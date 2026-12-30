@@ -5,6 +5,7 @@ import { deliveryRef, shortBranchName } from "./delivery-proof.js";
 import { mergeLockState, type MergeLockState } from "./lock.js";
 import { readRunLedger, runDirOf } from "./ledger.js";
 import type { RunLedger } from "./types.js";
+import { scanRunOpenSteeringMemos } from "./verification.js";
 
 export type TrackLiveState = Readonly<{
   track: string;
@@ -61,8 +62,8 @@ function verificationManifestPaths(harnessDir: string, runId: string): string[] 
 function openVerificationMemos(harnessDir: string, runId: string): RunStatus["verification"] {
   const fallbackPath = join(harnessDir, "evidence", runId, "manifest.json");
   const manifestPaths = verificationManifestPaths(harnessDir, runId);
-  if (manifestPaths.length === 0) return { manifestPath: fallbackPath, present: false, openMemos: [] };
   const openMemos: OpenVerificationMemo[] = [];
+  const seen = new Set<string>();
   for (const manifestPath of manifestPaths) {
     try {
       const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { memos?: unknown };
@@ -71,8 +72,11 @@ function openVerificationMemos(harnessDir: string, runId: string): RunStatus["ve
         if (entry === null || typeof entry !== "object") continue;
         const memo = entry as Record<string, unknown>;
         if (memo.status !== "open") continue;
+        const memoId = typeof memo.memo_id === "string" ? memo.memo_id : "";
+        if (seen.has(memoId)) continue;
+        seen.add(memoId);
         openMemos.push({
-          memoId: typeof memo.memo_id === "string" ? memo.memo_id : "",
+          memoId,
           cp: typeof memo.cp === "string" ? memo.cp : "",
           cpSha: typeof memo.cp_sha === "string" ? memo.cp_sha : "",
           verdict: typeof memo.verdict === "string" ? memo.verdict : "",
@@ -81,7 +85,12 @@ function openVerificationMemos(harnessDir: string, runId: string): RunStatus["ve
       }
     } catch {}
   }
-  return { manifestPath: manifestPaths[0]!, present: true, openMemos };
+  for (const memoId of scanRunOpenSteeringMemos(harnessDir, runId)) {
+    if (seen.has(memoId)) continue;
+    seen.add(memoId);
+    openMemos.push({ memoId, cp: "", cpSha: "", verdict: "", memoPath: "" });
+  }
+  return { manifestPath: manifestPaths[0] ?? fallbackPath, present: manifestPaths.length > 0, openMemos };
 }
 
 /** One-command cold resume: ledger + live Git + open verification memos. */

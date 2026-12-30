@@ -169,7 +169,6 @@ function pendingDecisionsFor(harnessDir: string, runId: string): { items: Pendin
   const collect = (packet: ViewPacket): void => {
     try {
       for (const decision of extractPendingDecisions(packet)) {
-        if (decision.kind === "steering") continue;
         items.push({ bundleId: packet.bundleId, decisionKey: decision.decisionKey, kind: decision.kind, title: decision.title });
       }
     } catch (error) {
@@ -230,7 +229,9 @@ function failure(id: string, error: unknown, context: InvocationContext): Comman
     exitCode: 1,
     message,
     details: facts.details,
-    recovery: "Inspect the ledger with `mstar schema --command run.status`, then retry the corrected command.",
+    recovery: facts.code === "coordination.steering-unresolved"
+      ? "Record post-failure evidence with `mstar verify record --run <id> [--plan <plan-id>] --cp <CPk> --verdict <on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing>`, then resolve each open Steering Memo with `mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>`, or record an owner decision with `mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action>`."
+      : "Inspect the ledger with `mstar schema --command run.status`, then retry the corrected command.",
   });
 }
 

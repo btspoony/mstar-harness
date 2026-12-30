@@ -1925,6 +1925,40 @@ function scanOpenMemos(steeringDir: string, manifestMemos: readonly Verification
   return [...openIds].sort();
 }
 
+function openMemoIdsFromManifest(manifestPath: string): string[] {
+  try {
+    const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { memos?: unknown };
+    if (!Array.isArray(parsed.memos)) return [];
+    const ids: string[] = [];
+    for (const entry of parsed.memos) {
+      if (entry === null || typeof entry !== "object") continue;
+      const memo = entry as Record<string, unknown>;
+      if (memo.status === "open" && typeof memo.memo_id === "string" && memo.memo_id.trim() !== "") ids.push(memo.memo_id);
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+/** Open Steering Memo ids across run-level and plan-level evidence dirs (manifests and steering/*.md). */
+export function scanRunOpenSteeringMemos(harnessRoot: string, runId: string): string[] {
+  const evidenceRoot = join(resolve(harnessRoot), "evidence", runId);
+  const memoDirs = [evidenceRoot];
+  try {
+    for (const entry of readdirSync(evidenceRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === "steering" || entry.name === "packets" || entry.name.startsWith(".")) continue;
+      memoDirs.push(join(evidenceRoot, entry.name));
+    }
+  } catch {}
+  const openIds = new Set<string>();
+  for (const dir of memoDirs) {
+    for (const id of openMemoIdsFromManifest(join(dir, "manifest.json"))) openIds.add(id);
+    for (const id of scanOpenMemos(join(dir, "steering"), [])) openIds.add(id);
+  }
+  return [...openIds].sort();
+}
+
 function extractCadenceAndSurface(frontmatter: Record<string, unknown>): {
   cadence: string | null;
   surface: string;
