@@ -186,7 +186,8 @@ describe("renderReviewMarkdown", () => {
     expect(renderReviewMarkdown(LEGACY_ENVELOPE).split("\n")[0]).toBe("## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 86 / 100");
 
     const meta = renderReviewMarkdown(SETTLED_REVIEW, { round: 1, headSha: "a4f9c2e1234567890", gateFloor: 80 });
-    expect(meta).toContain("## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 86 / 100\n\nRound 1 \u00b7 `a4f9c2e` \u00b7 Gate 80 passed\n\n| \u{1F534} Must-fix");
+    expect(meta).toContain("## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 86 / 100\n\nRound 1 \u00b7 `a4f9c2e` \u00b7 Gate 80\n\n| \u{1F534} Must-fix");
+    expect(meta).not.toContain("Gate 80 passed");
     const failedFloor = renderReviewMarkdown(SETTLED_REVIEW, { round: 2, headSha: "abcdef123456", gateFloor: 90 });
     expect(failedFloor).toContain("Round 2 \u00b7 `abcdef1` \u00b7 Gate 90\n\n|");
     expect(failedFloor).not.toContain("Gate 90 passed");
@@ -345,7 +346,8 @@ describe("Gate Card V1 helpers and fix field", () => {
     expect(renderVerdictHead(SETTLED_REVIEW)).toBe("## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 86 / 100");
     const headed = renderVerdictHead(SETTLED_REVIEW, { round: 1, headSha: "a4f9c2e1234567890", gateFloor: 80 });
     expect(headed.split("\n")[0]).toBe("## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 86 / 100");
-    expect(headed).toContain("\n\nRound 1 \u00b7 `a4f9c2e` \u00b7 Gate 80 passed");
+    expect(headed).toContain("\n\nRound 1 \u00b7 `a4f9c2e` \u00b7 Gate 80");
+    expect(headed).not.toContain("passed");
     expect(headed.split("\n\n")).toHaveLength(2);
     const failedHead = renderVerdictHead(SETTLED_REVIEW, { headSha: "abcdef123456", gateFloor: 90 });
     expect(failedHead).toContain("`abcdef1` \u00b7 Gate 90");
@@ -447,6 +449,74 @@ describe("Gate Card V1 helpers and fix field", () => {
       expect(body).not.toContain(forbidden);
     }
     expect(body).not.toContain("https://");
+  });
+
+  test("enforces Override Invariant and optional gatePassed in renderVerdictHead", () => {
+    const shipPass = synthesizeReview({
+      findings: [{ mergeClass: "may-fix", title: "T", body: "B" }],
+    });
+    const shipPassHead = renderVerdictHead(shipPass, {
+      round: 1,
+      headSha: "a4f9c2e1234567890",
+      gateFloor: 80,
+    });
+    expect(shipPassHead).toContain("Round 1 \u00b7 `a4f9c2e` \u00b7 Gate 80 passed");
+
+    const shipBelowFloor = synthesizeReview({
+      findings: Array.from({ length: 6 }, () => ({ mergeClass: "may-fix" as const, title: "T", body: "B" })),
+    });
+    expect(shipBelowFloor.verdict).toBe("ship it");
+    expect(shipBelowFloor.tally?.scorePct).toBe(85);
+    const shipBelowHead = renderVerdictHead(shipBelowFloor, {
+      round: 1,
+      headSha: "a4f9c2e1234567890",
+      gateFloor: 90,
+    });
+    expect(shipBelowHead).toContain("Gate 90");
+    expect(shipBelowHead).not.toContain("passed");
+
+    const shipIncomplete = { ...shipPass, incomplete: INCOMPLETE_FACT };
+    expect(
+      renderVerdictHead(shipIncomplete, { headSha: "a4f9c2e", gateFloor: 80 }),
+    ).not.toContain("passed");
+    expect(
+      renderVerdictHead(shipIncomplete, { headSha: "a4f9c2e", gateFloor: 80, gatePassed: true }),
+    ).not.toContain("passed");
+
+    for (const verdict of ["needs fixes", "blocked", "incomplete", "custom"] as const) {
+      const blocking = {
+        ...SETTLED_REVIEW,
+        verdict,
+      } as unknown as MstarReviewV1;
+      expect(
+        renderVerdictHead(blocking, { headSha: "a4f9c2e", gateFloor: 80 }),
+      ).not.toContain("passed");
+      expect(
+        renderVerdictHead(blocking, { headSha: "a4f9c2e", gateFloor: 80, gatePassed: true }),
+      ).not.toContain("passed");
+    }
+
+    const shipGateFalse = renderVerdictHead(shipPass, {
+      round: 1,
+      headSha: "a4f9c2e",
+      gateFloor: 80,
+      gatePassed: false,
+    });
+    expect(shipGateFalse).toContain("Gate 80");
+    expect(shipGateFalse).not.toContain("passed");
+
+    expect(
+      renderVerdictHead(shipPass, { round: 1, headSha: "a4f9c2e", gateFloor: 80, gatePassed: true }),
+    ).toContain("Gate 80 passed");
+    expect(
+      renderVerdictHead(shipBelowFloor, { round: 1, headSha: "a4f9c2e", gateFloor: 90, gatePassed: true }),
+    ).toContain("Gate 90 passed");
+    expect(
+      renderVerdictHead(
+        { schema: "mstar.review/v1", verdict: "ship it", findings: [] },
+        { round: 1, headSha: "a4f9c2e", gateFloor: 80, gatePassed: true },
+      ),
+    ).toContain("Gate 80 passed");
   });
 });
 

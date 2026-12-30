@@ -1616,6 +1616,8 @@ export type RenderReviewMarkdownOptions = {
   headSha?: string;
   sinceSha?: string;
   gateFloor?: number;
+  /** see skills/mstar-audit/references/pr-review.md - optional caller-computed gate decision (for example evaluateReviewGate(...).pass); non-"ship it" or incomplete reviews never render "passed" even if true. */
+  gatePassed?: boolean;
   emptyFindingsText?: string;
   /** see skills/mstar-audit/references/pr-review.md - default (undefined) auto-renders the collapsed Score breakdown when tally carries readable scoring V2 fields; false suppresses the section. */
   scoreBreakdown?: boolean;
@@ -1647,7 +1649,10 @@ export function renderVerdictHead(review: MstarReviewV1, options?: RenderReviewM
       if (since !== "") segments.push(`since \`${since}\``);
     }
     if (typeof options.gateFloor === "number") {
-      const passed = tally !== null && tally.scorePct >= options.gateFloor;
+      const nonBlockingVerdict = review.verdict === "ship it" && review.incomplete === undefined;
+      const passed = typeof options.gatePassed === "boolean"
+        ? nonBlockingVerdict && options.gatePassed
+        : nonBlockingVerdict && tally !== null && tally.scorePct >= options.gateFloor;
       segments.push(`Gate ${options.gateFloor}${passed ? " passed" : ""}`);
     }
   }

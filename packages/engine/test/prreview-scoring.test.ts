@@ -1289,7 +1289,8 @@ describe("renderScoreBreakdown and Gate Card V1.1 rendering", () => {
     expect(incompleteBody.split("\n")[0]).toBe(
       "## \u23F8\uFE0F Verdict: `incomplete` \u00b7 91 / 100 (partial)",
     );
-    expect(incompleteBody).toContain("Round 1 \u00b7 `a4f9c2e` \u00b7 Gate 80 passed");
+    expect(incompleteBody).toContain("Round 1 \u00b7 `a4f9c2e` \u00b7 Gate 80\n");
+    expect(incompleteBody).not.toContain("Gate 80 passed");
     expect(incompleteBody).toContain("| Verification & hygiene | 15% | 95 | checks not reported |");
     expect(incompleteBody).toContain(
       "- Confidence limits: stopped early, some seats unfinished, diff partly read, quick depth, high-risk areas unverified.",
@@ -1309,7 +1310,8 @@ describe("renderScoreBreakdown and Gate Card V1.1 rendering", () => {
       findings: [{ mergeClass: "should-fix", file_path: "src/a.ts", title: "Off-by-one", body: "The loop skips the last element." }],
     };
     const body = renderReviewMarkdown(legacy, { round: 1, headSha: "a4f9c2e1234567890", gateFloor: 80 });
-    expect(body).toContain("Round 1 \u00b7 `a4f9c2e` \u00b7 Gate 80 passed");
+    expect(body).toContain("Round 1 \u00b7 `a4f9c2e` \u00b7 Gate 80\n");
+    expect(body).not.toContain("Gate 80 passed");
     expect(body).not.toContain("<details>");
     expect(body).not.toContain("confidence");
     expect(body.split("\n")[0]).toBe("## \u26A0\uFE0F Verdict: `needs fixes` \u00b7 88 / 100");
