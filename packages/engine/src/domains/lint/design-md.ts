@@ -673,15 +673,18 @@ const SEMANTIC_TEXT_ROLES = ["text-primary", "text-secondary", "text-muted"] as 
 const SEMANTIC_STATUS_ROLES = ["success", "warning", "danger"] as const;
 
 export const CSS_DARK_SELECTOR_RE = /\[data-ms-theme\s*=\s*["']?dark["']?\]|\.dark(?![a-zA-Z0-9_-])/;
-const CSS_ROOT_SELECTOR_RE = /^(?::root|html)$/;
-const CSS_LIGHT_SELECTOR_RE = /^\[data-ms-theme\s*=\s*["']?light["']?\]$/;
-const CSS_SHEET_BLOCK_RE = /([^{}]+)\{([^{}]*)\}/g;
-const CSS_DECLARATION_RE = /(?:^|[;{\s"'`])(--[a-z0-9-]+)\s*:\s*([^;{}]*)/g;
+export const CSS_ROOT_SELECTOR_RE = /^(?::root|html)$/;
+export const CSS_LIGHT_SELECTOR_RE = /^\[data-ms-theme\s*=\s*["']?light["']?\]$/;
+export const CSS_SHEET_BLOCK_RE = /([^{}]+)\{([^{}]*)\}/g;
+export const CSS_DECLARATION_RE = /(?:^|[;{\s"'`])(--[a-z0-9-]+)\s*:\s*([^;{}]*)/g;
 
+export type StylesheetThemeKind = "root" | "light" | "dark";
+export type StylesheetDeclaration = { name: string; value: string; kind: StylesheetThemeKind; order: number };
 export type StylesheetThemeDeclarations = {
   root: Map<string, string>;
   light: Map<string, string>;
   dark: Map<string, string>;
+  declarations: StylesheetDeclaration[];
   hasDarkBlock: boolean;
 };
 
@@ -691,32 +694,48 @@ export function parseStylesheetThemeDeclarations(css: string): StylesheetThemeDe
   const root = new Map<string, string>();
   const light = new Map<string, string>();
   const dark = new Map<string, string>();
+  const declarations: StylesheetDeclaration[] = [];
   let hasDarkBlock = false;
+  let order = 0;
   for (const block of stripped.matchAll(CSS_SHEET_BLOCK_RE)) {
     const prefix = block[1]!;
     const statementCut = prefix.lastIndexOf(";");
     const selector = (statementCut >= 0 ? prefix.slice(statementCut + 1) : prefix).trim();
-    let isRoot = false;
-    let isLight = false;
-    let isDark = false;
+    const kinds: StylesheetThemeKind[] = [];
     for (const part of selector.split(",")) {
       const trimmed = part.trim();
-      if (CSS_ROOT_SELECTOR_RE.test(trimmed)) isRoot = true;
-      else if (CSS_LIGHT_SELECTOR_RE.test(trimmed)) isLight = true;
-      else if (CSS_DARK_SELECTOR_RE.test(trimmed)) isDark = true;
+      if (CSS_ROOT_SELECTOR_RE.test(trimmed)) kinds.push("root");
+      else if (CSS_LIGHT_SELECTOR_RE.test(trimmed)) kinds.push("light");
+      else if (CSS_DARK_SELECTOR_RE.test(trimmed)) kinds.push("dark");
     }
-    if (!isRoot && !isLight && !isDark) continue;
-    if (isDark) hasDarkBlock = true;
+    if (kinds.length === 0) continue;
+    if (kinds.includes("dark")) hasDarkBlock = true;
     for (const decl of block[2]!.matchAll(CSS_DECLARATION_RE)) {
       const name = decl[1]!.slice(2);
       const value = decl[2]!.trim();
       if (value === "") continue;
-      if (isRoot) root.set(name, value);
-      if (isLight) light.set(name, value);
-      if (isDark) dark.set(name, value);
+      if (new RegExp(`var\\s*\\(\\s*--${name}(?=[\\s,)])`).test(value)) continue;
+      for (const kind of kinds) {
+        declarations.push({ name, value, kind, order: order++ });
+        if (kind === "root") root.set(name, value);
+        else if (kind === "light") light.set(name, value);
+        else dark.set(name, value);
+      }
     }
   }
-  return { root, light, dark, hasDarkBlock };
+  return { root, light, dark, declarations, hasDarkBlock };
+}
+
+/** see skills/mstar-design-md/SKILL.md - merge root and theme declarations in source order; the last declaration wins. */
+export function effectiveStylesheetValues(
+  sheet: StylesheetThemeDeclarations,
+  theme: "light" | "dark",
+): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const decl of sheet.declarations) {
+    if (decl.kind === "root" || decl.kind === theme) out.set(decl.name, decl.value);
+  }
+  return out;
 }
 
 /** see skills/mstar-design-md/SKILL.md - resolve a CSS custom property through `var(--alias)` chains with cycle protection. */
@@ -747,7 +766,7 @@ function stylesheetDarkThemeEvidence(
   const sheet = parseStylesheetThemeDeclarations(css);
   const exists = sheet.hasDarkBlock && sheet.dark.size > 0;
   if (!exists) return { exists: false, parity: false };
-  const lightVars = new Map<string, string>([...sheet.root, ...sheet.light]);
+  const lightVars = effectiveStylesheetValues(sheet, "light");
   const lightColorNames = [...lightVars.keys()].filter((name) => {
     const resolved = resolveStylesheetVar(name, lightVars);
     return resolved !== undefined && looksLikeConcreteColor(resolved);

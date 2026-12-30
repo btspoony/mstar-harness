@@ -708,4 +708,64 @@ describe("semantic role token completeness and contrast", () => {
     expect(unresolved.skipped.length).toBeGreaterThan(0);
     expect(unresolved.violations.some((v) => v.code === "design-md.contrast.unresolved")).toBe(true);
   });
+
+  test("measures opaque rgb() and hsl() colors and keeps transparent or invalid values unresolved", () => {
+    expect(wcagContrastRatio("rgb(0 0 0)", "rgb(255 255 255)")).toBeGreaterThan(20);
+    expect(wcagContrastRatio("hsl(0 0% 0%)", "hsl(0 0% 100%)")).toBeGreaterThan(20);
+    const css = `:root {
+      --ms-bg-surface: rgb(255 255 255);
+      --ms-bg-canvas: hsl(0 0% 97%);
+      --ms-text-primary: rgb(10 10 10);
+      --ms-text-secondary: rgb(60 60 60);
+      --ms-text-muted: hsl(0 0% 35%);
+      --ms-accent: rgb(0 80 200);
+      --ms-success: hsl(140 80% 20%);
+      --ms-warning: hsl(35 90% 25%);
+      --ms-danger: rgb(160 20 20);
+    }
+    [data-ms-theme="dark"] {
+      --ms-bg-surface: rgb(20 20 20);
+      --ms-bg-canvas: hsl(0 0% 10%);
+      --ms-text-primary: rgb(240 240 240);
+      --ms-text-secondary: hsl(0 0% 80%);
+      --ms-text-muted: hsl(0 0% 70%);
+      --ms-accent: rgb(120 160 255);
+      --ms-success: hsl(140 60% 55%);
+      --ms-warning: hsl(35 85% 60%);
+      --ms-danger: rgb(240 130 120);
+    }`;
+    const measured = checkDesignContrast(SEMANTIC_FM, undefined, undefined, css);
+    expect(measured.skipped).toEqual([]);
+    expect(measured.ok).toBe(true);
+    expect(measured.measurements.some((m) => m.theme === "dark" && m.foreground === "text-primary" && m.foregroundValue === "rgb(240 240 240)" && m.ok)).toBe(true);
+
+    const transparent = checkDesignContrast(
+      SEMANTIC_FM,
+      undefined,
+      undefined,
+      ':root { --ms-bg-surface: rgba(255, 255, 255, 0.5); --ms-text-primary: rgb(0 0 0); }\n',
+    );
+    expect(transparent.ok).toBe(false);
+    expect(transparent.skipped.length).toBeGreaterThan(0);
+    expect(transparent.violations.some((v) => v.code === "design-md.contrast.unresolved")).toBe(true);
+
+    const invalid = checkDesignContrast(
+      SEMANTIC_FM,
+      undefined,
+      undefined,
+      ':root { --ms-bg-surface: rgb(not-a-color); --ms-text-primary: hsl(0 0% 0%); }\n',
+    );
+    expect(invalid.ok).toBe(false);
+    expect(invalid.skipped.length).toBeGreaterThan(0);
+  });
+
+  test("merges root and dark declarations in stylesheet source order", () => {
+    const darkThenRoot = '[data-ms-theme="dark"] { --ms-bg-surface: #000000; --ms-text-primary: #ffffff; }\n:root { --ms-bg-surface: #ffffff; --ms-text-primary: #111111; }\n';
+    const rootWins = checkDesignContrast(SEMANTIC_FM, undefined, undefined, darkThenRoot);
+    expect(rootWins.measurements.some((m) => m.theme === "dark" && m.foreground === "text-primary" && m.foregroundValue === "#111111" && m.backgroundValue === "#ffffff" && m.ok)).toBe(true);
+
+    const rootThenDark = ':root { --ms-bg-surface: #ffffff; --ms-text-primary: #111111; }\n[data-ms-theme="dark"] { --ms-bg-surface: #000000; --ms-text-primary: #000000; }\n';
+    const darkWins = checkDesignContrast(SEMANTIC_FM, undefined, undefined, rootThenDark);
+    expect(darkWins.measurements.some((m) => m.theme === "dark" && m.foreground === "text-primary" && m.foregroundValue === "#000000" && m.backgroundValue === "#000000" && !m.ok)).toBe(true);
+  });
 });

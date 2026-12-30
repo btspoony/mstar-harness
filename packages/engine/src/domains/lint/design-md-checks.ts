@@ -9,7 +9,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSyn
 import path from "node:path";
 import type { ValidationResult } from "../../kernel/core.js";
 import type { DesignFrontmatter } from "./design-md.js";
-import { CSS_DARK_SELECTOR_RE, parseDesignFrontmatter, parseStylesheetThemeDeclarations, resolveStylesheetVar } from "./design-md.js";
+import { CSS_DECLARATION_RE, effectiveStylesheetValues, parseDesignFrontmatter, parseStylesheetThemeDeclarations, resolveStylesheetVar } from "./design-md.js";
 
 function violation(severity: ValidationResult["severity"], code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -323,7 +323,6 @@ export type CssVarScanResult = {
 
 const CSS_REFERENCE_RE = /var\s*\(\s*--([a-z0-9-]+)[\s,)]/g;
 const CSS_SHORTHAND_RE = /[a-z][a-z0-9-]*-\((?:[a-z-]+:)?--([a-z0-9-]+)\)/g;
-const CSS_DECLARATION_RE = /(?:^|[;{\s"'`])(--[a-z0-9-]+)\s*:\s*([^;{}]*)/g;
 const BLOCK_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
 const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
 const STYLE_BLOCK_RE = /(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi;
@@ -614,42 +613,6 @@ function styleObjectSpans(text: string): Array<readonly [number, number]> {
 }
 
 const CSS_QUOTED_OBJ_DECL_RE = /["'`](--[a-z0-9-]+)["'`]\s*:\s*(["'`])([^"'`]*)\2/g;
-const CSS_SHEET_BLOCK_RE = /([^{}]+)\{([^{}]*)\}/g;
-const CSS_ROOT_SELECTOR_RE = /^(?::root|html)$/;
-const CSS_LIGHT_SELECTOR_RE = /^\[data-ms-theme\s*=\s*["']?light["']?\]$/;
-
-function parseStylesheetTokens(css: string): { root: Set<string>; light: Set<string>; dark: Set<string>; hasDarkBlock: boolean } {
-  const stripped = css.replace(BLOCK_COMMENT_RE, "");
-  const root = new Set<string>();
-  const light = new Set<string>();
-  const dark = new Set<string>();
-  let hasDarkBlock = false;
-  for (const block of stripped.matchAll(CSS_SHEET_BLOCK_RE)) {
-    const prefix = block[1]!;
-    const statementCut = prefix.lastIndexOf(";");
-    const selector = (statementCut >= 0 ? prefix.slice(statementCut + 1) : prefix).trim();
-    let isRoot = false;
-    let isLight = false;
-    let isDark = false;
-    for (const part of selector.split(",")) {
-      const trimmed = part.trim();
-      if (CSS_ROOT_SELECTOR_RE.test(trimmed)) isRoot = true;
-      else if (CSS_LIGHT_SELECTOR_RE.test(trimmed)) isLight = true;
-      else if (CSS_DARK_SELECTOR_RE.test(trimmed)) isDark = true;
-    }
-    if (!isRoot && !isLight && !isDark) continue;
-    if (isDark) hasDarkBlock = true;
-    for (const decl of block[2]!.matchAll(CSS_DECLARATION_RE)) {
-      const name = decl[1]!.slice(2);
-      const value = decl[2]!;
-      if (new RegExp(`var\\s*\\(\\s*--${escapeRe(name)}(?=[\\s,)])`).test(value)) continue;
-      if (isRoot) root.add(name);
-      if (isLight) light.add(name);
-      if (isDark) dark.add(name);
-    }
-  }
-  return { root, light, dark, hasDarkBlock };
-}
 
 /** Build per-theme known CSS custom property sets from a fixture or DESIGN.md frontmatters. */
 export function knownTokensByTheme(
@@ -695,20 +658,23 @@ export function knownTokensByTheme(
     if (darkFm !== null) out.dark = addFromFm(darkFm);
   }
   if (generatedStylesheetCss !== undefined) {
-    const sheet = parseStylesheetTokens(generatedStylesheetCss);
+    const sheet = parseStylesheetThemeDeclarations(generatedStylesheetCss);
+    const rootNames = [...sheet.root.keys()];
+    const lightNames = [...sheet.light.keys()];
+    const darkNames = [...sheet.dark.keys()];
     if (Object.keys(out).length === 0) out.light = new Set();
     for (const names of Object.values(out)) {
-      for (const name of sheet.root) names.add(name);
+      for (const name of rootNames) names.add(name);
     }
-    if (sheet.light.size > 0) {
+    if (lightNames.length > 0) {
       const light = out.light ?? (out.light = new Set());
-      for (const name of sheet.root) light.add(name);
-      for (const name of sheet.light) light.add(name);
+      for (const name of rootNames) light.add(name);
+      for (const name of lightNames) light.add(name);
     }
-    if (sheet.hasDarkBlock || sheet.dark.size > 0 || out.dark !== undefined) {
+    if (sheet.hasDarkBlock || darkNames.length > 0 || out.dark !== undefined) {
       const dark = out.dark ?? (out.dark = new Set());
-      for (const name of sheet.root) dark.add(name);
-      for (const name of sheet.dark) dark.add(name);
+      for (const name of rootNames) dark.add(name);
+      for (const name of darkNames) dark.add(name);
     }
   }
   return out;
@@ -870,6 +836,108 @@ function srgbToLinear(c: number): number {
   return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 }
 
+function parseAlphaComponent(raw: string | undefined): number | null {
+  if (raw === undefined) return 1;
+  const text = raw.trim();
+  const percent = text.endsWith("%");
+  const value = Number(percent ? text.slice(0, -1) : text);
+  if (!Number.isFinite(value)) return null;
+  const alpha = percent ? value / 100 : value;
+  if (alpha < 0 || alpha > 1) return null;
+  return alpha;
+}
+
+function rgbFunctionParts(input: string): { channels: string[]; alpha: string | undefined } | null {
+  const m = /^rgba?\(\s*([^)]+?)\s*\)$/i.exec(input.trim());
+  if (m === null) return null;
+  const body = m[1]!;
+  const slashParts = body.split("/");
+  if (slashParts.length > 2) return null;
+  const alpha = slashParts[1];
+  const main = slashParts[0]!;
+  const commaParts = main.includes(",") ? main.split(",") : null;
+  if (commaParts !== null && alpha !== undefined) return null;
+  const channels = (commaParts ?? main.split(/\s+/)).map((part) => part.trim()).filter((part) => part !== "");
+  if (channels.length !== 3) return null;
+  if (commaParts !== null && body.split(",").length === 4) {
+    return { channels, alpha: body.split(",")[3] };
+  }
+  return { channels, alpha };
+}
+
+function parseRgbFunctionToRgb(input: string): Rgb | null {
+  const parts = rgbFunctionParts(input);
+  if (parts === null) return null;
+  const alpha = parseAlphaComponent(parts.alpha);
+  if (alpha !== 1) return null;
+  const channels: number[] = [];
+  for (const part of parts.channels) {
+    const percent = part.endsWith("%");
+    const value = Number(percent ? part.slice(0, -1) : part);
+    if (!Number.isFinite(value)) return null;
+    if (percent ? value < 0 || value > 100 : value < 0 || value > 255) return null;
+    channels.push(percent ? value / 100 : value / 255);
+  }
+  return [channels[0]!, channels[1]!, channels[2]!];
+}
+
+function parseHslFunctionToRgb(input: string): Rgb | null {
+  const m = /^hsla?\(\s*([^)]+?)\s*\)$/i.exec(input.trim());
+  if (m === null) return null;
+  const body = m[1]!;
+  const slashParts = body.split("/");
+  if (slashParts.length > 2) return null;
+  const main = slashParts[0]!;
+  let alpha = slashParts[1];
+  let pieces: string[];
+  if (main.includes(",")) {
+    if (alpha !== undefined) return null;
+    const commaParts = main.split(",").map((part) => part.trim());
+    if (commaParts.length === 4) {
+      alpha = commaParts[3];
+      pieces = commaParts.slice(0, 3);
+    } else if (commaParts.length === 3) {
+      pieces = commaParts;
+    } else {
+      return null;
+    }
+  } else {
+    pieces = main.split(/\s+/).filter((part) => part !== "");
+  }
+  if (pieces.length !== 3) return null;
+  const alphaValue = parseAlphaComponent(alpha);
+  if (alphaValue !== 1) return null;
+  const hueText = pieces[0]!.replace(/deg$/i, "");
+  const hue = Number(hueText);
+  const saturationText = pieces[1]!;
+  const lightnessText = pieces[2]!;
+  if (!saturationText.endsWith("%") || !lightnessText.endsWith("%")) return null;
+  const saturation = Number(saturationText.slice(0, -1));
+  const lightness = Number(lightnessText.slice(0, -1));
+  if (![hue, saturation, lightness].every(Number.isFinite)) return null;
+  if (saturation < 0 || saturation > 100 || lightness < 0 || lightness > 100) return null;
+  const h = ((hue % 360) + 360) % 360;
+  const s = saturation / 100;
+  const l = lightness / 100;
+  if (s === 0) return [l, l, l];
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const mValue = l - c / 2;
+  const sector = Math.floor(h / 60) % 6;
+  const [r, g, b] =
+    sector === 0 ? [c, x, 0] :
+    sector === 1 ? [x, c, 0] :
+    sector === 2 ? [0, c, x] :
+    sector === 3 ? [0, x, c] :
+    sector === 4 ? [x, 0, c] :
+    [c, 0, x];
+  return [r + mValue, g + mValue, b + mValue];
+}
+
+function parseColorToRgb(input: string): Rgb | null {
+  return parseHexToRgb(input) ?? parseOklchToRgb(input) ?? parseRgbFunctionToRgb(input) ?? parseHslFunctionToRgb(input);
+}
+
 function parseOklchToRgb(input: string): Rgb | null {
   const m = /^oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)(?:deg)?(?:\s*\/\s*([\d.]+)(%?))?\s*\)$/i.exec(input.trim());
   if (m === null) return null;
@@ -897,15 +965,15 @@ function parseOklchToRgb(input: string): Rgb | null {
   return [linearToSrgb(rLin), linearToSrgb(gLin), linearToSrgb(bLin)];
 }
 
-/** Compute relative luminance (WCAG 2.x) for an opaque hex or oklch() color, or null if non-opaque/unparseable. */
+/** Compute relative luminance (WCAG 2.x) for an opaque hex, oklch(), rgb() or hsl() color, or null if non-opaque/unparseable. */
 export function relativeLuminance(color: string): number | null {
-  const rgb = parseHexToRgb(color) ?? parseOklchToRgb(color);
+  const rgb = parseColorToRgb(color);
   if (rgb === null) return null;
   const [r, g, b] = rgb.map(srgbToLinear) as [number, number, number];
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-/** Compute WCAG 2.x contrast ratio between two opaque hex or oklch() colors. */
+/** Compute WCAG 2.x contrast ratio between two opaque hex, oklch(), rgb() or hsl() colors. */
 export function wcagContrastRatio(a: string, b: string): number | null {
   const la = relativeLuminance(a);
   const lb = relativeLuminance(b);
@@ -1011,7 +1079,7 @@ function measureContrastPairsForTheme(
 
 function darkThemeColorsFromStylesheet(css: string): Record<string, string> {
   const sheet = parseStylesheetThemeDeclarations(css);
-  const effective = new Map<string, string>([...sheet.root, ...sheet.dark]);
+  const effective = effectiveStylesheetValues(sheet, "dark");
   const candidateNames = [...sheet.dark.keys(), ...effective.keys()];
   const colors: Record<string, string> = {};
   for (const role of [...SEMANTIC_SURFACES, ...SEMANTIC_TEXT_ROLES, "accent", ...SEMANTIC_STATUS_ROLES]) {
