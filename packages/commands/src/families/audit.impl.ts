@@ -530,6 +530,16 @@ export async function executeAuditDecisionEval(
           recovery: "Pass --force to overwrite existing scaffold files, or choose a fresh directory, then rerun mstar audit decision-eval init --dir <abs> --force.",
         });
       }
+      if (error.code === "audit.decision-eval.locked") {
+        return refusalEnvelope({
+          command: id,
+          status: "refused",
+          code: "audit.decision-eval.locked",
+          exitCode: 1,
+          message: error.message,
+          recovery: "Wait for any concurrent init to finish, or remove .decision-eval-init.lock only after confirming it is stale, then rerun mstar audit decision-eval init --dir <abs>.",
+        });
+      }
       if (error.code === "audit.decision-eval.symlink-refused") {
         return refusalEnvelope({
           command: id,

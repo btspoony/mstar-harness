@@ -400,7 +400,7 @@ describe("decision-eval engine", () => {
       throw new Error("expected lock refusal");
     } catch (error) {
       expect(error).toBeInstanceOf(DecisionEvalError);
-      expect((error as DecisionEvalError).code).toBe("audit.decision-eval.exists");
+      expect((error as DecisionEvalError).code).toBe("audit.decision-eval.locked");
     } finally {
       rmSync(lockPath, { force: true });
     }

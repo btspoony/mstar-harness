@@ -468,9 +468,9 @@ function writePairAtomicallyNoFollow(
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "EEXIST") {
       throw new DecisionEvalError(
-        "audit.decision-eval.exists",
+        "audit.decision-eval.locked",
         `Another decision-eval init is active in ${evalDir} (lock present: ${lockPath}).`,
-        "Wait for the concurrent init to finish (or remove a stale .decision-eval-init.lock), then rerun mstar audit decision-eval init --dir <abs>.",
+        "Wait for the concurrent init to finish (or remove .decision-eval-init.lock only after confirming it is stale), then rerun mstar audit decision-eval init --dir <abs>.",
       );
     }
     if (code === "ELOOP") {
