@@ -1063,10 +1063,11 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
         }
       }
       const advisories = knowledgeReferenceAdvisories(cwd, rel, text);
-      if (touched !== undefined) {
-        violations.push(...advisories);
-      } else {
-        for (const warning of advisories) markers.push(`${warning.code}: ${warning.message}`);
+      for (const warning of advisories) {
+        const line = warning.line ?? 1;
+        const inChangedRange = touched !== undefined && touched.some(([start, end]) => line >= start && line <= end);
+        if (warning.explicitRepoPath === true && inChangedRange) violations.push(warning);
+        else markers.push(`${warning.code}: ${warning.message}`);
       }
       break;
     }
@@ -1891,14 +1892,18 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             if (staleness.length > 0) context.effects.writeStderr?.(`knowledge staleness warnings: ${staleness.length}`);
           }
           const advisories = knowledgeReferenceAdvisories(compoundRoot, rel, docText);
-          let strictReferences = false;
+          let changedRanges: readonly (readonly [number, number])[] = [];
           if (input.diffBase !== undefined && input.diffBase.trim() !== "") {
             const changed = await changedLineRanges(context, input.diffBase);
             const relFromRoot = path.relative(changed.root, canonicalPath(abs)).split(path.sep).join("/");
-            strictReferences = changed.ranges.has(relFromRoot);
+            changedRanges = changed.ranges.get(relFromRoot) ?? [];
           }
-          if (strictReferences) checked.violations.push(...advisories);
-          else for (const warning of advisories) markers.push(`${warning.code}: ${warning.message}`);
+          for (const warning of advisories) {
+            const line = warning.line ?? 1;
+            const inChangedRange = changedRanges.some(([start, end]) => line >= start && line <= end);
+            if (warning.explicitRepoPath === true && inChangedRange) checked.violations.push(warning);
+            else markers.push(`${warning.code}: ${warning.message}`);
+          }
           const results = [{ file: abs, violations: checked.violations, markers }];
           return checked.violations.length > 0
             ? annotate(refusal(id, checked.violations[0]!.code, "lint violations found", { results }, "Resolve each reported lint violation, then rerun mstar lint <target> --type compound."), annotations, context.cwd)

@@ -672,15 +672,99 @@ function hasComponent(fm: DesignFrontmatter | null, name: string): boolean {
 const SEMANTIC_TEXT_ROLES = ["text-primary", "text-secondary", "text-muted"] as const;
 const SEMANTIC_STATUS_ROLES = ["success", "warning", "danger"] as const;
 
-/** see skills/mstar-design-md/SKILL.md - single-file dual-theme parity: a dark selector block carrying declarations. */
-function stylesheetDeclaresDarkTheme(css: string | undefined): boolean {
-  if (css === undefined) return false;
+export const CSS_DARK_SELECTOR_RE = /\[data-ms-theme\s*=\s*["']?dark["']?\]|\.dark(?![a-zA-Z0-9_-])/;
+const CSS_ROOT_SELECTOR_RE = /^(?::root|html)$/;
+const CSS_LIGHT_SELECTOR_RE = /^\[data-ms-theme\s*=\s*["']?light["']?\]$/;
+const CSS_SHEET_BLOCK_RE = /([^{}]+)\{([^{}]*)\}/g;
+const CSS_DECLARATION_RE = /(?:^|[;{\s"'`])(--[a-z0-9-]+)\s*:\s*([^;{}]*)/g;
+
+export type StylesheetThemeDeclarations = {
+  root: Map<string, string>;
+  light: Map<string, string>;
+  dark: Map<string, string>;
+  hasDarkBlock: boolean;
+};
+
+/** see skills/mstar-design-md/SKILL.md - parse `:root`, light and dark theme declaration blocks from one stylesheet. */
+export function parseStylesheetThemeDeclarations(css: string): StylesheetThemeDeclarations {
   const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  for (const block of stripped.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const selector = block[1]!.trim();
-    if (/\[data-ms-theme\s*=\s*["']?dark["']?\]/.test(selector) && /--[a-z0-9-]+\s*:/.test(block[2]!)) return true;
+  const root = new Map<string, string>();
+  const light = new Map<string, string>();
+  const dark = new Map<string, string>();
+  let hasDarkBlock = false;
+  for (const block of stripped.matchAll(CSS_SHEET_BLOCK_RE)) {
+    const prefix = block[1]!;
+    const statementCut = prefix.lastIndexOf(";");
+    const selector = (statementCut >= 0 ? prefix.slice(statementCut + 1) : prefix).trim();
+    let isRoot = false;
+    let isLight = false;
+    let isDark = false;
+    for (const part of selector.split(",")) {
+      const trimmed = part.trim();
+      if (CSS_ROOT_SELECTOR_RE.test(trimmed)) isRoot = true;
+      else if (CSS_LIGHT_SELECTOR_RE.test(trimmed)) isLight = true;
+      else if (CSS_DARK_SELECTOR_RE.test(trimmed)) isDark = true;
+    }
+    if (!isRoot && !isLight && !isDark) continue;
+    if (isDark) hasDarkBlock = true;
+    for (const decl of block[2]!.matchAll(CSS_DECLARATION_RE)) {
+      const name = decl[1]!.slice(2);
+      const value = decl[2]!.trim();
+      if (value === "") continue;
+      if (isRoot) root.set(name, value);
+      if (isLight) light.set(name, value);
+      if (isDark) dark.set(name, value);
+    }
   }
-  return false;
+  return { root, light, dark, hasDarkBlock };
+}
+
+/** see skills/mstar-design-md/SKILL.md - resolve a CSS custom property through `var(--alias)` chains with cycle protection. */
+export function resolveStylesheetVar(
+  name: string,
+  vars: ReadonlyMap<string, string>,
+  seen: Set<string> = new Set(),
+): string | undefined {
+  if (seen.has(name)) return undefined;
+  const raw = vars.get(name);
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  const alias = /^var\(\s*--([a-z0-9-]+)\s*(?:,\s*([^)]+))?\)$/.exec(trimmed);
+  if (alias === null) return trimmed;
+  seen.add(name);
+  return resolveStylesheetVar(alias[1]!, vars, seen) ?? alias[2]?.trim();
+}
+
+function looksLikeConcreteColor(value: string): boolean {
+  return /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value) || /^(?:oklch|rgba?|hsla?)\([^)]*\)$/i.test(value);
+}
+
+function stylesheetDarkThemeEvidence(
+  css: string | undefined,
+  colors: Record<string, unknown> | undefined,
+): { exists: boolean; parity: boolean } {
+  if (css === undefined) return { exists: false, parity: false };
+  const sheet = parseStylesheetThemeDeclarations(css);
+  const exists = sheet.hasDarkBlock && sheet.dark.size > 0;
+  if (!exists) return { exists: false, parity: false };
+  const lightVars = new Map<string, string>([...sheet.root, ...sheet.light]);
+  const lightColorNames = [...lightVars.keys()].filter((name) => {
+    const resolved = resolveStylesheetVar(name, lightVars);
+    return resolved !== undefined && looksLikeConcreteColor(resolved);
+  });
+  if (lightColorNames.length > 0) {
+    return { exists, parity: lightColorNames.every((name) => sheet.dark.has(name)) };
+  }
+  if (!isMap(colors) || RAW_GROUP in colors) return { exists, parity: false };
+  const frontmatterColors = Object.entries(colors)
+    .filter(([key, value]) => key !== RAW_GROUP && isConcrete(value))
+    .map(([key]) => key);
+  if (frontmatterColors.length === 0) return { exists, parity: false };
+  const darkNames = [...sheet.dark.keys()];
+  return {
+    exists,
+    parity: frontmatterColors.every((key) => darkNames.some((name) => name === key || name.endsWith(`-${key}`))),
+  };
 }
 
 /** Options for frontmatter-external evidence `completenessLevel` cannot read from the document alone. */
@@ -712,9 +796,13 @@ export function completenessLevel(
 ): CompletenessResult {
   const fm = parseDesignFrontmatter(frontmatterText);
   const bodyUnverified = checklist === undefined;
-  const darkConfirmed = options.hasDarkFile === true || stylesheetDeclaresDarkTheme(options.generatedStylesheetCss);
+  const darkEvidence = options.hasDarkFile === true
+    ? { exists: true, parity: true }
+    : stylesheetDarkThemeEvidence(options.generatedStylesheetCss, fm?.colors);
   const bodyOk = (id: string) =>
-    (checklist ?? []).includes(id) || (darkConfirmed && (id === "dark-exists" || id === "dark-parity"));
+    (checklist ?? []).includes(id) ||
+    (id === "dark-exists" && darkEvidence.exists) ||
+    (id === "dark-parity" && darkEvidence.parity);
 
   const items: CompletenessItem[] = [];
   const add = (id: string, level: 1 | 2 | 3, source: "frontmatter" | "body", ok: boolean) => {

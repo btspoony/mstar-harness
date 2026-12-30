@@ -258,6 +258,13 @@ export function renderKnowledgeFromDraft(
     );
   }
   const severity = options.severity?.trim() || draftFrontmatterValue(draft, "severity") || "low";
+  if (!/^(?:critical|high|medium|low)$/.test(severity)) {
+    throw new SkillDraftError(
+      "skill-draft.knowledge-path-invalid",
+      `knowledge severity "${severity}" must be one of critical, high, medium, low`,
+      { draftDir: draft.draftDir, severity },
+    );
+  }
   const problemType = options.problemType?.trim() || draftFrontmatterValue(draft, "problem_type") || "best_practice";
   const content = [
     "---",

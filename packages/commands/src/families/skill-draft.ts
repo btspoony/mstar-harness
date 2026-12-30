@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter, resolveKnowledgeDir, resolveTrackedResultDir, type ValidationResult } from "@mstar-harness/engine/kernel";
 import { refreshAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
 import { showIssueLocal } from "@mstar-harness/engine/application/issue";
-import { KNOWLEDGE_CATEGORY_MAP, KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES, findEphemeralCitations, knowledgeProblemTypeForCategory, lintFiveQuestion, lintFrontmatter, stripFrontmatter } from "@mstar-harness/engine/lint";
+import { KNOWLEDGE_CATEGORY_MAP, KNOWLEDGE_KNOWLEDGE_PROBLEM_TYPES, KNOWLEDGE_SEVERITIES, findEphemeralCitations, knowledgeProblemTypeForCategory, lintFiveQuestion, lintFrontmatter, stripFrontmatter } from "@mstar-harness/engine/lint";
 import {
   SKILL_DRAFT_FILE,
   SkillDraftError,
@@ -84,7 +84,7 @@ const promoteInputSchema = z.object({
   coveredPaths: z.string().min(1).optional(),
   module: z.string().min(1).optional(),
   category: z.string().min(1).optional(),
-  severity: z.enum(["critical", "high", "medium", "low"]).optional(),
+  severity: z.string().min(1).optional(),
   force: z.boolean().default(false),
 }).strict();
 type PromoteInput = z.infer<typeof promoteInputSchema>;
@@ -562,13 +562,24 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
           recovery: "Rerun mstar skill-draft promote <draft-dir> --to knowledge with --category set to one of: api-design, architecture-patterns, best-practices, conventions, design-patterns, developer-experience, documentation, testing-patterns, tooling-decisions, workflow-patterns.",
         });
       }
+      const severity = fmString(parsed.data.severity) ?? fmString(draftFm.severity) ?? "low";
+      if (!(KNOWLEDGE_SEVERITIES as readonly string[]).includes(severity)) {
+        return refusalEnvelope({
+          command: PROMOTE_ID,
+          status: "refused",
+          code: "skill-draft.knowledge-path-invalid",
+          exitCode: 1,
+          message: `knowledge severity "${severity}" must be one of ${KNOWLEDGE_SEVERITIES.join(", ")}`,
+          details: { draftDir, severity, severities: [...KNOWLEDGE_SEVERITIES] },
+          recovery: "Rerun mstar skill-draft promote <draft-dir> --to knowledge --severity <critical|high|medium|low> after correcting the draft frontmatter severity.",
+        });
+      }
       const moduleName = fmString(parsed.data.module);
-      const severity = fmString(parsed.data.severity);
       const rendered = renderKnowledgeFromDraft(draft, {
         category,
         problemType: knownProblemType,
+        severity,
         ...(moduleName !== undefined ? { module: moduleName } : {}),
-        ...(severity !== undefined ? { severity } : {}),
       });
       const written = writePromotedDocumentFile({
         targetFile: join(knowledgeDir, rendered.category, rendered.fileName),

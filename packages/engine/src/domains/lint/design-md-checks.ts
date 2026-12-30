@@ -9,7 +9,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSyn
 import path from "node:path";
 import type { ValidationResult } from "../../kernel/core.js";
 import type { DesignFrontmatter } from "./design-md.js";
-import { parseDesignFrontmatter } from "./design-md.js";
+import { CSS_DARK_SELECTOR_RE, parseDesignFrontmatter, parseStylesheetThemeDeclarations, resolveStylesheetVar } from "./design-md.js";
 
 function violation(severity: ValidationResult["severity"], code: string, message: string, fix?: string): ValidationResult {
   return { ok: false, severity, code, message, fix };
@@ -615,7 +615,6 @@ function styleObjectSpans(text: string): Array<readonly [number, number]> {
 
 const CSS_QUOTED_OBJ_DECL_RE = /["'`](--[a-z0-9-]+)["'`]\s*:\s*(["'`])([^"'`]*)\2/g;
 const CSS_SHEET_BLOCK_RE = /([^{}]+)\{([^{}]*)\}/g;
-const CSS_DARK_SELECTOR_RE = /\[data-ms-theme\s*=\s*["']?dark["']?\]|\.dark(?![a-zA-Z0-9_-])/;
 const CSS_ROOT_SELECTOR_RE = /^(?::root|html)$/;
 const CSS_LIGHT_SELECTOR_RE = /^\[data-ms-theme\s*=\s*["']?light["']?\]$/;
 
@@ -818,9 +817,20 @@ export type ContrastMeasurement = {
   ok: boolean;
 };
 
+export type ContrastSkip = {
+  theme: string;
+  kind: "text" | "nontext";
+  foreground: string;
+  background: string;
+  foregroundValue: string;
+  backgroundValue: string;
+  reason: string;
+};
+
 export type ContrastCheckResult = {
   ok: boolean;
   measurements: ContrastMeasurement[];
+  skipped: ContrastSkip[];
   violations: ValidationResult[];
 };
 
@@ -952,10 +962,14 @@ function measureContrastPairsForTheme(
   colors: Record<string, unknown>,
   components: Record<string, unknown>,
   out: ContrastMeasurement[],
+  skipped: ContrastSkip[],
 ): void {
   const record: ContrastRecorder = (kind, fg, bg, fgVal, bgVal) => {
     const ratio = wcagContrastRatio(fgVal, bgVal);
-    if (ratio === null) return;
+    if (ratio === null) {
+      skipped.push({ theme, kind, foreground: fg, background: bg, foregroundValue: fgVal, backgroundValue: bgVal, reason: "color value could not be parsed for WCAG contrast" });
+      return;
+    }
     const minRatio = kind === "text" ? TEXT_CONTRAST_MIN : NONTEXT_CONTRAST_MIN;
     out.push({ theme, kind, foreground: fg, background: bg, foregroundValue: fgVal, backgroundValue: bgVal, ratio, minRatio, ok: ratio >= minRatio });
   };
@@ -996,24 +1010,14 @@ function measureContrastPairsForTheme(
 }
 
 function darkThemeColorsFromStylesheet(css: string): Record<string, string> {
-  const stripped = css.replace(BLOCK_COMMENT_RE, "");
-  const vars: Record<string, string> = {};
-  for (const block of stripped.matchAll(CSS_SHEET_BLOCK_RE)) {
-    const prefix = block[1]!;
-    const statementCut = prefix.lastIndexOf(";");
-    const selector = (statementCut >= 0 ? prefix.slice(statementCut + 1) : prefix).trim();
-    if (!selector.split(",").some((part) => CSS_DARK_SELECTOR_RE.test(part.trim()))) continue;
-    for (const decl of block[2]!.matchAll(CSS_DECLARATION_RE)) {
-      const value = decl[2]!.trim();
-      if (value === "" || /^var\s*\(/.test(value)) continue;
-      vars[decl[1]!.slice(2)] = value;
-    }
-  }
-  const names = Object.keys(vars);
+  const sheet = parseStylesheetThemeDeclarations(css);
+  const effective = new Map<string, string>([...sheet.root, ...sheet.dark]);
+  const candidateNames = [...sheet.dark.keys(), ...effective.keys()];
   const colors: Record<string, string> = {};
   for (const role of [...SEMANTIC_SURFACES, ...SEMANTIC_TEXT_ROLES, "accent", ...SEMANTIC_STATUS_ROLES]) {
-    const key = names.find((name) => name === role || name.endsWith(`-${role}`));
-    if (key !== undefined) colors[role] = vars[key]!;
+    const key = candidateNames.find((name) => name === role || name.endsWith(`-${role}`));
+    if (key === undefined) continue;
+    colors[role] = resolveStylesheetVar(key, effective) ?? effective.get(key) ?? "";
   }
   return colors;
 }
@@ -1026,17 +1030,18 @@ export function checkDesignContrast(
   generatedStylesheetCss?: string,
 ): ContrastCheckResult {
   const measurements: ContrastMeasurement[] = [];
+  const skipped: ContrastSkip[] = [];
   const lightFm = parseDesignFrontmatter(lightText);
   if (lightFm !== null) {
-    measureContrastPairsForTheme("light", lightFm.colors, lightFm.components, measurements);
+    measureContrastPairsForTheme("light", lightFm.colors, lightFm.components, measurements, skipped);
   }
   if (darkText !== undefined) {
     const darkFm = parseDesignFrontmatter(darkText);
     if (darkFm !== null) {
-      measureContrastPairsForTheme("dark", darkFm.colors, darkFm.components, measurements);
+      measureContrastPairsForTheme("dark", darkFm.colors, darkFm.components, measurements, skipped);
     }
   } else if (generatedStylesheetCss !== undefined) {
-    measureContrastPairsForTheme("dark", darkThemeColorsFromStylesheet(generatedStylesheetCss), {}, measurements);
+    measureContrastPairsForTheme("dark", darkThemeColorsFromStylesheet(generatedStylesheetCss), {}, measurements, skipped);
   }
   if (fixture !== undefined) {
     const alreadyMeasured = new Set(
@@ -1058,7 +1063,10 @@ export function checkDesignContrast(
           const key = `${theme}\0nontext\0${fill}\0${backdrop}\0${fgVal}\0${bgVal}`;
           if (alreadyMeasured.has(key)) continue;
           const ratio = wcagContrastRatio(fgVal, bgVal);
-          if (ratio === null) continue;
+          if (ratio === null) {
+            skipped.push({ theme, kind: "nontext", foreground: fill, background: backdrop, foregroundValue: fgVal, backgroundValue: bgVal, reason: "color value could not be parsed for WCAG contrast" });
+            continue;
+          }
           measurements.push({ theme, kind: "nontext", foreground: fill, background: backdrop, foregroundValue: fgVal, backgroundValue: bgVal, ratio, minRatio: NONTEXT_CONTRAST_MIN, ok: ratio >= NONTEXT_CONTRAST_MIN });
         }
       }
@@ -1066,6 +1074,16 @@ export function checkDesignContrast(
   }
 
   const violations: ValidationResult[] = [];
+  for (const s of skipped) {
+    violations.push(
+      violation(
+        "medium",
+        "design-md.contrast.unresolved",
+        `${s.theme} ${s.foreground} (${s.foregroundValue}) on ${s.background} (${s.backgroundValue}) could not be measured: ${s.reason}`,
+        "declare concrete opaque colors or resolvable var(...) aliases for both foreground and background tokens",
+      ),
+    );
+  }
   for (const m of measurements) {
     if (m.ok) continue;
     const code = m.kind === "text" ? "design-md.contrast.text-aa" : "design-md.contrast.nontext-aa";
@@ -1078,7 +1096,7 @@ export function checkDesignContrast(
       ),
     );
   }
-  return { ok: violations.length === 0, measurements, violations };
+  return { ok: violations.length === 0, measurements, skipped, violations };
 }
 
 // see skills/mstar-design-md/references/enforcement-checks.md - 4. Single-Source Guard (primitiveGlobs full-repo + consumer diff-base ratchet)

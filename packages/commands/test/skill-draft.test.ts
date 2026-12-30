@@ -778,6 +778,27 @@ describe("skill-draft.promote", () => {
     expect(existsSync(path.join(repo, ".agents", "knowledge", "build-errors"))).toBe(false);
   });
 
+  test("rejects an illegal severity from draft metadata or --severity", async () => {
+    const draftDir = path.join(tempRoot, "drafts", "bad-severity");
+    writeText(
+      path.join(draftDir, "SKILL.md"),
+      draftWith(["Load Order", "Workflow", "Decision Rules", "Evidence", "References"])
+        .replace("name: handcrafted-draft", "name: bad-severity")
+        .replace("\n---\n\n# Handcrafted Draft", "\nseverity: warning\n---\n\n# Handcrafted Draft"),
+    );
+    for (const input of [
+      { draft: draftDir, to: "knowledge" },
+      { draft: draftDir, to: "knowledge", severity: "warning" },
+    ]) {
+      const refused = refusalOf(await executeCommand("skill-draft.promote", input, context()));
+      expect(refused.code).toBe("skill-draft.knowledge-path-invalid");
+      const recovery = String(refused.details?.recovery ?? "");
+      expect(recovery).toContain("mstar skill-draft promote");
+      expect(recovery).toContain("--severity");
+    }
+    expect(existsSync(path.join(repo, ".agents", "knowledge", "best-practices", "bad-severity.md"))).toBe(false);
+  });
+
   test("refuses lint-failing, budget-failing, invalid and symlinked drafts before touching the target", async () => {
     const headings = ["Load Order", "Workflow", "Decision Rules", "Evidence", "References"];
 

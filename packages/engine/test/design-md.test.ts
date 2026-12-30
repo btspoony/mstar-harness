@@ -661,4 +661,51 @@ describe("semantic role token completeness and contrast", () => {
     expect(low.ok).toBe(false);
     expect(low.violations.some((v) => v.code === "design-md.contrast.text-aa")).toBe(true);
   });
+
+  test("separates dark existence from parity and detects padding-only dark blocks", () => {
+    const paddingOnly = completenessLevel(SEMANTIC_FM, undefined, { generatedStylesheetCss: '[data-ms-theme="dark"] { --ms-padding: 4px; }\n' });
+    expect(paddingOnly.items.find((item) => item.id === "dark-exists")?.ok).toBe(true);
+    expect(paddingOnly.items.find((item) => item.id === "dark-parity")?.ok).toBe(false);
+
+    const partial = completenessLevel(SEMANTIC_FM, undefined, { generatedStylesheetCss: '[data-ms-theme="dark"] { --ms-text-primary: #e7eaee; }\n' });
+    expect(partial.items.find((item) => item.id === "dark-exists")?.ok).toBe(true);
+    expect(partial.items.find((item) => item.id === "dark-parity")?.ok).toBe(false);
+
+    const dotDark = completenessLevel(SEMANTIC_FM, undefined, {
+      generatedStylesheetCss: `.dark {${SEMANTIC_DARK_CSS.slice(SEMANTIC_DARK_CSS.indexOf("{") + 1)}`,
+    });
+    expect(dotDark.items.find((item) => item.id === "dark-exists")?.ok).toBe(true);
+    expect(dotDark.items.find((item) => item.id === "dark-parity")?.ok).toBe(true);
+  });
+
+  test("resolves root inheritance and var aliases and reports unresolved contrast pairs", () => {
+    const inherited = checkDesignContrast(
+      SEMANTIC_FM,
+      undefined,
+      undefined,
+      ':root { --ms-bg-surface: #ffffff; }\n[data-ms-theme="dark"] { --ms-text-primary: #ffffff; }\n',
+    );
+    expect(inherited.ok).toBe(false);
+    expect(inherited.measurements.some((m) => m.theme === "dark" && m.foreground === "text-primary" && m.background === "bg-surface" && !m.ok)).toBe(true);
+    expect(inherited.violations.some((v) => v.code === "design-md.contrast.text-aa")).toBe(true);
+
+    const aliased = checkDesignContrast(
+      SEMANTIC_FM,
+      undefined,
+      undefined,
+      ':root { --ms-white: #ffffff; --ms-bg-surface: var(--ms-white); }\n[data-ms-theme="dark"] { --ms-text-primary: var(--ms-white); }\n',
+    );
+    expect(aliased.ok).toBe(false);
+    expect(aliased.measurements.some((m) => m.theme === "dark" && m.foreground === "text-primary" && m.foregroundValue === "#ffffff" && m.backgroundValue === "#ffffff" && !m.ok)).toBe(true);
+
+    const unresolved = checkDesignContrast(
+      SEMANTIC_FM,
+      undefined,
+      undefined,
+      ':root { --ms-bg-surface: var(--ms-missing); }\n[data-ms-theme="dark"] { --ms-text-primary: #ffffff; }\n',
+    );
+    expect(unresolved.ok).toBe(false);
+    expect(unresolved.skipped.length).toBeGreaterThan(0);
+    expect(unresolved.violations.some((v) => v.code === "design-md.contrast.unresolved")).toBe(true);
+  });
 });
