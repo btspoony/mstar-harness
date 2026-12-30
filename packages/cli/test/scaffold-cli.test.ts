@@ -109,6 +109,9 @@ describe("mstar harness init — one-shot harness bootstrap", () => {
       const agentsText = readFileSync(join(root, ".agents", "AGENTS.md"), "utf8");
       expect(agentsText).not.toContain("status.json");
       expect(agentsText).not.toContain("@project-manager");
+      expect(agentsText).toContain("{RUNS_DIR}");
+      expect(agentsText).toContain("{DECISIONS_DIR}");
+      expect(agentsText).not.toContain("{WORKFLOW_DIR}");
       for (const dir of ["knowledge", "specs"]) expect(existsSync(join(root, ".agents", dir))).toBe(true);
       const adrDir = join(root, ".agents", "adr");
       expect(existsSync(join(adrDir, "README.md"))).toBe(true);
@@ -354,6 +357,25 @@ describe("mstar harness init — one-shot harness bootstrap", () => {
       });
       expect(check.exitCode).toBe(0);
       expect(check.stdout.toString()).toContain(".mstar/");
+    });
+  });
+
+  test("help drops retired store init; --decisions writes decisions_dir; --refresh-skills updates stale static skills", () => {
+    withRoot((root) => {
+      const help = runCli(["harness", "init", "--help"], { cwd: root });
+      expect(help.exitCode, help.stdout + help.stderr).toBe(0);
+      expect(help.stdout).not.toContain("store init");
+      expect(help.stdout).toContain("mstar harness sync-agents --apply");
+      expect(help.stdout).toContain("mstar setup --check");
+      expect(help.stdout).toContain("--refresh-skills");
+      mkdirSync(join(root, ".agents", "skills", "corpus-discovery"), { recursive: true });
+      writeFileSync(join(root, ".agents", "skills", "corpus-discovery", "SKILL.md"), "# stale corpus skill\n", "utf8");
+      const result = runScaffold([root, "--decisions", "--refresh-skills"]);
+      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+      expect(readFileSync(join(root, ".mstarc"), "utf8")).toContain("decisions_dir=.agents/decisions");
+      const refreshed = readFileSync(join(root, ".agents", "skills", "corpus-discovery", "SKILL.md"), "utf8");
+      expect(refreshed).not.toContain("# stale corpus skill");
+      expect(refreshed).toContain("project-decision/SKILL.md");
     });
   });
 

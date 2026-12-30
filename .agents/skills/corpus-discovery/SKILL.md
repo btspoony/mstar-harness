@@ -29,7 +29,8 @@ Without a declaration, take the first existing non-empty directory in each chain
 
 ## 2. Recall narrowly before editing (max 2 lookups)
 
-- Before editing a non-trivial module, run at most 2 targeted `rg` / file-read lookups against `knowledge_dir` and `specs_dir` for matching pitfalls, constraints, or prior failures.
+- Before editing a non-trivial module, run at most 2 targeted `rg` / file-read lookups across `knowledge_dir`, `specs_dir`, and `adr_dir` (when changing architecture or contracts) for matching pitfalls, constraints, prior decisions, or failures.
+- Before UI edits, read `DESIGN.md` at the repository root and `.agents/skills/design-system/SKILL.md` when present.
 - For Q&A: "how does X work?" -> specs; "why X over Y?" -> ADR; "known pitfall or pattern?" -> knowledge; "<term>?" -> `CONCEPTS.md`.
 - Search names first: `rg -l --glob '*.md' '<topic>' <root>`, then read only the matching file (`rg -n '^#+ ' <file>` for long docs).
 - If checkout history is needed: `git log --oneline -- <root>` or `git grep <pattern> -- <root>`.

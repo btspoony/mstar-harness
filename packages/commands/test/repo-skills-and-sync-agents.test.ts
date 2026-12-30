@@ -105,6 +105,11 @@ describe("CORPUS_DISCOVERY_SKILL active pre-edit recall", () => {
     expect(content).toMatch(/pitfall|lesson|spec/i);
     expect(content).toContain("project-decision/SKILL.md");
     expect(content).toContain("{DECISIONS_DIR}");
+    expect(content).toContain("knowledge_dir");
+    expect(content).toContain("specs_dir");
+    expect(content).toContain("adr_dir");
+    expect(content).toContain("DESIGN.md");
+    expect(content).toContain(".agents/skills/design-system/SKILL.md");
     expect(content).toMatch(/\b2\b/);
     expect(content).not.toMatch(/\bmstar\s+[a-z-]+/);
     expect(content).not.toContain("store.db");
@@ -683,5 +688,72 @@ describe("opt-in decisions corpus (harness.init --decisions + lint --type decisi
     const skills = (lintClean.data as { skills?: string[] }).skills ?? [];
     expect(skills).toContain("project-decision");
     expect(skills).toContain("corpus-discovery");
+  });
+
+  test("--decisions writes decisions_dir into .mstarc and adds it on rerun when missing", async () => {
+    const freshRepo = makeTempRepo("mstar-decisions-mstarc-fresh-");
+    writeFile(freshRepo, "README.md", "# Fresh\n");
+    commitAll(freshRepo, "init");
+    const freshInit = await executeCommand("harness.init", { path: freshRepo, decisions: true }, makeContext(freshRepo));
+    expect(freshInit.exitCode).toBe(0);
+    expect(fs.readFileSync(path.join(freshRepo, ".mstarc"), "utf8")).toContain("decisions_dir=.agents/decisions");
+
+    const legacyRepo = makeTempRepo("mstar-decisions-mstarc-legacy-");
+    writeFile(legacyRepo, "README.md", "# Legacy\n");
+    writeFile(legacyRepo, ".mstarc", "[config]\nknowledge_dir=.agents/knowledge\nnotes_dir=local-notes\n");
+    commitAll(legacyRepo, "init");
+    const plainInit = await executeCommand("harness.init", { path: legacyRepo }, makeContext(legacyRepo));
+    expect(plainInit.exitCode).toBe(0);
+    expect(fs.readFileSync(path.join(legacyRepo, ".mstarc"), "utf8")).not.toContain("decisions_dir=");
+    const rerun = await executeCommand("harness.init", { path: legacyRepo, decisions: true }, makeContext(legacyRepo));
+    expect(rerun.exitCode).toBe(0);
+    const config = fs.readFileSync(path.join(legacyRepo, ".mstarc"), "utf8");
+    expect(config).toContain("decisions_dir=.agents/decisions");
+    expect(config).toContain("knowledge_dir=.agents/knowledge");
+    expect(config).toContain("notes_dir=local-notes");
+  });
+
+  test("--refresh-skills updates stale static skills while default init keeps existing content", async () => {
+    const repo = makeTempRepo("mstar-refresh-skills-");
+    writeFile(repo, "README.md", "# Refresh\n");
+    writeFile(repo, ".agents/skills/corpus-discovery/SKILL.md", "---\nname: corpus-discovery\ndescription: stale\n---\n\n# stale\n");
+    commitAll(repo, "init");
+    const plain = await executeCommand("harness.init", { path: repo }, makeContext(repo));
+    expect(plain.exitCode).toBe(0);
+    expect(fs.readFileSync(path.join(repo, ".agents/skills/corpus-discovery/SKILL.md"), "utf8")).toContain("# stale");
+    const refreshed = await executeCommand("harness.init", { path: repo, refreshSkills: true }, makeContext(repo));
+    expect(refreshed.exitCode).toBe(0);
+    const content = fs.readFileSync(path.join(repo, ".agents/skills/corpus-discovery/SKILL.md"), "utf8");
+    expect(content).not.toContain("# stale");
+    expect(content).toContain("project-decision/SKILL.md");
+    expect(content).toContain("adr_dir");
+  });
+});
+
+describe("repo-local .agents/skills dogfood drift", () => {
+  const repoRoot = path.resolve(import.meta.dir, "../../..");
+
+  test("verify-mstar maps to live v7.0 paths and commands", () => {
+    const skill = fs.readFileSync(path.join(repoRoot, ".agents/skills/verify-mstar/SKILL.md"), "utf8");
+    const features = fs.readFileSync(path.join(repoRoot, ".agents/skills/verify-mstar/features/README.md"), "utf8");
+    for (const text of [skill, features]) {
+      expect(text).not.toContain("domains/workflow");
+      expect(text).not.toContain("store init");
+      expect(text).not.toContain("plan run");
+    }
+    expect(features).toContain("packages/engine/src/domains/run/");
+    expect(skill).toContain("mstar run");
+    expect(skill).toContain("mstar verify");
+    expect(skill).toContain("mstar store upgrade");
+  });
+
+  test("corpus-discovery Step 2 covers knowledge/specs/adr and DESIGN.md design guidance", () => {
+    const content = fs.readFileSync(path.join(repoRoot, ".agents/skills/corpus-discovery/SKILL.md"), "utf8");
+    const step2 = content.slice(content.indexOf("## 2."), content.indexOf("## 3."));
+    expect(step2).toContain("knowledge_dir");
+    expect(step2).toContain("specs_dir");
+    expect(step2).toContain("adr_dir");
+    expect(step2).toContain("DESIGN.md");
+    expect(step2).toContain(".agents/skills/design-system/SKILL.md");
   });
 });

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { checkoutRootOrFailure, mainWorktreeRoot } from "../kernel/git-probe.js";
-import { findMstarc, MSTARC_FILE } from "../kernel/mstarc.js";
+import { findMstarc, loadMstarc, MSTARC_FILE } from "../kernel/mstarc.js";
 import {
   findSymlinkOnPath,
   mstarcDirOverride,
@@ -17,7 +17,10 @@ const SCAFFOLD_DIRS = ["plans", "iterations", "sdd", "reviews"] as const;
  * Initialize harness directories, the tracked result corpora and the local
  * notes directory without creating an execution-status file.
  */
-export async function scaffoldHarness(root: string, options: ScaffoldOptions = {}): Promise<string> {
+export async function scaffoldHarness(
+  root: string,
+  options: ScaffoldOptions & { refreshSkills?: boolean } = {},
+): Promise<string> {
   const { harnessDir, notesDir } = resolveScaffoldDirs(root, options);
   const harness = resolve(harnessDir);
   const checkout = checkoutRootOrFailure(resolve(root));
@@ -29,6 +32,7 @@ export async function scaffoldHarness(root: string, options: ScaffoldOptions = {
   const specsDir = mstarcDirOverride(harness, "specsDir") ?? join(repoRoot, ".agents", "specs");
   const adrDir = mstarcDirOverride(harness, "adrDir") ?? join(repoRoot, ".agents", "adr");
   const decisions = options.decisions === true;
+  const refreshSkills = options.refreshSkills === true;
   const decisionsDir = decisions ? resolveDecisionsDir(harness, { create: false, repoRoot }) : null;
   const corpusSymlinkCode = decisions
     ? "decisions.init.symlink-refused"
@@ -41,17 +45,17 @@ export async function scaffoldHarness(root: string, options: ScaffoldOptions = {
   if (hasDesignSystemSurface(repoRoot)) {
     assertNoRepoSkillSymlinks(repoRoot, "design-system", "design-md.init-skill.symlink-refused");
   }
-  writeBootstrapMstarc(repoRoot, { knowledge: knowledgeDir, specs: specsDir, adr: adrDir });
+  writeBootstrapMstarc(repoRoot, { knowledge: knowledgeDir, specs: specsDir, adr: adrDir }, decisionsDir);
   for (const dir of SCAFFOLD_DIRS) mkdirSync(join(harness, dir), { recursive: true });
   mkdirSync(notesDir, { recursive: true });
   for (const dir of [knowledgeDir, specsDir, adrDir]) mkdirSync(dir, { recursive: true });
   seedAdrTree(adrDir);
-  seedCorpusDiscoverySkill(repoRoot, corpusSymlinkCode);
+  seedCorpusDiscoverySkill(repoRoot, corpusSymlinkCode, refreshSkills);
   if (hasDesignSystemSurface(repoRoot)) {
-    seedDesignSystemSkill(repoRoot);
+    seedDesignSystemSkill(repoRoot, { force: refreshSkills });
   }
   if (decisionsDir !== null) {
-    seedProjectDecisionSkill(repoRoot);
+    seedProjectDecisionSkill(repoRoot, { force: refreshSkills });
     seedDecisionsCorpus(decisionsDir, resolveSyncCommit(repoRoot));
   }
   return harnessDir;
@@ -770,16 +774,37 @@ export function refreshAgentsRepoSkillsIndex(repoRoot: string): RefreshAgentsInd
 function writeBootstrapMstarc(
   root: string,
   corpus: { knowledge: string; specs: string; adr: string },
+  decisionsDir: string | null,
 ): void {
-  if (findMstarc(root, root) !== null) return;
+  const file = join(root, MSTARC_FILE);
+  if (findMstarc(root, root) !== null) {
+    if (decisionsDir === null) return;
+    const loaded = loadMstarc(root, root, { ignoreLanguage: true });
+    if (loaded === null || loaded.config.decisionsDir !== undefined) return;
+    try {
+      if (!lstatSync(file).isFile()) return;
+    } catch {
+      return;
+    }
+    const current = readFileSync(file, "utf8");
+    const eol = current.includes("\r\n") ? "\r\n" : "\n";
+    const line = `decisions_dir=${relative(root, decisionsDir)}`;
+    const configHeader = /^\[config\][ \t]*(\r?\n|$)/m;
+    const next = configHeader.test(current)
+      ? current.replace(configHeader, (match) => (match.endsWith("\n") ? `${match}${line}${eol}` : `${match}${eol}${line}${eol}`))
+      : `${current}${current === "" || current.endsWith("\n") ? "" : eol}[config]${eol}${line}${eol}`;
+    writeFileSync(file, next, "utf8");
+    return;
+  }
   const content =
     "; Morning Star harness layout for this repository.\n" +
     "; The harness root is fixed at .mstar/ \u2014 only the tracked corpus layout is declared.\n" +
     "[config]\n" +
     `knowledge_dir=${relative(root, corpus.knowledge)}\n` +
     `specs_dir=${relative(root, corpus.specs)}\n` +
-    `adr_dir=${relative(root, corpus.adr)}\n`;
-  writeIfAbsent(join(root, MSTARC_FILE), content);
+    `adr_dir=${relative(root, corpus.adr)}\n` +
+    (decisionsDir === null ? "" : `decisions_dir=${relative(root, decisionsDir)}\n`);
+  writeIfAbsent(file, content);
 }
 
 function seedAdrTree(adrDir: string): void {
@@ -797,10 +822,16 @@ function writeIfAbsent(file: string, content: string): void {
 function seedCorpusDiscoverySkill(
   repoRoot: string,
   symlinkRefusalCode: string = "harness.init-skill.symlink-refused",
+  refresh = false,
 ): void {
   const { dir, target } = assertNoRepoSkillSymlinks(repoRoot, "corpus-discovery", symlinkRefusalCode);
   mkdirSync(dir, { recursive: true });
-  writeIfAbsent(target, CORPUS_DISCOVERY_SKILL);
+  if (!refresh) {
+    writeIfAbsent(target, CORPUS_DISCOVERY_SKILL);
+    return;
+  }
+  if (existsSync(target) && readFileSync(target, "utf8") === CORPUS_DISCOVERY_SKILL) return;
+  writeFileSync(target, CORPUS_DISCOVERY_SKILL, "utf8");
 }
 
 const CORPUS_DISCOVERY_SKILL = `---
@@ -834,7 +865,8 @@ Without a declaration, take the first existing non-empty directory in each chain
 
 ## 2. Recall narrowly before editing (max 2 lookups)
 
-- Before editing a non-trivial module, run at most 2 targeted \`rg\` / file-read lookups against \`knowledge_dir\` and \`specs_dir\` for matching pitfalls, constraints, or prior failures.
+- Before editing a non-trivial module, run at most 2 targeted \`rg\` / file-read lookups across \`knowledge_dir\`, \`specs_dir\`, and \`adr_dir\` (when changing architecture or contracts) for matching pitfalls, constraints, prior decisions, or failures.
+- Before UI edits, read \`DESIGN.md\` at the repository root and \`.agents/skills/design-system/SKILL.md\` when present.
 - For Q&A: "how does X work?" -> specs; "why X over Y?" -> ADR; "known pitfall or pattern?" -> knowledge; "<term>?" -> \`CONCEPTS.md\`.
 - Search names first: \`rg -l --glob '*.md' '<topic>' <root>\`, then read only the matching file (\`rg -n '^#+ ' <file>\` for long docs).
 - If checkout history is needed: \`git log --oneline -- <root>\` or \`git grep <pattern> -- <root>\`.

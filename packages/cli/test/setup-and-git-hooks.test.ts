@@ -1664,6 +1664,8 @@ describe("mstar setup", () => {
       for (const entry of missing) expect(entry.nextStep).toBeTruthy();
       expect(checkById(firstReport, "git-root").status).toBe("pass");
       expect(checkById(firstReport, "mstarc").status).toBe("missing");
+      expect(checkById(firstReport, "mstarc").nextStep).toContain("mstar harness init");
+      expect(checkById(firstReport, "mstarc").nextStep).not.toContain("mstar init --target");
       expect(checkById(firstReport, "gitignore-mstar").status).toBe("missing");
       expect(existsSync(join(fixture.repo, ".mstar", "hooks", "pre-commit"))).toBe(false);
       expect(localHooksPath(fixture.repo, fixture.env)).toBeNull();
