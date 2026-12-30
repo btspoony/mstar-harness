@@ -230,7 +230,7 @@ function failure(id: string, error: unknown, context: InvocationContext): Comman
     message,
     details: facts.details,
     recovery: facts.code === "coordination.steering-unresolved"
-      ? "Record post-failure evidence with `mstar verify record --run <id> [--plan <plan-id>] --cp <CPk> --verdict <on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing>`, then resolve each open Steering Memo with `mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>`, or record an owner decision with `mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action>`."
+      ? "Record post-failure evidence with `mstar verify record --run=<id> --cp <CPk> --verdict \"on-track\"`, then resolve each open Steering Memo with `mstar verify resolve-memo --run=<id> --memo <memo-id> --disposition fixed-and-reverified`, or record an owner decision with `mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action>`."
       : "Inspect the ledger with `mstar schema --command run.status`, then retry the corrected command.",
   });
 }

@@ -275,10 +275,24 @@ const RECOVERY_ARGV: Readonly<Partial<Record<RecoveryIntent, (context: Context) 
     argv: [withHarness(withPlan(["mstar", "verify", "status", "--run", text(details?.run_id, "<run-id>")], details), details)],
     prose: "Inspect recorded attempts, then retry mstar verify record with a fresh --attempt-id or omit --attempt-id to auto-allocate the next sequence id.",
   }),
-  "verify.resolve-memo-retry": ({ details }) => ({
-    argv: [withHarness(withPlan(["mstar", "verify", "resolve-memo", "--run", text(details?.run_id, "<run-id>"), "--memo", text(details?.memo_id, "<memo-id>"), "--disposition", "fixed-and-reverified", "--reason", "<text>"], details), details)],
-    prose: "For fixed-and-reverified, either record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>) or pass a non-empty --reason <text>; then retry resolving the Steering Memo.",
-  }),
+  "verify.resolve-memo-retry": ({ details }) => {
+    const runId = text(details?.run_id, "<run-id>");
+    const memoId = text(details?.memo_id, "<memo-id>");
+    const record = withHarness(
+      withPlan(["mstar", "verify", "record", "--run", runId, "--cp", text(details?.cp, "<CPk>"), "--verdict", "on-track"], details),
+      details,
+    );
+    const resolve = withHarness(
+      withPlan(["mstar", "verify", "resolve-memo", "--run", runId, "--memo", memoId, "--disposition", "fixed-and-reverified"], details),
+      details,
+    );
+    return {
+      argv: [record, resolve],
+      prose:
+        "For fixed-and-reverified, record a post-failure on-track attempt for the same CP (or pass --recovery-attempt <attempt-id>), then resolve the Steering Memo. " +
+        "For owner-waived, pass a non-empty --reason <text> and record a matching active Owner decision receipt via mstar view decide (owner-decisions.md) or --owner-waiver-receipt <OD-NNN|dec-...> first.",
+    };
+  },
 };
 
 function text(value: unknown, fallback: string): string {

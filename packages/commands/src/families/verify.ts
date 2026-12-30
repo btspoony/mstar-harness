@@ -179,6 +179,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     disposition: z.enum(MEMO_DISPOSITIONS),
     recoveryAttempt: nonBlank.optional(),
     reason: z.string().optional(),
+    ownerWaiverReceipt: nonBlank.optional(),
+    ownerDecisionFile: absolutePath.optional(),
     lang: z.enum(PROCESS_LANGUAGES).optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
@@ -359,7 +361,7 @@ function failed(
               : error.code === "verify.memo-already-resolved"
                 ? "Inspect the resolved memo with mstar verify status --run <id> [--plan <plan-id>]; resolved memos are immutable, so record a new attempt with mstar verify record --run <id> [--plan <plan-id>] --cp <CPk> --verdict <verdict> if verification changed."
                 : error.code === "verify.recovery-invalid"
-                  ? "For fixed-and-reverified, either record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>) or pass a non-empty --reason <text>; then retry mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
+                  ? "For fixed-and-reverified, record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>), then retry mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition fixed-and-reverified; for owner-waived, pass a non-empty --reason <text> and record a matching active Owner decision receipt via mstar view decide (owner-decisions.md) or --owner-waiver-receipt <OD-NNN|dec-...> first."
                   : id === "verify.init"
                     ? "Correct the inputs and rerun mstar verify init --run <id> --plan <plan-id>."
                     : id === "verify.packet"
@@ -514,6 +516,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         disposition: data.disposition as MemoDisposition,
         ...(data.recoveryAttempt === undefined ? {} : { recoveryAttemptId: data.recoveryAttempt }),
         ...(data.reason === undefined ? {} : { reason: data.reason }),
+        ...(data.ownerWaiverReceipt === undefined ? {} : { ownerWaiverReceipt: data.ownerWaiverReceipt.trim() }),
+        ...(data.ownerDecisionFile === undefined ? {} : { ownerDecisionFile: data.ownerDecisionFile }),
         ...(data.lang === undefined ? {} : { lang: data.lang }),
       }));
     }
@@ -773,7 +777,9 @@ const contract: Record<VerifyVerb, {
       { key: "memo", flags: "--memo <memo-id>", required: true, help: "Open Steering Memo id to resolve." },
       { key: "disposition", flags: "--disposition <fixed-and-reverified|plan-reopened|owner-waived>", required: true, help: "Resolution disposition (fixed-and-reverified | plan-reopened | owner-waived)." },
       { key: "recoveryAttempt", flags: "--recovery-attempt <attempt-id>", required: false, help: "Optional for fixed-and-reverified; auto-binds latest post-failure on-track attempt for the same CP when omitted." },
-      { key: "reason", flags: "--reason <text>", required: false, help: "Recommended rationale for plan-reopened/owner-waived, or fallback note when fixed-and-reverified has no post-failure on-track attempt." },
+      { key: "reason", flags: "--reason <text>", required: false, help: "Required rationale for owner-waived; recommended rationale for plan-reopened." },
+      { key: "ownerWaiverReceipt", flags: "--owner-waiver-receipt <OD-NNN|dec-...>", required: false, help: "Active Owner decision receipt id bound to the memo for owner-waived; optional when an active owner-decisions.md receipt already matches." },
+      { key: "ownerDecisionFile", flags: "--owner-decision-file <abs-path>", required: false, help: "Owner decisions file (owner-decisions.md) used to verify the owner-waived receipt instead of scanning {HARNESS_DIR}/{notes,evidence}/**." },
       { key: "lang", flags: `--lang <${PROCESS_LANGUAGES.join("|")}>`, required: false, help: "Process language for generated verification artifacts (auto | zh | en)." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],

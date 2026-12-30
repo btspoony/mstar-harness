@@ -14,6 +14,7 @@ import {
 import { resolveRepoEnforcement } from "./harness-status.js";
 
 export const STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
+export const VERIFICATION_STATE_PROTECTED_CODE = "write.verification-state-protected";
 export type HostWriteGateDependencies = Readonly<Record<string, never>>;
 
 export type HostWriteGateTarget = Readonly<{
@@ -62,6 +63,41 @@ function storeDirectWriteMessage(targetPath: string): string {
     `hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ` +
     `mstar store upgrade or mstar store backup`
   );
+}
+
+function relativeHarnessPath(path: string, harnessDir: string | undefined): string | null {
+  const normalized = path.replaceAll("\\", "/");
+  if (harnessDir !== undefined && harnessDir.trim() !== "") {
+    const root = harnessDir.replaceAll("\\", "/").replace(/\/+$/, "");
+    if (normalized === root) return "";
+    if (normalized.startsWith(`${root}/`)) return normalized.slice(root.length + 1);
+  }
+  const segments = normalized.split("/");
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    if (segments[index]!.toLowerCase() === ".mstar") return segments.slice(index + 1).join("/");
+  }
+  return null;
+}
+
+function protectedVerificationStateKind(relativePath: string): "evidence" | "ledger" | null {
+  if (relativePath === "") return null;
+  const segments = relativePath.split("/");
+  if (segments[0] === "runs" && segments.length === 3 && segments[2] === "ledger.json") return "ledger";
+  if (segments[0] !== "evidence" || segments.length < 3) return null;
+  const rest = segments.slice(1);
+  const last = rest[rest.length - 1]!;
+  if (last === "manifest.json" && (rest.length === 2 || rest.length === 3)) return "evidence";
+  const steeringIndex = rest.indexOf("steering");
+  if (steeringIndex >= 1 && steeringIndex <= 2 && rest.length === steeringIndex + 2 && last.toLowerCase().endsWith(".md")) {
+    return "evidence";
+  }
+  return null;
+}
+
+function protectedStateMessage(targetPath: string, kind: "evidence" | "ledger"): string {
+  return kind === "ledger"
+    ? `${targetPath} is the run ledger owned by mstar run \u2014 direct writes are refused. Update run state with mstar run init, mstar run track, mstar run land, or mstar run archive.`
+    : `${targetPath} is verification evidence state owned by mstar verify \u2014 direct writes are refused. Record attempts with mstar verify record, resolve Steering Memos with mstar verify resolve-memo, or record Owner decisions with mstar view decide.`;
 }
 
 function provisionalEdit(current: string, edit: HostWriteGateEdit | undefined): string | undefined {
@@ -125,6 +161,14 @@ export async function evaluateHostWriteGate(
     if (storeTarget !== null) {
       const message = storeDirectWriteMessage(storeTarget);
       return block(STORE_DIRECT_WRITE_CODE, message, [refusal(STORE_DIRECT_WRITE_CODE, message)], logs);
+    }
+
+    const protectedKind =
+      protectedVerificationStateKind(relativeHarnessPath(requested, input.harnessDir) ?? "") ??
+      (landed === requested ? null : protectedVerificationStateKind(relativeHarnessPath(landed, input.harnessDir) ?? ""));
+    if (protectedKind !== null) {
+      const message = protectedStateMessage(requested, protectedKind);
+      return block(VERIFICATION_STATE_PROTECTED_CODE, message, [refusal(VERIFICATION_STATE_PROTECTED_CODE, message)], logs);
     }
 
     const requestedDoc = classify(requested);

@@ -276,6 +276,8 @@ export type ResolveSteeringMemoInput = {
   disposition: MemoDisposition;
   recoveryAttemptId?: string;
   reason?: string;
+  ownerWaiverReceipt?: string;
+  ownerDecisionFile?: string;
   lang?: ProcessLanguage;
   userHome?: string;
   env?: Record<string, string | undefined>;
@@ -951,6 +953,96 @@ function activeOwnerReceiptMatches(
     }
     return false;
   });
+}
+
+function activeOwnerWaiverReceiptForMemo(args: {
+  files: readonly string[];
+  memoId: string;
+  receiptQuery: string | null;
+  bundleCandidates: ReadonlySet<string>;
+  prototypeRevision: string | null;
+}): OwnerDecisionReceipt | null {
+  const records = args.files.flatMap((file) => {
+    try {
+      return parseOwnerDecisionReceipts(readFileSync(file, "utf8"), file);
+    } catch {
+      return [];
+    }
+  });
+  const superseded = new Set(
+    records.map((record) => record.supersedes).filter((id): id is string => typeof id === "string" && id !== ""),
+  );
+  for (const record of records) {
+    if (superseded.has(record.decisionId)) continue;
+    if (WAIVER_ACTIONS[record.action.trim().toLowerCase()] !== true) continue;
+    if (args.receiptQuery !== null && record.receiptId !== args.receiptQuery && record.decisionId !== args.receiptQuery) continue;
+    const key = record.decisionKey.trim();
+    if (key !== `steering:${args.memoId}` && key !== args.memoId) continue;
+    const target = record.targetRevision.trim();
+    if (args.prototypeRevision !== null && args.prototypeRevision !== "" && target !== "" && target !== "N/A") {
+      const segments = target.split("+").map((segment) => segment.trim()).filter(Boolean);
+      const prototypeSegment = segments.length > 0 ? segments[segments.length - 1] : "";
+      if (target !== args.prototypeRevision && prototypeSegment !== args.prototypeRevision) continue;
+    }
+    const bundle = record.bundleId.trim();
+    if (bundle === "") continue;
+    for (const candidate of args.bundleCandidates) {
+      if (candidate === "" || candidate === "ad-hoc") continue;
+      if (bundle === candidate || bundle.endsWith(`:${candidate}`) || bundle.endsWith(`/${candidate}`)) return record;
+    }
+  }
+  return null;
+}
+
+function assertOwnerWaivedAttested(args: {
+  harnessRoot: string;
+  runId: string;
+  planId?: string;
+  memoId: string;
+  reason: string | null;
+  ownerWaiverReceipt: string | null;
+  ownerDecisionFile: string | null;
+  prototypeRevision: string | null;
+  bundleIds: readonly (string | null | undefined)[];
+}): void {
+  const ownerRecovery =
+    `Record a matching active Owner decision with mstar view decide (owner-decisions.md, decision_key steering:${args.memoId}, action owner-waive) ` +
+    `or pass --owner-waiver-receipt <OD-NNN|dec-...> for an existing receipt, then retry mstar verify resolve-memo --run ${args.runId} --memo ${args.memoId} --disposition owner-waived --reason "<why>"`;
+  const details: Record<string, unknown> = {
+    run_id: args.runId,
+    memo_id: args.memoId,
+    disposition: "owner-waived",
+    ...(args.planId === undefined ? {} : { plan_id: args.planId }),
+    recovery: ownerRecovery,
+  };
+  if (args.reason === null) {
+    throw new VerificationError("verify.recovery-invalid", `owner-waived requires a non-empty --reason <text>. ${ownerRecovery}`, details);
+  }
+  const files = [
+    ...new Set([
+      ...(args.ownerDecisionFile === null ? [] : [args.ownerDecisionFile]),
+      ...collectOwnerDecisionFiles(args.harnessRoot),
+    ]),
+  ];
+  const bundleCandidates = new Set<string>();
+  for (const id of args.bundleIds) {
+    if (typeof id === "string" && id.trim() !== "") bundleCandidates.add(id.trim());
+  }
+  for (const file of files) bundleCandidates.add(basename(dirname(file)));
+  const receipt = activeOwnerWaiverReceiptForMemo({
+    files,
+    memoId: args.memoId,
+    receiptQuery: args.ownerWaiverReceipt,
+    bundleCandidates,
+    prototypeRevision: args.prototypeRevision,
+  });
+  if (receipt === null) {
+    throw new VerificationError(
+      "verify.recovery-invalid",
+      `owner-waived requires a matching active Owner decision receipt bound to ${args.memoId}; none found in owner-decisions.md. ${ownerRecovery}`,
+      details,
+    );
+  }
 }
 
 function escapeHtml(value: string): string {
@@ -1671,8 +1763,8 @@ function formatMemoFile(
     isZh ? "\u4F7F\u7528\u4EE5\u4E0B\u547D\u4EE4\u5904\u7F6E\u6B64\u5907\u5FD8\u5F55\uFF1A" : "Resolve this memo using:",
     "",
     isZh
-      ? `- \`mstar verify resolve-memo --run <run-id>${planHint} --memo <memo-id> --disposition fixed-and-reverified\`\uFF08\u81EA\u52A8\u7ED1\u5B9A\u5931\u8D25\u540E\u540C\u4E00\u68C0\u67E5\u70B9\u7684\u6700\u65B0 on-track \u5C1D\u8BD5\uFF0C\u6216\u663E\u5F0F\u4F20\u5165 \`--recovery-attempt <attempt-id>\` / \`--reason <text>\`\uFF09`
-      : `- \`mstar verify resolve-memo --run <run-id>${planHint} --memo <memo-id> --disposition fixed-and-reverified\` (auto-binds latest post-failure on-track attempt, or pass \`--recovery-attempt <attempt-id>\` / \`--reason <text>\`)`,
+      ? `- \`mstar verify resolve-memo --run <run-id>${planHint} --memo <memo-id> --disposition fixed-and-reverified\`\uFF08\u81EA\u52A8\u7ED1\u5B9A\u5931\u8D25\u540E\u540C\u4E00\u68C0\u67E5\u70B9\u7684\u6700\u65B0 on-track \u5C1D\u8BD5\uFF0C\u6216\u663E\u5F0F\u4F20\u5165 \`--recovery-attempt <attempt-id>\`\uFF09`
+      : `- \`mstar verify resolve-memo --run <run-id>${planHint} --memo <memo-id> --disposition fixed-and-reverified\` (auto-binds latest post-failure on-track attempt, or pass \`--recovery-attempt <attempt-id>\`)`,
     `- \`mstar verify resolve-memo --run <run-id>${planHint} --memo <memo-id> --disposition plan-reopened --reason <reopen-record>\``,
     `- \`mstar verify resolve-memo --run <run-id>${planHint} --memo <memo-id> --disposition owner-waived --reason <owner-rationale>\``,
     "",
@@ -2049,7 +2141,7 @@ function missingCheckpointsFor(
     memos.some(
       (m) =>
         m.status === "resolved" &&
-        (m.disposition === "plan-reopened" || m.disposition === "owner-waived") &&
+        m.disposition === "owner-waived" &&
         (cpNormalized === null || normalizeCp(m.cp) === cpNormalized),
     );
 
@@ -2072,7 +2164,9 @@ function missingCheckpointsFor(
   const missing: string[] = [];
   for (const cp of declared) {
     const target = normalizeCp(cp);
-    const hasPass = attempts.some((a) => normalizeCp(a.cp) === target && a.verdict === "on-track");
+    const cpAttempts = attempts.filter((a) => normalizeCp(a.cp) === target);
+    const latest = cpAttempts[cpAttempts.length - 1];
+    const hasPass = latest !== undefined && latest.verdict === "on-track";
     if (!hasPass && !waivedWhole(target)) {
       missing.push(cp);
     }
@@ -3235,17 +3329,33 @@ function findLatestPostFailureRecovery(
   manifest: VerificationManifest,
   memo: VerificationMemo,
 ): VerificationAttempt | null {
+  const memoCp = memo.cp !== "unspecified" ? normalizeCp(memo.cp) : null;
   const failingIndex = memo.attempt_id !== ""
     ? manifest.attempts.findIndex((a) => a.attempt_id === memo.attempt_id)
     : -1;
-  for (let i = manifest.attempts.length - 1; i > failingIndex; i -= 1) {
+  let latestIndex = -1;
+  for (let i = manifest.attempts.length - 1; i >= 0; i -= 1) {
     const candidate = manifest.attempts[i]!;
-    if (candidate.verdict !== "on-track") continue;
-    if (memo.cp !== "unspecified" && normalizeCp(candidate.cp) !== normalizeCp(memo.cp)) continue;
-    if (candidate.cp_sha.trim() === "") continue;
-    return candidate;
+    if (memoCp !== null && normalizeCp(candidate.cp) !== memoCp) continue;
+    latestIndex = i;
+    break;
   }
-  return null;
+  if (latestIndex <= failingIndex) return null;
+  const latest = manifest.attempts[latestIndex]!;
+  if (latest.verdict !== "on-track") return null;
+  if (latest.cp_sha.trim() === "") return null;
+  return latest;
+}
+
+function recoveryRecordCommand(args: {
+  runId: string;
+  planId?: string;
+  cp: string;
+  includeObservationFlags: boolean;
+}): string {
+  const planFlag = args.planId !== undefined && args.planId !== "" && args.planId !== args.runId ? ` --plan ${args.planId}` : "";
+  const observationFlags = args.includeObservationFlags ? " --base-observation <abs-path> --cp-observation <abs-path>" : "";
+  return `mstar verify record --run ${args.runId}${planFlag} --cp ${args.cp} --verdict on-track${observationFlags}`;
 }
 
 /** Resolve an open Steering Memo while keeping the original failing attempt immutable. */
@@ -3260,6 +3370,14 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
       { disposition: input.disposition },
     );
   }
+  const requestedOwnerWaiverReceipt = input.ownerWaiverReceipt?.trim() || null;
+  if (input.ownerWaiverReceipt !== undefined && requestedOwnerWaiverReceipt === null) {
+    throw new VerificationError("verify.invalid-input", "ownerWaiverReceipt must be a non-empty receipt id.", {
+      field: "ownerWaiverReceipt",
+    });
+  }
+  const ownerDecisionFile = input.ownerDecisionFile?.trim() ? resolve(input.ownerDecisionFile.trim()) : null;
+  if (ownerDecisionFile !== null) ensureReadableFile(ownerDecisionFile, "ownerDecisionFile");
 
   return withManifestLock(paths, () => {
     const requestedRecoveryAttemptId = input.recoveryAttemptId?.trim() || null;
@@ -3308,21 +3426,36 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
       }
 
       if (input.disposition === "fixed-and-reverified") {
-        if (requestedRecoveryAttemptId !== null) {
-          throw new VerificationError(
-            "verify.recovery-invalid",
-            "fixed-and-reverified with --recovery-attempt requires a verification manifest. Initialize verification with mstar verify init --run <run-id> --plan <plan-id> and record an on-track attempt, or omit --recovery-attempt and pass --reason <text>.",
-            { memo_id: memo.memo_id, disposition: input.disposition },
-          );
-        }
-        if (requestedReason === null) {
-          throw new VerificationError(
-            "verify.recovery-invalid",
-            "fixed-and-reverified requires either a post-failure on-track attempt in the manifest or a non-empty --reason <text>.",
-            { memo_id: memo.memo_id, disposition: input.disposition },
-          );
-        }
-        warnings.push("No verification manifest found; resolved disk-only memo as fixed-and-reverified using supplied --reason.");
+        const recoveryCommand = recoveryRecordCommand({
+          runId: input.runId,
+          ...(input.planId === undefined ? {} : { planId: input.planId }),
+          cp: memo.cp !== "unspecified" && memo.cp.trim() !== "" ? memo.cp : "<CPk>",
+          includeObservationFlags: false,
+        });
+        throw new VerificationError(
+          "verify.recovery-invalid",
+          `fixed-and-reverified requires a post-failure on-track attempt for the same CP from a verification manifest; no manifest exists for run ${input.runId}. Record one with \`${recoveryCommand}\`, then retry mstar verify resolve-memo --run ${input.runId} --memo ${memo.memo_id} --disposition fixed-and-reverified.`,
+          {
+            run_id: input.runId,
+            memo_id: memo.memo_id,
+            disposition: input.disposition,
+            ...(input.planId === undefined ? {} : { plan_id: input.planId }),
+            recovery: recoveryCommand,
+          },
+        );
+      }
+      if (input.disposition === "owner-waived") {
+        assertOwnerWaivedAttested({
+          harnessRoot: input.harnessRoot,
+          runId: input.runId,
+          ...(input.planId === undefined ? {} : { planId: input.planId }),
+          memoId: memo.memo_id,
+          reason: requestedReason,
+          ownerWaiverReceipt: requestedOwnerWaiverReceipt,
+          ownerDecisionFile,
+          prototypeRevision: null,
+          bundleIds: [input.planId, input.runId],
+        });
       } else if (requestedReason === null) {
         warnings.push(`No --reason supplied for ${input.disposition}; recorded default note.`);
       }
@@ -3394,35 +3527,54 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
     let recoveryNote: string | null = requestedReason;
 
     if (input.disposition === "fixed-and-reverified") {
+      const recoveryPlanIdRaw = (input.planId ?? manifest.plan_id).trim();
+      const recoveryPlanId =
+        recoveryPlanIdRaw !== "" && recoveryPlanIdRaw !== "ad-hoc" && recoveryPlanIdRaw !== input.runId
+          ? recoveryPlanIdRaw
+          : undefined;
+      const recoveryCommand = recoveryRecordCommand({
+        runId: input.runId,
+        ...(recoveryPlanId === undefined ? {} : { planId: recoveryPlanId }),
+        cp: memo.cp !== "unspecified" && memo.cp.trim() !== "" ? memo.cp : "<CPk>",
+        includeObservationFlags: manifest.verification_cadence === "async-sidecar" || memo.cp === "sidecar",
+      });
+      const recoveryDetails = {
+        run_id: input.runId,
+        memo_id: memo.memo_id,
+        ...(recoveryPlanId === undefined ? {} : { plan_id: recoveryPlanId }),
+        cp: memo.cp,
+        disposition: input.disposition,
+        recovery: recoveryCommand,
+      };
       if (requestedRecoveryAttemptId !== null) {
         const recoveryIndex = manifest.attempts.findIndex((a) => a.attempt_id === requestedRecoveryAttemptId);
         const recovery = recoveryIndex === -1 ? undefined : manifest.attempts[recoveryIndex];
         if (recovery === undefined) {
           throw new VerificationError(
             "verify.recovery-invalid",
-            "Recovery attempt does not exist in verification manifest.",
-            { memo_id: memo.memo_id, recovery_attempt_id: requestedRecoveryAttemptId },
+            `Recovery attempt does not exist in verification manifest. Record one with \`${recoveryCommand}\`, then retry.`,
+            { ...recoveryDetails, recovery_attempt_id: requestedRecoveryAttemptId },
           );
         }
         if (recovery.verdict !== "on-track") {
           throw new VerificationError(
             "verify.recovery-invalid",
-            "Recovery attempt must have verdict on-track.",
-            { memo_id: memo.memo_id, recovery_attempt_id: recovery.attempt_id, verdict: recovery.verdict },
+            `Recovery attempt must have verdict on-track. Record one with \`${recoveryCommand}\`, then retry.`,
+            { ...recoveryDetails, recovery_attempt_id: recovery.attempt_id, verdict: recovery.verdict },
           );
         }
         if (memo.cp !== "unspecified" && normalizeCp(recovery.cp) !== normalizeCp(memo.cp)) {
           throw new VerificationError(
             "verify.recovery-invalid",
-            "Recovery attempt must belong to the same checkpoint as the memo.",
-            { memo_id: memo.memo_id, memo_cp: memo.cp, recovery_cp: recovery.cp },
+            `Recovery attempt must belong to the same checkpoint as the memo. Record one with \`${recoveryCommand}\`, then retry.`,
+            { ...recoveryDetails, memo_cp: memo.cp, recovery_cp: recovery.cp, recovery_attempt_id: recovery.attempt_id },
           );
         }
         if (recovery.cp_sha.trim() === "") {
           throw new VerificationError(
             "verify.recovery-invalid",
-            "Recovery attempt must carry a non-empty cp_sha.",
-            { memo_id: memo.memo_id, recovery_attempt_id: recovery.attempt_id },
+            `Recovery attempt must carry a non-empty cp_sha. Record one with \`${recoveryCommand}\`, then retry.`,
+            { ...recoveryDetails, recovery_attempt_id: recovery.attempt_id },
           );
         }
         if (memo.attempt_id !== "") {
@@ -3430,32 +3582,50 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
           if (memoAttemptIndex !== -1 && recoveryIndex <= memoAttemptIndex) {
             throw new VerificationError(
               "verify.recovery-invalid",
-              "Recovery attempt must be recorded after the failing attempt that opened the memo.",
-              {
-                memo_id: memo.memo_id,
-                memo_attempt_id: memo.attempt_id,
-                recovery_attempt_id: recovery.attempt_id,
-              },
+              `Recovery attempt must be recorded after the failing attempt that opened the memo. Record one with \`${recoveryCommand}\`, then retry.`,
+              { ...recoveryDetails, memo_attempt_id: memo.attempt_id, recovery_attempt_id: recovery.attempt_id },
             );
           }
+        }
+        const hasLaterSameCp = manifest.attempts
+          .slice(recoveryIndex + 1)
+          .some((a) => memo.cp === "unspecified" || normalizeCp(a.cp) === normalizeCp(memo.cp));
+        if (hasLaterSameCp) {
+          throw new VerificationError(
+            "verify.recovery-invalid",
+            `Recovery attempt is not the latest attempt for checkpoint ${memo.cp}. Record a fresh post-failure on-track attempt with \`${recoveryCommand}\`, then retry.`,
+            { ...recoveryDetails, recovery_attempt_id: recovery.attempt_id },
+          );
         }
         recoveryAttemptId = recovery.attempt_id;
         recoveryCpSha = recovery.cp_sha;
       } else {
         const autoRecovery = findLatestPostFailureRecovery(manifest, memo);
-        if (autoRecovery !== null) {
-          recoveryAttemptId = autoRecovery.attempt_id;
-          recoveryCpSha = autoRecovery.cp_sha;
-        } else if (requestedReason !== null) {
-          warnings.push("No post-failure on-track attempt found for this CP; resolved as fixed-and-reverified using supplied --reason.");
-        } else {
+        if (autoRecovery === null) {
           throw new VerificationError(
             "verify.recovery-invalid",
-            "fixed-and-reverified requires a post-failure on-track attempt for the same CP, or a non-empty --reason <text>.",
-            { memo_id: memo.memo_id, disposition: input.disposition },
+            `fixed-and-reverified requires the latest attempt for checkpoint ${memo.cp} to be a post-failure on-track attempt; none found in the verification manifest. Record one with \`${recoveryCommand}\`, then retry mstar verify resolve-memo --run ${input.runId} --memo ${memo.memo_id} --disposition fixed-and-reverified.`,
+            recoveryDetails,
           );
         }
+        recoveryAttemptId = autoRecovery.attempt_id;
+        recoveryCpSha = autoRecovery.cp_sha;
       }
+    } else if (input.disposition === "owner-waived") {
+      assertOwnerWaivedAttested({
+        harnessRoot: input.harnessRoot,
+        runId: input.runId,
+        ...(input.planId === undefined ? {} : { planId: input.planId }),
+        memoId: memo.memo_id,
+        reason: requestedReason,
+        ownerWaiverReceipt: requestedOwnerWaiverReceipt,
+        ownerDecisionFile,
+        prototypeRevision:
+          manifest.prototype_revision.trim() === "" || manifest.prototype_revision.trim() === "N/A"
+            ? null
+            : manifest.prototype_revision.trim(),
+        bundleIds: [input.planId, manifest.plan_id, manifest.run_id, input.runId],
+      });
     } else if (requestedReason === null) {
       recoveryNote = defaultNote;
       warnings.push(`No --reason supplied for ${input.disposition}; recorded default note.`);
@@ -3841,10 +4011,24 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
     if (hasRecovery) {
       next.push(resolveMemoCmd);
     } else {
+      const memoCp = memo !== undefined && memo.cp !== "unspecified" && memo.cp.trim() !== "" ? memo.cp : "<CPk>";
+      const recordCmd = [
+        "mstar",
+        "verify",
+        "record",
+        "--run",
+        input.runId,
+        ...planArgs,
+        "--cp",
+        memoCp,
+        "--verdict",
+        "on-track",
+        ...(memoCp === "sidecar" ? ["--base-observation", "<abs-path>", "--cp-observation", "<abs-path>"] : []),
+      ];
       warnings.push(
-        `Open Steering Memo ${memoId} has no post-failure on-track recovery attempt; pass --reason "<reason>" or record one with mstar verify record --cp <cp> --verdict on-track before resolving.`,
+        `Open Steering Memo ${memoId} has no post-failure on-track recovery attempt for the same CP; record one with \`${recordCmd.join(" ")}\` before resolving.`,
       );
-      next.push([...resolveMemoCmd, "--reason", "<reason>"]);
+      next.push(recordCmd);
     }
   }
   if (gate !== null && gate.applicable && gate.missing_checkpoints.length > 0) {

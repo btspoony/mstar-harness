@@ -551,17 +551,17 @@ describe("verification runtime", () => {
     const memoPath = writeText(join(harness, "evidence", "wf-nomani", "steering", "memo-001.md"), "---\nmemo_id: memo-001\nstatus: open\n---\n\n# Hand memo\n");
     expectVerificationError(() => resolveSteeringMemo({ harnessRoot: harness, runId: "wf-nomani", memoId: "memo-001", disposition: "fixed-and-reverified", recoveryAttemptId: "att-001" }), "verify.recovery-invalid");
 
-    const resolvedNoManifest = resolveSteeringMemo({ harnessRoot: harness, runId: "wf-nomani", memoId: "memo-001", disposition: "owner-waived" });
+    const resolvedNoManifest = resolveSteeringMemo({ harnessRoot: harness, runId: "wf-nomani", memoId: "memo-001", disposition: "plan-reopened" });
     expect(resolvedNoManifest.memo.status).toBe("resolved");
     expect(resolvedNoManifest.warnings.length).toBeGreaterThan(0);
     expect(readFileSync(memoPath, "utf8").match(/## Resolution/g)?.length).toBe(1);
-    expect(resolveSteeringMemo({ harnessRoot: harness, runId: "wf-nomani", memoId: "memo-001", disposition: "owner-waived" }).replayed).toBe(true);
+    expect(resolveSteeringMemo({ harnessRoot: harness, runId: "wf-nomani", memoId: "memo-001", disposition: "plan-reopened" }).replayed).toBe(true);
 
     const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
     initVerification({ harnessRoot: harness, runId: "wf-withmani", planId: "p-sync", planFilePath: planPath });
     const preMemoPath = writeText(join(harness, "evidence", "wf-withmani", "p-sync", "steering", "memo-001.md"), "---\nmemo_id: memo-001\nstatus: open\n---\n\n# Preserve me\n");
     const handPath = writeText(join(harness, "evidence", "wf-withmani", "p-sync", "steering", "hand-memo.md"), "---\nmemo_id: hand-01\nstatus: open\n---\n\n# Hand memo\n");
-    const handResolved = resolveSteeringMemo({ harnessRoot: harness, runId: "wf-withmani", planId: "p-sync", memoId: "hand-01", disposition: "fixed-and-reverified", reason: "Verified externally" });
+    const handResolved = resolveSteeringMemo({ harnessRoot: harness, runId: "wf-withmani", planId: "p-sync", memoId: "hand-01", disposition: "plan-reopened", reason: "Verified externally" });
     expect(handResolved.memo.status).toBe("resolved");
     expect(inspectVerification({ harnessRoot: harness, runId: "wf-withmani", planId: "p-sync" }).manifest!.memos.some((m) => m.memo_id === "hand-01" && m.status === "resolved")).toBe(true);
 
@@ -580,7 +580,7 @@ describe("verification runtime", () => {
 
     const originalMemo = readFileSync(driftSecond.memo!.memo_path, "utf8");
     writeText(driftSecond.memo!.memo_path, `${originalMemo}\n## Resolution\n\n- status: stale\n`);
-    const waived = resolveSteeringMemo({ harnessRoot: harness, runId: "wf-withmani", planId: "p-sync", memoId: "memo-002", disposition: "owner-waived", reason: "Replaced cleanly" });
+    const waived = resolveSteeringMemo({ harnessRoot: harness, runId: "wf-withmani", planId: "p-sync", memoId: "memo-002", disposition: "plan-reopened", reason: "Replaced cleanly" });
     const updatedMemo = readFileSync(driftSecond.memo!.memo_path, "utf8");
     expect(updatedMemo.match(/## Resolution/g)?.length).toBe(1);
     expect(updatedMemo).toContain("Replaced cleanly");
@@ -588,7 +588,7 @@ describe("verification runtime", () => {
 
     writeText(driftSecond.memo!.memo_path, originalMemo);
     rmSync(waived.digest_path, { force: true });
-    expect(resolveSteeringMemo({ harnessRoot: harness, runId: "wf-withmani", planId: "p-sync", memoId: "memo-002", disposition: "owner-waived", reason: "Replaced cleanly" }).replayed).toBe(true);
+    expect(resolveSteeringMemo({ harnessRoot: harness, runId: "wf-withmani", planId: "p-sync", memoId: "memo-002", disposition: "plan-reopened", reason: "Replaced cleanly" }).replayed).toBe(true);
     expect(existsSync(waived.digest_path)).toBe(true);
     expect(evaluateVerificationGate({ harnessRoot: harness, runId: "wf-withmani", planId: "p-sync", planFilePath: planPath }).open_memos).toEqual(["memo-001"]);
 
@@ -597,7 +597,7 @@ describe("verification runtime", () => {
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { memos: Array<Record<string, unknown>> };
     manifest.memos.push({ ...manifest.memos[0]!, memo_id: "memo-escape", status: "open", memo_path: outsideFile });
     writeText(manifestPath, JSON.stringify(manifest, null, 2));
-    expectVerificationError(() => resolveSteeringMemo({ harnessRoot: harness, runId: "wf-withmani", planId: "p-sync", memoId: "memo-escape", disposition: "owner-waived", reason: "Should fail" }), "verify.invalid-input");
+    expectVerificationError(() => resolveSteeringMemo({ harnessRoot: harness, runId: "wf-withmani", planId: "p-sync", memoId: "memo-escape", disposition: "plan-reopened", reason: "Should fail" }), "verify.invalid-input");
 
     writeText(handPath, "");
     writeText(manifestPath, JSON.stringify({ version: 1 }));
@@ -618,8 +618,8 @@ describe("verification runtime", () => {
     expect(evaluateVerificationGate({ harnessRoot: harness, runId: "wf-style", planId: "p-sync", planFilePath: planPath }).open_memos).toEqual(["memo-901", "memo-902"]);
     expect(inspectVerification({ harnessRoot: harness, runId: "wf-style", planId: "p-sync" }).open_memos).toEqual(["memo-901", "memo-902"]);
 
-    resolveSteeringMemo({ harnessRoot: harness, runId: "wf-style", planId: "p-sync", memoId: "memo-901", disposition: "owner-waived", reason: "Acknowledged" });
-    resolveSteeringMemo({ harnessRoot: harness, runId: "wf-style", planId: "p-sync", memoId: "memo-902", disposition: "owner-waived", reason: "Acknowledged" });
+    resolveSteeringMemo({ harnessRoot: harness, runId: "wf-style", planId: "p-sync", memoId: "memo-901", disposition: "plan-reopened", reason: "Acknowledged" });
+    resolveSteeringMemo({ harnessRoot: harness, runId: "wf-style", planId: "p-sync", memoId: "memo-902", disposition: "plan-reopened", reason: "Acknowledged" });
 
     expect(evaluateVerificationGate({ harnessRoot: harness, runId: "wf-style", planId: "p-sync", planFilePath: planPath }).open_memos).toEqual([]);
     expect(readFileSync(nonFencedPath, "utf8")).not.toMatch(/status\W*:\s*open/i);
@@ -650,7 +650,7 @@ describe("verification runtime", () => {
     const drift = recordVerification({ harnessRoot: harness, runId: "wf-final-memo", planId: "p-final", cp: "CP1", cpSha: "sha-final-1", verdict: "impl-drift", counterexample: "ad-hoc drift" });
     expect(evaluateVerificationGate({ harnessRoot: harness, runId: "wf-final-memo", planId: "p-final", planFilePath: finalPlanPath })).toMatchObject({ applicable: true, ok: false, cadence: "final", missing_checkpoints: [], open_memos: [drift.memo!.memo_id] });
     expect(evaluateVerificationGate({ harnessRoot: harness, runId: "wf-final-memo", planId: "other-plan", planFilePath: finalPlanPath })).toMatchObject({ applicable: false, ok: true, open_memos: [] });
-    resolveSteeringMemo({ harnessRoot: harness, runId: "wf-final-memo", planId: "p-final", memoId: drift.memo!.memo_id, disposition: "owner-waived", reason: "Acknowledged" });
+    resolveSteeringMemo({ harnessRoot: harness, runId: "wf-final-memo", planId: "p-final", memoId: drift.memo!.memo_id, disposition: "plan-reopened", reason: "Acknowledged" });
     expect(evaluateVerificationGate({ harnessRoot: harness, runId: "wf-final-memo", planId: "p-final", planFilePath: finalPlanPath })).toMatchObject({ applicable: false, ok: true, open_memos: [] });
 
     writeText(join(harness, "evidence", "wf-none-memo", "p-none", "steering", "memo-001.md"), "---\nmemo_id: memo-001\nstatus: open\n---\n\n# Unset\n");
@@ -1155,28 +1155,27 @@ describe("verification runtime", () => {
     }
   });
 
-  test("inspectVerification omits --reason when post-failure recovery exists and supplies executable --reason hint otherwise", () => {
+  test("inspectVerification omits --reason when post-failure recovery exists and supplies a record on-track hint otherwise", () => {
     const harness = makeTempDir("open-memo-hints");
     const planPath = writeText(join(harness, "plans", "p-sync.md"), syncPlanMarkdown());
     initVerification({ harnessRoot: harness, runId: "wf-open-recovery", planId: "p-sync", planFilePath: planPath });
     const drift = recordVerification({ harnessRoot: harness, runId: "wf-open-recovery", planId: "p-sync", cp: "CP1", cpSha: "sha-drift", verdict: "impl-drift", counterexample: "regression" });
 
     const beforeRecovery = inspectVerification({ harnessRoot: harness, runId: "wf-open-recovery", planId: "p-sync" });
-    const norecCmd = beforeRecovery.next.find((cmd) => cmd.includes("resolve-memo"))!;
-    const reasonIdx = norecCmd.indexOf("--reason");
-    expect(reasonIdx).toBeGreaterThan(-1);
-    expect(norecCmd[reasonIdx + 1]!.trim().length).toBeGreaterThan(0);
+    const recordCmd = beforeRecovery.next.find((cmd) => cmd[2] === "record")!;
+    expect(recordCmd).toContain("CP1");
+    expect(recordCmd).toContain("on-track");
+    expect(beforeRecovery.next.some((cmd) => cmd.includes("--reason"))).toBe(false);
 
     const diskHarness = makeTempDir("open-memo-disk");
-    const diskMemoPath = writeText(join(diskHarness, "evidence", "wf-disk-open", "steering", "memo-001.md"), "---\nmemo_id: memo-001\nstatus: open\n---\n\n# Hand memo\n");
-    const diskCmd = inspectVerification({ harnessRoot: diskHarness, runId: "wf-disk-open" }).next.find((cmd) => cmd.includes("resolve-memo"))!;
-    const diskReasonIdx = diskCmd.indexOf("--reason");
-    expect(diskReasonIdx).toBeGreaterThan(-1);
-    expect(resolveSteeringMemo({ harnessRoot: diskHarness, runId: diskCmd[diskCmd.indexOf("--run") + 1]!, memoId: diskCmd[diskCmd.indexOf("--memo") + 1]!, disposition: "fixed-and-reverified", reason: "Fixed and verified in follow-up" }).memo.status).toBe("resolved");
-    expect(readFileSync(diskMemoPath, "utf8")).toContain("status: resolved");
+    writeText(join(diskHarness, "evidence", "wf-disk-open", "steering", "memo-001.md"), "---\nmemo_id: memo-001\nstatus: open\n---\n\n# Hand memo\n");
+    const diskCmd = inspectVerification({ harnessRoot: diskHarness, runId: "wf-disk-open" }).next.find((cmd) => cmd[2] === "record")!;
+    expect(diskCmd).toContain("on-track");
+    expect(diskCmd).not.toContain("--reason");
 
-    const resolvedFromHint = resolveSteeringMemo({ harnessRoot: harness, runId: norecCmd[norecCmd.indexOf("--run") + 1]!, planId: norecCmd[norecCmd.indexOf("--plan") + 1]!, memoId: norecCmd[norecCmd.indexOf("--memo") + 1]!, disposition: "fixed-and-reverified", reason: "Fixed and verified in follow-up" });
-    expect(resolvedFromHint.memo).toMatchObject({ status: "resolved", memo_id: drift.memo!.memo_id, recovery_note: "Fixed and verified in follow-up" });
+    recordVerification({ harnessRoot: harness, runId: "wf-open-recovery", planId: "p-sync", cp: "CP1", cpSha: "sha-fix", verdict: "on-track" });
+    const resolvedFromHint = resolveSteeringMemo({ harnessRoot: harness, runId: "wf-open-recovery", planId: "p-sync", memoId: drift.memo!.memo_id, disposition: "fixed-and-reverified" });
+    expect(resolvedFromHint.memo).toMatchObject({ status: "resolved", memo_id: drift.memo!.memo_id, recovery_attempt_id: "att-002" });
 
     initVerification({ harnessRoot: harness, runId: "wf-with-rec", planId: "p-sync", planFilePath: planPath });
     recordVerification({ harnessRoot: harness, runId: "wf-with-rec", planId: "p-sync", cp: "CP1", cpSha: "sha-drift", verdict: "impl-drift", counterexample: "regression" });

@@ -563,7 +563,7 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
       command: id, status: "refused", code: "coordination.steering-unresolved", exitCode: 1,
       message: `Active run(s) ${blocked.map((entry) => entry.run_id).join(", ")} still have open Steering Memo(s): ${openMemos.join(", ")}`,
       details: { head, provider: providerId, run_id: blocked[0]!.run_id, open_memos: openMemos, blocked_runs: blocked },
-      recovery: "Record post-failure evidence with `mstar verify record --run <id> [--plan <plan-id>] --cp <CPk> --verdict <on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing>`, then resolve each open Steering Memo with `mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>`, or record an owner decision with `mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action>`.",
+      recovery: "Record post-failure evidence with `mstar verify record --run=<id> --cp <CPk> --verdict \"on-track\"`, then resolve each open Steering Memo with `mstar verify resolve-memo --run=<id> --memo <memo-id> --disposition fixed-and-reverified`, or record an owner decision with `mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action>`.",
     });
   }
   const threads: ReviewThreadFacts[] = [];
