@@ -532,7 +532,24 @@ export function lintDecisionsCorpus(projectDir: string, options: LintDecisionsOp
         markers: [],
       });
     } else {
-      const entries = readdirSync(precedentsDir).sort();
+      let entries: string[];
+      try {
+        entries = readdirSync(precedentsDir).sort();
+      } catch {
+        results.push({
+          file: precedentsDir,
+          slug: "precedents",
+          violations: [
+            finding(
+              "decisions.file-unreadable",
+              `precedents directory is unreadable: ${precedentsDir}`,
+              "Restore read access to the precedents directory and rerun mstar lint --type decisions.",
+            ),
+          ],
+          markers: [],
+        });
+        return { ok: false, results, warnings, decisionsDir, precedents, symlinkRefused: null };
+      }
       for (const entry of entries) {
         if (!entry.endsWith(".md") || entry === "README.md") continue;
         const target = join(precedentsDir, entry);

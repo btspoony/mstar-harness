@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import path from "node:path";
 import { getCommandDefinitions } from "../src/definitions.js";
@@ -187,6 +187,34 @@ describe("lint --type decisions", () => {
     const result = await runLint(caller, { type: "decisions", target: path.join(target, ".agents", "decisions") });
     expect(result.status).toBe("ok");
     expect(codesOf(result)).toEqual([]);
+  });
+
+  test("reports unreadable decisions and precedents directories as structured rows", async () => {
+    if (typeof process.getuid !== "function" || process.getuid() === 0) return;
+    const repo = makeRepo();
+    writeFiles(repo, coreFiles(git(repo, "rev-parse", "HEAD")));
+    commitAll(repo, "seed decisions");
+    const decisionsDir = path.join(repo, ".agents", "decisions");
+    const precedentsDir = path.join(decisionsDir, "precedents");
+    chmodSync(precedentsDir, 0o000);
+    try {
+      const refusedPrecedents = await runLint(repo, { type: "decisions" });
+      expect(refusedPrecedents.status).toBe("refused");
+      expect(codesOf(refusedPrecedents)).toContain("decisions.file-unreadable");
+      if (refusedPrecedents.status === "refused") {
+        expect(String(refusedPrecedents.details?.recovery ?? "")).toContain("mstar lint --type decisions");
+      }
+    } finally {
+      chmodSync(precedentsDir, 0o755);
+    }
+    chmodSync(decisionsDir, 0o000);
+    try {
+      const refusedDecisions = await runLint(repo, { type: "decisions" });
+      expect(refusedDecisions.status).toBe("refused");
+      expect(codesOf(refusedDecisions)).toContain("decisions.file-unreadable");
+    } finally {
+      chmodSync(decisionsDir, 0o755);
+    }
   });
 
   test("refuses a configured decisions_dir whose parent segment is a symlink", async () => {

@@ -534,6 +534,13 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
   } catch (error) {
     if (!(error instanceof SkillDraftError)) throw error;
     if (error.code === "skill-draft.target-exists") {
+      const recovery = destination === "precedent"
+        ? "Rerun mstar skill-draft promote <draft-dir> --to precedent --principles P1,P2 --source-type owner-decision --force to overwrite the existing target."
+        : destination === "knowledge"
+          ? "Rerun mstar skill-draft promote <draft-dir> --to knowledge --force to overwrite the existing target."
+          : destination === "workflow-skill"
+            ? "Rerun mstar skill-draft promote <draft-dir> --to workflow-skill --force to overwrite the existing target."
+            : "Choose a new --target directory, or rerun mstar skill-draft promote <draft-dir> --target <dir> --force to overwrite the existing target.";
       return refusalEnvelope({
         command: PROMOTE_ID,
         status: "refused",
@@ -541,10 +548,17 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
         exitCode: 1,
         message: error.message,
         ...(error.details === undefined ? {} : { details: error.details }),
-        recovery: "Choose a new --target directory or --to destination, or rerun mstar skill-draft promote <draft-dir> --to workflow-skill --force to overwrite the existing target.",
+        recovery,
       });
     }
     if (error.code === "skill-draft.target-invalid") {
+      const recovery = destination === "precedent"
+        ? "Remove or relocate the conflicting entry, then rerun mstar skill-draft promote <draft-dir> --to precedent --principles P1,P2 --source-type owner-decision."
+        : destination === "knowledge"
+          ? "Remove or relocate the conflicting entry, then rerun mstar skill-draft promote <draft-dir> --to knowledge."
+          : destination === "workflow-skill"
+            ? "Remove or relocate the conflicting entry, then rerun mstar skill-draft promote <draft-dir> --to workflow-skill."
+            : "Remove or relocate the conflicting entry, or choose another --target directory, then rerun mstar skill-draft promote <draft-dir> --target <dir>.";
       return refusalEnvelope({
         command: PROMOTE_ID,
         status: "refused",
@@ -552,7 +566,7 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
         exitCode: 1,
         message: error.message,
         ...(error.details === undefined ? {} : { details: error.details }),
-        recovery: "Remove or relocate the conflicting entry, or choose another --target directory or --to destination, then rerun mstar skill-draft promote <draft-dir> --to workflow-skill.",
+        recovery,
       });
     }
     if (error.code === "skill-draft.precedent-fields-required") {
