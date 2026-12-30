@@ -1,6 +1,6 @@
 # Bootstrap Project Knowledge
 
-Distill a coherent knowledge baseline — useful when the project has no `{DECISIONS_DIR}` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`, has partial or outdated ones, or has documentation debt.
+Distill a coherent knowledge baseline — useful when the project has no `{DECISIONS_DIR}` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`, has partial/outdated ones, or has documentation debt.
 
 **Goal**: produce a minimal, accurate knowledge foundation that future iteration and plan work can ground in.
 
@@ -54,7 +54,7 @@ For each primary module / package identified in 1.1:
 
 ## Phase 2: Distill the `{DECISIONS_DIR}` decisions corpus
 
-Author four files under `{DECISIONS_DIR}` (default `.agents/decisions/`; `.mstarc` `decisions_dir` authoritative; `mstar harness init --decisions` seeds them plus the static `.agents/skills/project-decision/SKILL.md` router; replace placeholders; never embed mutable rules in `.agents/skills/`):
+Author four files under `{DECISIONS_DIR}` (default `.agents/decisions/`; `.mstarc` `decisions_dir` authoritative; `mstar harness init --decisions` seeds them plus the static `.agents/skills/project-decision/SKILL.md` router; replace placeholders; never embed rules in `.agents/skills/`):
 
 - **`principles.md`** (`kind: "principles"`, `<= 80` lines): tie-breakers (**scope**, **tradeoff order**, **counter-example**).
 - **`goals.md`** (`kind: "goals"`, `<= 80` lines): mission, subsystem table (`Status` `baseline|tracking|healthy|drifting`, `Baseline -> Target`), guardrails, eval pointers, north stars.
@@ -65,7 +65,7 @@ Core frontmatter: `kind`, `sync_commit`, `covered_paths`. Check: `mstar lint --t
 
 ### Maintenance triggers
 
-Re-review after architecture shifts, `covered_paths` drift, or quarterly. Replace superseded rules; add a precedent instead of growing core files.
+Re-review after architecture shifts, `covered_paths` drift, or quarterly; replace superseded rules and add a precedent instead of growing core files.
 
 By state: **absent** → draft from survey + owner review; **stale/partial** → update drifted items and bump `sync_commit`; **current** → skip.
 
@@ -130,7 +130,7 @@ Apply `## Workflow — Maintain` logic: keep accurate docs, update stale referen
 2. Create or update `{ITERATION_DIR}/README.md` index table (if iteration artifacts exist)
 3. Check AGENTS.md references all knowledge artifacts:
    - If missing `{KNOWLEDGE_DIR}/` → propose adding
-   - If missing the `project-decision` router → run `mstar harness init --decisions` (or `mstar harness sync-agents --apply` after owner consent, updating the root `AGENTS.md` marker block only)
+   - If missing the `project-decision` router → run `mstar harness init --decisions` to create it, then `mstar harness sync-agents --apply` (owner consent) to index it in the root `AGENTS.md` marker block
    - If missing `CONCEPTS.md` → propose adding
 4. Ask for consent before editing AGENTS.md
 
@@ -140,7 +140,7 @@ Opt in only when the project wants lifecycle tracking (runs, iterations, issue c
 
 Scaffold per **`mstar-conventions`**（`.mstar/` + subdirectories via `mstar harness init`）. Create run ledgers only for actual work via `mstar run init --id <id>`; upgrade the structured collaboration database via `mstar store upgrade --operator <name>` when issue/milestone tracking is needed. Existing ledgers or databases need no reinitialization.
 
-Before Phase 7, every bootstrap artifact sits where consumers read it: `{DECISIONS_DIR}/**` with the static `.agents/skills/project-decision/SKILL.md` router, `CONCEPTS.md`, and knowledge docs under `{KNOWLEDGE_DIR}`. There is no registration step.
+Before Phase 7, every bootstrap artifact sits where consumers read it: `{DECISIONS_DIR}/**` with the static `.agents/skills/project-decision/SKILL.md` router, `CONCEPTS.md`, and knowledge docs under `{KNOWLEDGE_DIR}`. No registration step.
 
 ## Phase 7: Commit
 

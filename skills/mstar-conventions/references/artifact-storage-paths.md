@@ -36,7 +36,7 @@
 | 产物 | 解析后路径 | 读写的技能 |
 |------|----------|-----------|
 | **CONCEPTS.md** | `<repo-root>/CONCEPTS.md` | `mstar-knowledge`（Capture 写/协同；Maintain reconciliation/bootstrapping） |
-| **decision router** | `.agents/skills/project-decision/SKILL.md`（静态只读路由器，零 CLI，不内嵌可变规则） | `mstar harness init --decisions` / `mstar harness sync-agents --apply` |
+| **decision router** | `.agents/skills/project-decision/SKILL.md`（静态只读路由器，零 CLI，不内嵌可变规则） | `mstar harness init --decisions`（创建 router）；`mstar harness sync-agents --apply`（仅刷新根 `AGENTS.md` 索引） |
 | **AGENTS.md 更新** | `<repo-root>/AGENTS.md`（或 `CLAUDE.md`） | `mstar-knowledge`（可发现性检查与索引编辑） / `mstar harness sync-agents --apply` |
 
 ## 禁止操作区域

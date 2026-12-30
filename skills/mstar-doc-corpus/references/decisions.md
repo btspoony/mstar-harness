@@ -13,7 +13,7 @@ The fourth tracked corpus holds normative future tie-breakers and standing proje
   precedents/yyyy-mm-dd-<slug>.md   one active boundary ruling per file
 ```
 
-- `{DECISIONS_DIR}` resolves from `.mstarc` `decisions_dir` (authoritative) → `<repo-root>/.agents/decisions/` → `<repo-root>/docs/decisions/`, falling back to `.agents/decisions/` when none exists; an empty directory counts as absent. Resolve it before writing (`mstar harness paths`) instead of composing the path.
+- `{DECISIONS_DIR}` resolves from `.mstarc` `decisions_dir` (authoritative and unconditional: a declared path is used even when missing or empty, so report it unavailable rather than falling back) → otherwise `<repo-root>/.agents/decisions/` → `<repo-root>/docs/decisions/` (first non-empty), falling back to `.agents/decisions/` when none exists. Resolve it before writing (`mstar harness paths`) instead of composing the path.
 - Files are the registry: no index and no README row obligation. `precedents/README.md` is prose guidance only.
 
 ## The 4-question filing tree
@@ -38,7 +38,7 @@ Core frontmatter carries `kind`, `sync_commit`, and `covered_paths` (string arra
 
 ## Fixed static router
 
-`.agents/skills/project-decision/SKILL.md` is the single read-side entry: zero CLI, never embeds mutable rules, and is never edited when rules grow. It resolves `{DECISIONS_DIR}` (`.mstarc` `decisions_dir` → `.agents/decisions/` → `docs/decisions/`), reads `principles.md`, `goals.md` and `autonomy.md` in order, checks active `precedents/` matching the decision, and requires exact citations. `mstar harness init --decisions` seeds the router and starter documents; reruns keep existing files and pin only unpinned opening `sync_commit` frontmatter.
+`.agents/skills/project-decision/SKILL.md` is the single read-side entry: zero CLI, never embeds mutable rules, and is never edited when rules grow. It resolves `{DECISIONS_DIR}` (a declared `.mstarc` `decisions_dir` is used unconditionally; otherwise the first non-empty of `.agents/decisions/` then `docs/decisions/`), reads `principles.md`, `goals.md` and `autonomy.md` in order, checks active `precedents/` matching the decision, and requires exact citations. `mstar harness init --decisions` seeds the router and starter documents; reruns keep existing files and pin only unpinned opening `sync_commit` frontmatter.
 
 ## Promotion and maintenance
 

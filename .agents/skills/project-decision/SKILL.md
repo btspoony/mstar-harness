@@ -9,12 +9,10 @@ Use this skill whenever two or more technically valid approaches compete, or bef
 
 ## 1. Resolve `{DECISIONS_DIR}`
 
-Locate the project's decision directory using the first path that exists and is non-empty:
+1. If `.mstarc` at the repository root declares `[config]` `decisions_dir`, use that declared path unconditionally (resolved relative to `.mstarc`); if it is missing or empty, state that project decision rules are unavailable at the configured path and stop — never fall back to another directory.
+2. Otherwise, take the first path that exists and is non-empty: `<repo-root>/.agents/decisions/`, then `<repo-root>/docs/decisions/`.
 
-1. `.mstarc` `[config]` key `decisions_dir` (authoritative; resolved relative to the config file).
-2. `<repo-root>/.agents/decisions/`, then `<repo-root>/docs/decisions/`.
-
-If none exists, state explicitly that project decision rules are unavailable and stop instead of inventing them.
+If no directory exists, state explicitly that project decision rules are unavailable and stop instead of inventing them.
 
 ## 2. Mandatory Read Order (Before Choosing Options)
 
