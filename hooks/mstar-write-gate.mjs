@@ -3,8 +3,8 @@
 
 // hooks/src/mstar-write-gate.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
-import { lstatSync, readFileSync as readFileSync5, realpathSync as realpathSync5, statSync as statSync3, writeSync as writeSync2 } from "node:fs";
-import { basename as basename5, delimiter, dirname as dirname5, isAbsolute as isAbsolute4, join as join5, relative as relative6, resolve as resolve9, sep } from "node:path";
+import { lstatSync as lstatSync2, readFileSync as readFileSync5, realpathSync as realpathSync5, statSync as statSync3, writeSync as writeSync2 } from "node:fs";
+import { basename as basename5, delimiter, dirname as dirname5, isAbsolute as isAbsolute4, join as join5, relative as relative6, resolve as resolve9, sep as sep2 } from "node:path";
 
 // hooks/src/_shared.ts
 import { execFileSync } from "node:child_process";
@@ -473,7 +473,7 @@ function checkoutRootOrFailure2(startDir, opts = {}) {
 }
 var GIT_OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
 
-// packages/engine/dist/chunks/index-m8te3csb.js
+// packages/engine/dist/chunks/index-a1x3x130.js
 import { readFileSync as readFileSync2, statSync } from "node:fs";
 import { dirname as dirname3, isAbsolute as isAbsolute2, join as join3, relative, resolve as resolve4 } from "node:path";
 var MSTARC_FILE2 = ".mstarc";
@@ -573,6 +573,7 @@ var MSTARC_ITERATION_DIR_KEY2 = "iteration_dir";
 var MSTARC_KNOWLEDGE_DIR_KEY2 = "knowledge_dir";
 var MSTARC_SPECS_DIR_KEY2 = "specs_dir";
 var MSTARC_ADR_DIR_KEY2 = "adr_dir";
+var MSTARC_DECISIONS_DIR_KEY2 = "decisions_dir";
 var MSTARC_RUNS_DIR_KEY2 = "runs_dir";
 var MSTARC_NOTES_DIR_KEY2 = "notes_dir";
 var RETIRED_PROJECT_DIR_KEY = "project_dir";
@@ -597,6 +598,7 @@ var CONFIG_KEYS = {
   [MSTARC_KNOWLEDGE_DIR_KEY2]: "knowledgeDir",
   [MSTARC_SPECS_DIR_KEY2]: "specsDir",
   [MSTARC_ADR_DIR_KEY2]: "adrDir",
+  [MSTARC_DECISIONS_DIR_KEY2]: "decisionsDir",
   [MSTARC_RUNS_DIR_KEY2]: "runsDir",
   [MSTARC_NOTES_DIR_KEY2]: "notesDir",
   [MSTARC_REVIEW_DIR_KEY2]: "reviewDir",
@@ -799,10 +801,10 @@ function isAtOrBelow(dir, root) {
   return rel === "" || !rel.startsWith("..") && !isAbsolute2(rel);
 }
 
-// packages/engine/dist/chunks/index-xpnz51r3.js
+// packages/engine/dist/chunks/index-8yy6snwz.js
 import { execFileSync as execFileSync3 } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync as readFileSync3, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
-import { basename as basename3, dirname as dirname4, isAbsolute as isAbsolute3, join as join4, relative as relative2, resolve as resolve5 } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync as readFileSync3, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
+import { basename as basename3, dirname as dirname4, isAbsolute as isAbsolute3, join as join4, relative as relative2, resolve as resolve5, sep } from "node:path";
 function resolveHarnessDir2(startDir = process.cwd(), opts = {}) {
   const start = canonicalizeNearestExisting2(resolve5(startDir));
   if (opts.harnessDir !== undefined)
@@ -11240,7 +11242,7 @@ function nearestExistingCanonicalDir(dirPath) {
 }
 function hasManifestEntry(dir) {
   try {
-    lstatSync(join5(dir, ".mstar", "locked-paths.json"));
+    lstatSync2(join5(dir, ".mstar", "locked-paths.json"));
     return true;
   } catch (error) {
     const code = errnoCodeOf(error);
@@ -11249,7 +11251,7 @@ function hasManifestEntry(dir) {
 }
 function hasLinkedGitFile(dir) {
   try {
-    return lstatSync(join5(dir, ".git")).isFile();
+    return lstatSync2(join5(dir, ".git")).isFile();
   } catch {
     return false;
   }
@@ -11358,7 +11360,7 @@ function tamperLockSourceKey(source) {
   return `${manifestKey}::${checkoutKeys}`;
 }
 function isInsideRelative(rel) {
-  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !rel.startsWith("../") && !isAbsolute4(rel);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep2}`) && !rel.startsWith("../") && !isAbsolute4(rel);
 }
 function displayTargetInRoot(targetPath, checkoutRoot, canonicalCheckoutRoot) {
   const directRel = relative6(checkoutRoot, targetPath);
@@ -11374,7 +11376,7 @@ function displayTargetInRoot(targetPath, checkoutRoot, canonicalCheckoutRoot) {
   return displaySafe(targetPath);
 }
 function hasTrailingSeparator(rawEntry) {
-  return rawEntry.endsWith("/") || sep !== "/" && rawEntry.endsWith(sep);
+  return rawEntry.endsWith("/") || sep2 !== "/" && rawEntry.endsWith(sep2);
 }
 function isExistingDirectory(filePath) {
   try {
@@ -11388,7 +11390,7 @@ function buildLockEntry(rawEntry, checkoutRoot, reason) {
   const canonicalPath = landedPathOf(absEntry);
   const isDir = hasTrailingSeparator(rawEntry) || isExistingDirectory(canonicalPath);
   const matchKey = comparisonKey(canonicalPath);
-  const dirPrefix = isDir ? matchKey.endsWith(sep) ? matchKey : `${matchKey}${sep}` : null;
+  const dirPrefix = isDir ? matchKey.endsWith(sep2) ? matchKey : `${matchKey}${sep2}` : null;
   return { matchKey, dirPrefix, reason };
 }
 function parseEnvLockedPaths(rawEnv) {
@@ -11405,7 +11407,7 @@ function parseEnvLockedPaths(rawEnv) {
 function readManifestLock(checkoutRoot) {
   const manifestPath = join5(checkoutRoot, ".mstar", "locked-paths.json");
   try {
-    lstatSync(manifestPath);
+    lstatSync2(manifestPath);
   } catch (error) {
     const code = errnoCodeOf(error);
     if (code === "ENOENT" || code === "ENOTDIR")

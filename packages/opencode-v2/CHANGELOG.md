@@ -1,6 +1,19 @@
 # @mstar-harness/opencode-v2 Changelog
 
 
+## [7.0.0-rc.10] - 2026-12-30
+
+### Changed
+
+- **Default full skill exposure:** native plugin installs now expose all bundled skills out of the box (`full` tier) with a single `skills/`/`harness-skills/` tree and no `mstar init` step; `skills-full/` and `harness-skills-full/` are removed.
+- **Core tier is explicit opt-in:** omp adds the native `skillTier` plugin setting (`full` default, `core` hides non-core Morning Star skills from the listing via `ctx.hideSkill` while keeping `/skill:<name>` and `skill://<name>` loadable); opencode-v2 filters on `MSTAR_SKILL_LEVEL=core`; `mstar init`/`setup` default `--level` to `full`.
+- **No project settings mutation:** `mstar init --target omp` no longer edits `.omp/settings.json`; explicit `--level core` runs `omp plugin config set @mstar-harness/omp skillTier core`.
+- **CLI-First 0-MCP unchanged:** default installs still expose 0 MCP tools; `--with-mcp` stays opt-in.
+
+- Version alignment with harness **7.0.0-rc.10**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.0.0-rc.10**.
+
 ## [7.0.0-rc.9] - 2026-12-30
 
 - Version alignment with harness **7.0.0-rc.9**.
