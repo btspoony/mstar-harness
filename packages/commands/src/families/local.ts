@@ -972,8 +972,8 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       cli: {
         path: ["doctor"], arguments: [],
         options: [
-          { key: "target", flags: "--target <target>", required: false },
-          { key: "scope", flags: "--scope <scope>", required: false },
+          { key: "target", flags: "--target <target>", required: false, help: "Host target to diagnose; defaults to auto-detect." },
+          { key: "scope", flags: "--scope <scope>", required: false, help: "Target scope: project (default; omp defaults to global) or global." },
         ],
       },
       input: z.object({
@@ -1093,7 +1093,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
         // The project scope refuses an undeclared launch directory; the global
         // scope reads the host installation. see docs/specs/architecture/object-first-command-surface.md
         if (input.target !== undefined) {
-          const scope: DoctorScope = input.scope ?? "project";
+          const scope: DoctorScope = input.scope ?? (input.target === "omp" ? "global" : "project");
           const unnamedProject = scope === "project"
             ? launchDirectoryRefusal("doctor", context, { subject: "the project root this diagnosis reads" })
             : undefined;

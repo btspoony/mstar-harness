@@ -81,6 +81,7 @@ export type CompassHealthResult = Readonly<{
     scanned: boolean;
     decisionsScanned: number;
     overrideCount: number;
+    skippedDecisionBlocks: number;
   }>;
   planboardSummary: CompassPlanboardSummary | null;
   planboardCandidates: readonly PlanboardCandidateSuggestion[];
@@ -501,6 +502,7 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
     scanned: false,
     decisionsScanned: 0,
     overrideCount: 0,
+    skippedDecisionBlocks: 0,
   };
   if (input.harnessRoot !== undefined && isReadableDirectoryNoFollow(input.harnessRoot)) {
     const scan = scanDecisionOverrides(input.harnessRoot);
@@ -508,6 +510,7 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
       scanned: true,
       decisionsScanned: scan.decisionsScanned,
       overrideCount: scan.decisionOverrides.length,
+      skippedDecisionBlocks: scan.skippedDecisionBlocks,
     };
     if (scan.decisionOverrides.length > 0) {
       const evidencePath = `${decisionsRel}/principles.md`;

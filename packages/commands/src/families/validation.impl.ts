@@ -6,7 +6,7 @@ import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveDecisionsDir, resolveKnowledgeDir, resolveSpecsDir, resolveRunsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir, resolvePlanDir } from "@mstar-harness/engine/kernel";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkDesignContrast, checkFixtureSync, checkKnowledgeStaleness, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, checkSingleSource, classifySkillLint, collectDesignConsumerFiles, collectDesignGlobFiles, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, knownTokensByTheme, lintDecisionsCorpus, lintRepoSkills, LOCKED_PATHS_FILE, normalizeRepoPath, parseDesignFixture, parseDesignFrontmatter, scanDanglingCssVars, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkDesignContrast, checkFixtureSync, checkKnowledgeStaleness, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, checkSingleSource, classifySkillLint, collectDesignConsumerFiles, collectDesignGlobFiles, completenessLevel, DECISIONS_CORE_FILES, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, knownTokensByTheme, lintDecisionsCorpus, lintRepoSkills, LOCKED_PATHS_FILE, normalizeRepoPath, parseDesignFixture, parseDesignFrontmatter, scanDanglingCssVars, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines, TestHygieneFileInput } from "@mstar-harness/engine/lint";
 import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, effectiveDirectTriggers, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
@@ -1761,11 +1761,35 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             : annotate(ok(id, { results, exempt: skillProfile.mode === null }), annotations, context.cwd);
         }
         if (forced === "decisions") {
+          const targetIsSymlink = lstatSync(abs).isSymbolicLink();
           const targetDir = isDir ? abs : path.dirname(abs);
-          const decisionsRoot = resolved !== undefined && corpus === "decisions"
-            ? resolved.root
-            : probeCheckoutRoot(targetDir) ?? probeCheckoutRoot(context.cwd) ?? targetDir;
-          const decisions = lintDecisionsCorpus(decisionsRoot, { decisionsDir: targetDir });
+          let decisionsRoot: string;
+          let decisionsDir: string;
+          if (targetIsSymlink) {
+            decisionsRoot = isDir ? abs : targetDir;
+            decisionsDir = abs;
+          } else if (resolved !== undefined && corpus === "decisions") {
+            decisionsRoot = resolved.root;
+            decisionsDir = resolved.dir;
+          } else if (isDir) {
+            const hasCore = DECISIONS_CORE_FILES.some((name) => existsSync(path.join(targetDir, name)));
+            const gitRoot = probeCheckoutRoot(targetDir);
+            const looksLikeRepoRoot = (gitRoot !== null && canonicalPath(gitRoot) === canonicalPath(targetDir))
+              || existsSync(path.join(targetDir, ".mstarc"))
+              || existsSync(path.join(targetDir, ".agents", "decisions"))
+              || existsSync(path.join(targetDir, "docs", "decisions"));
+            if (looksLikeRepoRoot && !hasCore) {
+              decisionsRoot = targetDir;
+              decisionsDir = resolveDecisionsDir(path.join(targetDir, ".mstar"), { create: false, repoRoot: targetDir });
+            } else {
+              decisionsDir = targetDir;
+              decisionsRoot = gitRoot ?? probeCheckoutRoot(context.cwd) ?? targetDir;
+            }
+          } else {
+            decisionsDir = targetDir;
+            decisionsRoot = probeCheckoutRoot(targetDir) ?? probeCheckoutRoot(context.cwd) ?? targetDir;
+          }
+          const decisions = lintDecisionsCorpus(decisionsRoot, { decisionsDir });
           const results = decisions.results.map((row) => ({ file: row.file, violations: row.violations as Violation[], markers: row.markers }));
           if (decisions.warnings.length > 0) {
             context.effects.writeStderr?.(`decisions warnings: ${decisions.warnings.length}`);

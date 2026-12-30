@@ -60,6 +60,7 @@ export type DecisionOverrideCandidate = Readonly<{
 export type DecisionOverrideScanResult = Readonly<{
   decisionOverrides: readonly DecisionOverrideCandidate[];
   decisionsScanned: number;
+  skippedDecisionBlocks: number;
 }>;
 
 export type DriftMinerInput = Readonly<{
@@ -101,6 +102,7 @@ export type DriftMinerResult = Readonly<{
     issuesScanned: number;
     prFindingsScanned: number;
     decisionsScanned?: number;
+    skippedDecisionBlocks?: number;
   }>;
 }>;
 
@@ -575,18 +577,23 @@ type ParsedOwnerReceipt = Readonly<{
   order: number;
 }>;
 
-function parseOwnerDecisionReceipts(content: string): ParsedOwnerReceipt[] {
+function parseOwnerDecisionReceipts(content: string): { receipts: ParsedOwnerReceipt[]; skippedBlocks: number } {
   const normalized = content.replace(/\r\n/g, "\n");
   const receipts: ParsedOwnerReceipt[] = [];
+  let skippedBlocks = 0;
   let order = 0;
   for (const match of normalized.matchAll(RECORD_BLOCK)) {
     let parsed: unknown;
     try {
       parsed = parseYaml(match[1]!);
     } catch {
+      skippedBlocks += 1;
       continue;
     }
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      skippedBlocks += 1;
+      continue;
+    }
     const row = parsed as Record<string, unknown>;
     const str = (key: string): string | undefined =>
       typeof row[key] === "string" && row[key].trim() !== "" ? row[key].trim() : undefined;
@@ -597,7 +604,10 @@ function parseOwnerDecisionReceipts(content: string): ParsedOwnerReceipt[] {
     const targetRevision = str("target_revision");
     const action = str("action");
     const decidedAt = str("decided_at");
-    if (!decisionId || !receiptId || !bundleId || !decisionKey || !targetRevision || !action || !decidedAt) continue;
+    if (!decisionId || !receiptId || !bundleId || !decisionKey || !targetRevision || !action || !decidedAt) {
+      skippedBlocks += 1;
+      continue;
+    }
     const selectedOption = str("selected_option");
     const note = str("note");
     const supersedes = str("supersedes");
@@ -616,7 +626,7 @@ function parseOwnerDecisionReceipts(content: string): ParsedOwnerReceipt[] {
     });
     order += 1;
   }
-  return receipts;
+  return { receipts, skippedBlocks };
 }
 
 function selectActiveReceipts(receipts: readonly ParsedOwnerReceipt[]): ParsedOwnerReceipt[] {
@@ -717,11 +727,14 @@ export function scanDecisionOverrides(harnessRoot: string): DecisionOverrideScan
   const files = findDecisionFiles(root);
   const decisionOverrides: DecisionOverrideCandidate[] = [];
   let decisionsScanned = 0;
+  let skippedDecisionBlocks = 0;
 
   for (const file of files) {
     const content = readRegularNoFollow(file);
     if (content === null) continue;
-    const active = selectActiveReceipts(parseOwnerDecisionReceipts(content));
+    const parsedReceipts = parseOwnerDecisionReceipts(content);
+    skippedDecisionBlocks += parsedReceipts.skippedBlocks;
+    const active = selectActiveReceipts(parsedReceipts.receipts);
     decisionsScanned += active.length;
     if (active.length === 0) continue;
 
@@ -796,7 +809,7 @@ export function scanDecisionOverrides(harnessRoot: string): DecisionOverrideScan
       a.decisionKey.localeCompare(b.decisionKey) ||
       a.receiptId.localeCompare(b.receiptId),
   );
-  return { decisionOverrides, decisionsScanned };
+  return { decisionOverrides, decisionsScanned, skippedDecisionBlocks };
 }
 
 export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {
@@ -892,7 +905,12 @@ export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {
       memosScanned: memos.scanned,
       issuesScanned: issueOccurrences.length,
       prFindingsScanned: prFindings.length,
-      ...(decisionScan !== undefined ? { decisionsScanned: decisionScan.decisionsScanned } : {}),
+      ...(decisionScan !== undefined
+        ? {
+            decisionsScanned: decisionScan.decisionsScanned,
+            skippedDecisionBlocks: decisionScan.skippedDecisionBlocks,
+          }
+        : {}),
     },
   };
 }

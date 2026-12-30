@@ -49,12 +49,14 @@ export const TOPIC_SKILLS = [
 export const SKILL_CATALOG = [...CORE_ENTRY_SKILLS, ...COMPANION_SKILLS, ...TOPIC_SKILLS] as const;
 
 export function isSkillLevel(value: string): value is SkillLevel {
-  return value === "core" || value === "full";
+  const normalized = value.trim().toLowerCase();
+  return normalized === "core" || normalized === "full";
 }
 
 export function resolveSkillLevel(value: string | undefined): SkillLevel {
-  if (value === undefined || value.trim() === "") return "full";
-  if (isSkillLevel(value)) return value;
+  const normalized = value?.trim().toLowerCase();
+  if (normalized === undefined || normalized === "") return "full";
+  if (normalized === "core" || normalized === "full") return normalized;
   throw new Error(`Invalid skill level "${value}": expected core or full.`);
 }
 

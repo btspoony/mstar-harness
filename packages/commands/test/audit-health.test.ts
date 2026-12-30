@@ -70,7 +70,7 @@ type HealthData = {
   }>;
   precedents: { active: number; total: number };
   findings: Array<{ code: string; severity: string; path: string; message: string }>;
-  decisionOverrideSummary: { scanned: boolean; decisionsScanned: number; overrideCount: number };
+  decisionOverrideSummary: { scanned: boolean; decisionsScanned: number; overrideCount: number; skippedDecisionBlocks: number };
   planboardSummary: { present: boolean; openCandidates: number; capturedCount: number; grammarFindingsCount: number } | null;
   planboardCandidates: Array<{ title: string; reason: string; suggestedCommand: string }>;
 };
@@ -217,6 +217,10 @@ describe("audit.health contract", () => {
       'decided_at: "2026-12-30T01:00:00.000Z"',
       "```",
       "",
+      "```yaml",
+      'decision_id: "dec-incomplete"',
+      "```",
+      "",
     ].join("\n"));
     writeFileSync(path.join(harness, "planboard.md"), [
       "review_after: 2099-01-01",
@@ -252,7 +256,7 @@ describe("audit.health contract", () => {
       status: "active",
       target: "v7",
     }]);
-    expect(data.decisionOverrideSummary).toEqual({ scanned: true, decisionsScanned: 1, overrideCount: 1 });
+    expect(data.decisionOverrideSummary).toEqual({ scanned: true, decisionsScanned: 1, overrideCount: 1, skippedDecisionBlocks: 1 });
     expect(data.planboardSummary).toEqual({ present: true, openCandidates: 1, capturedCount: 0, grammarFindingsCount: 0 });
     for (const candidate of data.planboardCandidates) {
       expect(candidate.suggestedCommand.startsWith("mstar planboard add ") || candidate.suggestedCommand === "mstar harness init --decisions").toBe(true);

@@ -76,6 +76,7 @@ function writeOmpPluginTree(
     registerIdentityExtension?: boolean;
     skillTierExtension?: boolean;
     registerSkillTierExtension?: boolean;
+    skillTierSettings?: unknown;
   } = {},
 ): void {
   writeJson(root, "plugin.json", { name: "@mstar-harness/omp" });
@@ -92,7 +93,14 @@ function writeOmpPluginTree(
     ...(options.registerIdentityExtension === false ? [] : ["./extensions/mcp-identity.js"]),
     ...(options.registerSkillTierExtension === false ? [] : ["./extensions/skill-tier.js"]),
   ];
-  writeJson(root, "package.json", { omp: { extensions } });
+  writeJson(root, "package.json", {
+    omp: {
+      extensions,
+      settings: options.skillTierSettings === undefined
+        ? { skillTier: { type: "enum", values: ["full", "core"], default: "full", env: "MSTAR_SKILL_LEVEL" } }
+        : options.skillTierSettings,
+    },
+  });
 }
 
 function doctorContext(projectRoot: string) {
@@ -366,6 +374,26 @@ describe("omp host health", () => {
       installedPlugins: [{ name: "@mstar-harness/omp", path: root, enabled: true }],
     });
     expect(result).toEqual({ location: root, errors: [] });
+  });
+
+  test("rejects an invalid omp skillTier setting schema", () => {
+    const harnessRepo = fixture();
+    const invalidSettings = [
+      { skillTier: { type: "boolean", values: ["full", "core"], default: "full", env: "MSTAR_SKILL_LEVEL" } },
+      { skillTier: { type: "enum", values: ["full", "core"], default: "core", env: "MSTAR_SKILL_LEVEL" } },
+      { skillTier: { type: "enum", values: ["full"], default: "full", env: "MSTAR_SKILL_LEVEL" } },
+      { skillTier: { type: "enum", values: ["full", "core"], default: "full", env: "MSTAR_SKILL_LEVEL_OTHER" } },
+    ];
+    for (const [index, settings] of invalidSettings.entries()) {
+      const root = path.join(harnessRepo, `installed-invalid-tier-${index}`);
+      writeOmpPluginTree(root, { skillTierSettings: settings });
+      const result = diagnoseOmpHost({
+        harnessRepoPath: harnessRepo, scope: "global", ompAvailable: true, cliVersion: null,
+        installedPlugins: [{ name: "@mstar-harness/omp", path: root, enabled: true }],
+      });
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]).toContain("Invalid omp skillTier setting schema");
+    }
   });
 
   test("reports the omp host reference missing from the shipped skills/ root", () => {

@@ -73,6 +73,8 @@ describe("skill level resolution", () => {
     expect(resolveSkillLevel("")).toBe("full");
     expect(resolveSkillLevel("full")).toBe("full");
     expect(resolveSkillLevel("core")).toBe("core");
+    expect(resolveSkillLevel("CORE")).toBe("core");
+    expect(resolveSkillLevel("Full")).toBe("full");
     expect(() => resolveSkillLevel("bogus")).toThrow(/core/);
   });
 

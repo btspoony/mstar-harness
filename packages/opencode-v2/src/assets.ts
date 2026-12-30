@@ -216,7 +216,7 @@ export type SkillLevel = "core" | "full";
 
 /** Default is full; explicit `MSTAR_SKILL_LEVEL=core` opts into the core tier. */
 export function resolveSkillLevel(value: string | undefined): SkillLevel {
-  const normalized = value?.trim();
+  const normalized = value?.trim().toLowerCase();
   if (normalized === undefined || normalized === "" || normalized === "full") return "full";
   if (normalized === "core") return "core";
   throw new Error(`Invalid skill level "${value}": expected core or full.`);
