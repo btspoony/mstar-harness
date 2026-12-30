@@ -179,6 +179,16 @@ describe("lint --type decisions", () => {
     expect(refused).toMatchObject({ status: "refused", code: "decisions.symlink-refused", exitCode: 1 });
   });
 
+  test("explicit target uses the target checkout root for sync_commit drift", async () => {
+    const caller = makeRepo("decisions-caller-");
+    const target = makeRepo("decisions-target-");
+    writeFiles(target, coreFiles(git(target, "rev-parse", "HEAD")));
+    commitAll(target, "seed target decisions");
+    const result = await runLint(caller, { type: "decisions", target: path.join(target, ".agents", "decisions") });
+    expect(result.status).toBe("ok");
+    expect(codesOf(result)).toEqual([]);
+  });
+
   test("refuses a configured decisions_dir whose parent segment is a symlink", async () => {
     const parent = realpathSync(mkdtempSync(path.join(os.tmpdir(), "decisions-parent-")));
     roots.push(parent);

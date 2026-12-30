@@ -373,9 +373,31 @@ export function lintDecisionsCorpus(projectDir: string, options: LintDecisionsOp
     };
     return { ok: false, results: [row], warnings, decisionsDir, precedents, symlinkRefused: symlinkPath };
   };
+  const probeSymlink = (target: string): { symlink: string | null; unreadable: string | null } => {
+    try {
+      return { symlink: findSymlinkOnPath(root, target), unreadable: null };
+    } catch {
+      return { symlink: null, unreadable: target };
+    }
+  };
 
-  const topSymlink = findSymlinkOnPath(root, decisionsDir);
-  if (topSymlink !== null) return refuseSymlink(topSymlink);
+  const topProbe = probeSymlink(decisionsDir);
+  if (topProbe.unreadable !== null) {
+    results.push({
+      file: topProbe.unreadable,
+      slug: "decisions",
+      violations: [
+        finding(
+          "decisions.file-unreadable",
+          `decisions path is unreadable: ${topProbe.unreadable}`,
+          "Restore read access to the decisions corpus and rerun mstar lint --type decisions.",
+        ),
+      ],
+      markers: [],
+    });
+    return { ok: false, results, warnings, decisionsDir, precedents, symlinkRefused: null };
+  }
+  if (topProbe.symlink !== null) return refuseSymlink(topProbe.symlink);
 
   const dirStat = (() => {
     try {
@@ -404,8 +426,19 @@ export function lintDecisionsCorpus(projectDir: string, options: LintDecisionsOp
     const target = join(decisionsDir, name);
     const slug = name.replace(/\.md$/, "");
     const row: DecisionsLintRow = { file: target, slug, violations: [], markers: [] };
-    const symlink = findSymlinkOnPath(root, target);
-    if (symlink !== null) return refuseSymlink(symlink);
+    const probe = probeSymlink(target);
+    if (probe.unreadable !== null) {
+      row.violations.push(
+        finding(
+          "decisions.file-unreadable",
+          `${name} path is unreadable: ${probe.unreadable}`,
+          `Restore read access to ${name} and rerun mstar lint --type decisions.`,
+        ),
+      );
+      results.push(row);
+      continue;
+    }
+    if (probe.symlink !== null) return refuseSymlink(probe.symlink);
     let stat;
     try {
       stat = lstatSync(target);
@@ -460,8 +493,23 @@ export function lintDecisionsCorpus(projectDir: string, options: LintDecisionsOp
   }
 
   const precedentsDir = join(decisionsDir, "precedents");
-  const precedentsSymlink = findSymlinkOnPath(root, precedentsDir);
-  if (precedentsSymlink !== null) return refuseSymlink(precedentsSymlink);
+  const precedentsProbe = probeSymlink(precedentsDir);
+  if (precedentsProbe.unreadable !== null) {
+    results.push({
+      file: precedentsProbe.unreadable,
+      slug: "precedents",
+      violations: [
+        finding(
+          "decisions.file-unreadable",
+          `precedents path is unreadable: ${precedentsProbe.unreadable}`,
+          "Restore read access to the precedents directory and rerun mstar lint --type decisions.",
+        ),
+      ],
+      markers: [],
+    });
+    return { ok: false, results, warnings, decisionsDir, precedents, symlinkRefused: null };
+  }
+  if (precedentsProbe.symlink !== null) return refuseSymlink(precedentsProbe.symlink);
   if (existsSync(precedentsDir)) {
     const pStat = (() => {
       try {
@@ -489,8 +537,20 @@ export function lintDecisionsCorpus(projectDir: string, options: LintDecisionsOp
         if (!entry.endsWith(".md") || entry === "README.md") continue;
         const target = join(precedentsDir, entry);
         const row: DecisionsLintRow = { file: target, slug: basename(entry, ".md"), violations: [], markers: [] };
-        const symlink = findSymlinkOnPath(root, target);
-        if (symlink !== null) return refuseSymlink(symlink);
+        const probe = probeSymlink(target);
+        if (probe.unreadable !== null) {
+          row.violations.push(
+            finding(
+              "decisions.file-unreadable",
+              `precedent ${entry} path is unreadable: ${probe.unreadable}`,
+              `Restore read access to ${entry} and rerun mstar lint --type decisions.`,
+            ),
+          );
+          results.push(row);
+          precedents.total += 1;
+          continue;
+        }
+        if (probe.symlink !== null) return refuseSymlink(probe.symlink);
         let stat;
         try {
           stat = lstatSync(target);

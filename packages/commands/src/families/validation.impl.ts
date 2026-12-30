@@ -1764,7 +1764,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const targetDir = isDir ? abs : path.dirname(abs);
           const decisionsRoot = resolved !== undefined && corpus === "decisions"
             ? resolved.root
-            : probeCheckoutRoot(context.cwd) ?? probeCheckoutRoot(targetDir) ?? targetDir;
+            : probeCheckoutRoot(targetDir) ?? probeCheckoutRoot(context.cwd) ?? targetDir;
           const decisions = lintDecisionsCorpus(decisionsRoot, { decisionsDir: targetDir });
           const results = decisions.results.map((row) => ({ file: row.file, violations: row.violations as Violation[], markers: row.markers }));
           if (decisions.warnings.length > 0) {
