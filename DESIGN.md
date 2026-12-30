@@ -81,6 +81,17 @@ rounded:
   sm: 4px
   md: 6px
   full: 999px
+geometry:
+  bodyTypography: "{typography.body}"
+  rowHeights:
+    sm: "28px"
+    md: "32px"
+  tabHeight: "44px"
+designSystem:
+  generatedStylesheet: "design-system/tokens.css"
+  consumerRoots:
+    - "packages/cli/web-view"
+    - "packages/dsh/src/panel"
 ---
 
 # Morning Star Unified Design System

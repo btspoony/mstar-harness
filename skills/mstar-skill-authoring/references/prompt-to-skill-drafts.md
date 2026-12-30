@@ -4,8 +4,8 @@ Use this method when repeated operator prompts may contain a reusable expert pro
 
 ## When to Generate a Draft
 
-- The same effective prompt has been reused independently at least three times. Count distinct reuse situations, not near-duplicate copies of one transcript; three samples are the minimum useful corpus, not proof of general value.
-- The behavior spans projects, roles, or tasks, requires judgment, has no existing owner, and has a recognizable trigger; apply `mstar-skill-authoring` → `Skill Purpose Test`. The operator has at least three representative Markdown/text or exported JSONL samples and can judge the procedure. Single accidents, one-off conventions, and mechanical lint rules stay outside skills.
+- The same effective prompt has been reused independently at least three times. Count distinct reuse situations, not near-duplicate transcripts; three samples are the minimum useful corpus, not proof of general value.
+- The behavior spans projects, roles, or tasks, requires judgment, has no existing owner, and has a recognizable trigger; apply `mstar-skill-authoring` → `Skill Purpose Test`. The operator has at least three representative Markdown/text or exported JSONL samples and can judge the procedure. One-offs and mechanical lint rules stay outside skills.
 
 ## Operator Workflow
 
@@ -17,24 +17,24 @@ Use this method when repeated operator prompts may contain a reusable expert pro
    ```
 
 3. Read `{NOTES_DIR}/<date>/skill-drafts/<slug>/SKILL.md`; the date defaults to today. Redaction replaces credential patterns and personal absolute paths with placeholders and reports counts. Inspect remaining excerpts for sensitive content. Automatic lint/budget failures name the violation and recovery while leaving the draft revisable; an existing draft needs `--overwrite`.
-4. Edit the draft with an agent under operator guidance: consolidate excerpts, reconstruct the operator's sequence and decisions, and resolve template questions. Generation is deterministic extraction, not LLM distillation. Revisit representative samples, then rerun with `--overwrite` for a clean template; preserve human edits first because regeneration replaces them.
+4. Edit the draft under operator guidance: consolidate excerpts, reconstruct the operator's sequence and decisions, and resolve template questions. Generation is deterministic extraction, not LLM distillation. Revisit samples, then rerun with `--overwrite` for a clean template; preserve human edits first because regeneration replaces them.
 5. Run skill lint and budget validation after each editing pass. Iterate until mechanical gates and the human checklist pass; promotion is a separate operator decision.
 
 ## Human Review Checklist
 
 - **Trigger contract:** description names the reuse symptom, context, role, artifact, and exclusions without summarizing workflow; relevant requests activate it and unrelated ones do not.
 - **Five-question coverage:** body answers loading, execution order and decisions, invariants, success evidence, and fallback resources in the canonical structure.
-- **Model gap:** each passage captures an internal convention, regulated process, fragile interface, professional judgment, or repeated failure the target model does not already handle reliably. **SSOT alignment:** point to the owning skill or canonical contract instead of restating neighboring rules; all links exist. Apply `mstar-skill-authoring` → Guard 9–11.
+- **Model gap:** each passage captures an internal convention, regulated process, fragile interface, professional judgment, or repeated failure the target model does not handle reliably. **SSOT alignment:** point to the owning skill or canonical contract instead of restating rules; all links exist. Apply `mstar-skill-authoring` → Guard 9–11.
 - **Paired evidence:** record before/after expectations, a trigger phrase, and a concrete observable check, or a pressure prompt that fails without the skill and passes with it. File portability alone is not behavioral evidence.
 - **No auto-mount:** review the draft as a project file awaiting promotion. Generation and promotion leave host configuration unchanged; installation and enablement are separate decisions.
-- **Completion criterion:** each step distinguishes done from not-done and requires the necessary work, including every changed model or artifact. Remove no-op steps and pair any necessary negation with a positive target.
+- **Completion criterion:** each step distinguishes done from not-done and requires the necessary work, including every changed model or artifact. Remove no-op steps; pair any negation with a positive target.
 
 ## Promotion Criteria and Command
 
-Promote only after the Skill Purpose Test still holds, the human checklist passes, skill lint and budget validation pass, and the operator accepts the evidence and residual risks. A lint-passing draft alone does not establish reuse value or behavioral improvement.
+Promote only after the Skill Purpose Test still holds, the human checklist passes, skill lint and budget validation pass, and the operator accepts the evidence and residual risks. A lint-passing draft alone does not establish reuse value or behavioral gain.
 
 ```sh
-mstar skill-draft promote <draft-dir> [--target <dir>] [--force]
+mstar skill-draft promote <draft-dir> --to <precedent|knowledge|workflow-skill> [--force]
 ```
 
-Promotion re-lints, copies to `.agents/skills/<name>/` (or `--target`), refreshes existing `AGENTS.md` `mstar:repo-skills` markers only (never `CLAUDE.md`). Preview (`ask-first`): `mstar view` (`Approve Promote` / `Keep as Knowledge` / `Dismiss`). Opt-in delegation → `mstar-knowledge/references/regression-promotion-loop.md`.
+Promotion re-lints, copies `precedent` to `{DECISIONS_DIR}/precedents/`, `knowledge` to `{KNOWLEDGE_DIR}/`, and `workflow-skill` to `.agents/skills/<name>/` (`--target <dir>` is an explicit custom destination), and refreshes existing `AGENTS.md` `mstar:repo-skills` markers only (never `CLAUDE.md`). Preview (`ask-first`): `mstar view` (`Approve Promote` / `Keep as Knowledge` / `Dismiss`). Opt-in delegation → `mstar-knowledge/references/regression-promotion-loop.md`.

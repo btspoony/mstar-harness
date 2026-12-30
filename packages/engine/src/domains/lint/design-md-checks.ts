@@ -614,14 +614,40 @@ function styleObjectSpans(text: string): Array<readonly [number, number]> {
 }
 
 const CSS_QUOTED_OBJ_DECL_RE = /["'`](--[a-z0-9-]+)["'`]\s*:\s*(["'`])([^"'`]*)\2/g;
+const CSS_SHEET_BLOCK_RE = /([^{}]+)\{([^{}]*)\}/g;
+const CSS_DARK_SELECTOR_RE = /\[data-ms-theme\s*=\s*["']?dark["']?\]|(?:^|[,\s>+~])\.dark(?![a-zA-Z0-9_-])/;
+const CSS_ROOT_SELECTOR_RE = /^(?::root|html|\[data-ms-theme\s*=\s*["']?light["']?\])$/;
+
+function parseStylesheetTokens(css: string): { root: Set<string>; dark: Set<string>; hasDarkBlock: boolean } {
+  const stripped = css.replace(BLOCK_COMMENT_RE, "");
+  const root = new Set<string>();
+  const dark = new Set<string>();
+  let hasDarkBlock = false;
+  for (const block of stripped.matchAll(CSS_SHEET_BLOCK_RE)) {
+    const selector = block[1]!.trim();
+    const isDark = CSS_DARK_SELECTOR_RE.test(selector);
+    const isRoot = selector.split(",").some((part) => CSS_ROOT_SELECTOR_RE.test(part.trim()));
+    if (!isDark && !isRoot) continue;
+    if (isDark) hasDarkBlock = true;
+    for (const decl of block[2]!.matchAll(CSS_DECLARATION_RE)) {
+      const name = decl[1]!.slice(2);
+      const value = decl[2]!;
+      if (new RegExp(`var\\s*\\(\\s*--${escapeRe(name)}(?=[\\s,)])`).test(value)) continue;
+      if (isRoot) root.add(name);
+      if (isDark) dark.add(name);
+    }
+  }
+  return { root, dark, hasDarkBlock };
+}
 
 /** Build per-theme known CSS custom property sets from a fixture or DESIGN.md frontmatters. */
 export function knownTokensByTheme(
   fixture: FixtureThemes | undefined,
   lightFm: DesignFrontmatter | null,
   darkFm: DesignFrontmatter | null,
+  generatedStylesheetCss?: string,
 ): Record<string, ReadonlySet<string>> {
-  const out: Record<string, ReadonlySet<string>> = {};
+  const out: Record<string, Set<string>> = {};
   if (fixture !== undefined) {
     for (const [theme, layers] of Object.entries(fixture)) {
       const names = new Set<string>();
@@ -630,33 +656,43 @@ export function knownTokensByTheme(
       }
       out[theme] = names;
     }
-    return out;
+  } else {
+    const addFromFm = (fm: DesignFrontmatter | null): Set<string> => {
+      const names = new Set<string>();
+      if (fm === null) return names;
+      for (const key of Object.keys(fm.colors)) {
+        names.add(key);
+        names.add(`color-${key}`);
+      }
+      for (const key of Object.keys(fm.spacing)) names.add(`spacing-${key}`);
+      for (const key of Object.keys(fm.rounded)) names.add(`rounded-${key}`);
+      for (const key of Object.keys(fm.typography)) names.add(`typo-${key}`);
+      if (isMap(fm.geometry)) {
+        if (isMap(fm.geometry.controlHeights)) {
+          for (const key of Object.keys(fm.geometry.controlHeights)) names.add(`control-h-${key}`);
+        }
+        if (isMap(fm.geometry.rowHeights)) {
+          for (const key of Object.keys(fm.geometry.rowHeights)) names.add(`row-h-${key}`);
+        }
+        if (typeof fm.geometry.tabHeight === "string" && fm.geometry.tabHeight.trim() !== "") {
+          names.add("tab-h");
+        }
+      }
+      return names;
+    };
+    out.light = addFromFm(lightFm);
+    if (darkFm !== null) out.dark = addFromFm(darkFm);
   }
-  const addFromFm = (fm: DesignFrontmatter | null): Set<string> => {
-    const names = new Set<string>();
-    if (fm === null) return names;
-    for (const key of Object.keys(fm.colors)) {
-      names.add(key);
-      names.add(`color-${key}`);
+  if (generatedStylesheetCss !== undefined) {
+    const sheet = parseStylesheetTokens(generatedStylesheetCss);
+    const light = out.light ?? (out.light = new Set());
+    for (const name of sheet.root) light.add(name);
+    if (sheet.hasDarkBlock || out.dark !== undefined) {
+      const dark = out.dark ?? (out.dark = new Set());
+      for (const name of sheet.root) dark.add(name);
+      for (const name of sheet.dark) dark.add(name);
     }
-    for (const key of Object.keys(fm.spacing)) names.add(`spacing-${key}`);
-    for (const key of Object.keys(fm.rounded)) names.add(`rounded-${key}`);
-    for (const key of Object.keys(fm.typography)) names.add(`typo-${key}`);
-    if (isMap(fm.geometry)) {
-      if (isMap(fm.geometry.controlHeights)) {
-        for (const key of Object.keys(fm.geometry.controlHeights)) names.add(`control-h-${key}`);
-      }
-      if (isMap(fm.geometry.rowHeights)) {
-        for (const key of Object.keys(fm.geometry.rowHeights)) names.add(`row-h-${key}`);
-      }
-      if (typeof fm.geometry.tabHeight === "string" && fm.geometry.tabHeight.trim() !== "") {
-        names.add("tab-h");
-      }
-    }
-    return names;
-  };
-  out.light = addFromFm(lightFm);
-  if (darkFm !== null) out.dark = addFromFm(darkFm);
+  }
   return out;
 }
 

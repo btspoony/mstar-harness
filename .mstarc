@@ -5,6 +5,7 @@ adr_dir=docs/adr
 decisions_dir=docs/decisions
 knowledge_dir=docs/knowledge
 specs_dir=docs/specs
+design_system_check=bun run design-system:snapshot:check
 
 ; Collaboration authority: the local user-level lane owns issues, findings
 ; and catalog identity. No provider mirror is declared.

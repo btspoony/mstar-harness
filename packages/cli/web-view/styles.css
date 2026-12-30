@@ -671,6 +671,7 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
 
 .curtain-wrap { display: flex; flex-direction: column; gap: 8px; }
 .curtain-shell {
+  --curtain: 50%;
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;

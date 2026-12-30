@@ -12,6 +12,7 @@ import {
   checkDesignContrast,
   checkFixtureSync,
   checkSingleSource,
+  knownTokensByTheme,
   parseDesignFixture,
   scanDanglingCssVars,
   wcagContrastRatio,
@@ -471,5 +472,59 @@ designSystem:
     expect(ss.allowlisted).toHaveLength(1);
     expect(ss.findings).toHaveLength(1);
     expect(ss.findings[0]!.key).toBe("text-[13px]");
+  });
+});
+
+describe("knownTokensByTheme generated stylesheet tokens", () => {
+  const stylesheet = `
+    :root {
+      --ms-bg-surface: #ffffff;
+      --ms-space-2: 8px;
+      --ms-loop: var(--ms-loop);
+      /* --ms-commented: 1px; */
+    }
+    [data-ms-theme="dark"] {
+      --ms-bg-surface: #14171b;
+      --ms-dark-only: #123456;
+    }
+  `;
+
+  test("parses :root and dark blocks, ignores comments and self-references, and inherits root into dark", () => {
+    const tokens = knownTokensByTheme(undefined, null, null, stylesheet);
+    expect(tokens.light?.has("ms-bg-surface")).toBe(true);
+    expect(tokens.light?.has("ms-space-2")).toBe(true);
+    expect(tokens.light?.has("ms-dark-only")).toBe(false);
+    expect(tokens.light?.has("ms-loop")).toBe(false);
+    expect(tokens.light?.has("ms-commented")).toBe(false);
+    expect(tokens.dark?.has("ms-bg-surface")).toBe(true);
+    expect(tokens.dark?.has("ms-space-2")).toBe(true);
+    expect(tokens.dark?.has("ms-dark-only")).toBe(true);
+    expect(tokens.dark?.has("ms-loop")).toBe(false);
+  });
+
+  test("merges stylesheet tokens into fixture themes and keeps the three-argument result unchanged", () => {
+    const fixture = parseDesignFixture(JSON.stringify({
+      themes: {
+        light: { primitive: { "gray-1000": "#171717" } },
+        dark: { primitive: { "gray-1000": "#f5f5f5" } },
+      },
+    }));
+    const withoutSheet = knownTokensByTheme(fixture, null, null);
+    expect(withoutSheet.light?.has("ms-space-2")).toBe(false);
+    const withSheet = knownTokensByTheme(fixture, null, null, stylesheet);
+    expect(withSheet.light?.has("gray-1000")).toBe(true);
+    expect(withSheet.light?.has("ms-space-2")).toBe(true);
+    expect(withSheet.dark?.has("ms-dark-only")).toBe(true);
+    const fm = parseDesignFrontmatter(buildFm());
+    expect(knownTokensByTheme(undefined, fm, null).light?.has("ms-space-2")).toBe(false);
+  });
+
+  test("flags a dark-only token in light while root tokens stay valid in dark", () => {
+    const tokens = knownTokensByTheme(undefined, null, null, stylesheet);
+    const scan = scanDanglingCssVars(
+      [{ file: "src/app/view.css", text: ".a { color: var(--ms-bg-surface); gap: var(--ms-space-2); outline-color: var(--ms-dark-only); }" }],
+      tokens,
+    );
+    expect(scan.dangling.map((d) => `${d.name}@${d.theme}`)).toEqual(["ms-dark-only@light"]);
   });
 });
