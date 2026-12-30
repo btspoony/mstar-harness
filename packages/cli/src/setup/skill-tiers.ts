@@ -1,6 +1,6 @@
 /**
  * Single Source of Truth for skill tiering: which skills a `core` install
- * exposes (default) versus an explicit `full` selection.
+ * exposes versus the default `full` selection.
  * see packages/cli/src/setup/index.ts (runSetup) and packages/cli/src/adapters/omp.ts
  */
 import { COMPANION_SKILLS, CORE_ENTRY_SKILLS, isCoreTierSkill } from "@mstar-harness/engine/kernel";
@@ -53,7 +53,7 @@ export function isSkillLevel(value: string): value is SkillLevel {
 }
 
 export function resolveSkillLevel(value: string | undefined): SkillLevel {
-  if (value === undefined || value.trim() === "") return "core";
+  if (value === undefined || value.trim() === "") return "full";
   if (isSkillLevel(value)) return value;
   throw new Error(`Invalid skill level "${value}": expected core or full.`);
 }
@@ -72,9 +72,9 @@ export function exposedSkillNames(allSkillNames: readonly string[], level: Skill
   return [...exposed].sort();
 }
 
-/** Adapter note for hosts without a native skill-tier surface; null for core. */
+/** Adapter note for hosts without a native skill-tier surface; null for the default full. */
 export function fullSkillLevelNote(level: SkillLevel): string | null {
-  return level === "full"
-    ? "Skill level: full (all skills exposed; default core exposes core entry and companion skills)."
+  return level === "core"
+    ? "Skill level: core (opt-in; this host's bundled skill mirror is not filtered by --level \u2014 use the host's native tier setting where available)."
     : null;
 }

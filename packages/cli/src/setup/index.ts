@@ -367,7 +367,7 @@ function buildChecks(input: {
 }
 
 export function runSetup(options: SetupOptions = {}): SetupReport {
-  const level: SetupLevel = options.level ?? "core";
+  const level: SetupLevel = options.level ?? "full";
   const mcpEnabled = options.withMcp === true;
   if (options.mcpProfile !== undefined && !mcpEnabled) {
     throw new Error("--mcp-profile requires --with-mcp");

@@ -155,14 +155,29 @@ describe("built OpenCode V2 package integration", () => {
     expect(fixture.defaultCalls).toEqual(["orchestrator"]);
   });
 
-  test("default core exposes drt and keeps pm/pm-iteration full-only", async () => {
+  test("default full exposes drt, pm, and pm-iteration", async () => {
     const fixture = hostFixture();
     await setup(fixture);
     expect(fixture.agents["orchestrator"]).toMatchObject({ mode: "primary", name: "Orchestrator" });
     expect(fixture.skills.drt).toBeDefined();
-    expect(fixture.skills.pm).toBeUndefined();
-    expect(fixture.skills["pm-iteration"]).toBeUndefined();
+    expect(fixture.skills.pm).toBeDefined();
+    expect(fixture.skills["pm-iteration"]).toBeDefined();
     expect(fixture.agents["project-manager"]).toBeUndefined();
+  });
+
+  test("MSTAR_SKILL_LEVEL=core filters pm/pm-iteration while keeping drt", async () => {
+    const previousLevel = process.env.MSTAR_SKILL_LEVEL;
+    process.env.MSTAR_SKILL_LEVEL = "core";
+    try {
+      const fixture = hostFixture();
+      await setup(fixture);
+      expect(fixture.skills.drt).toBeDefined();
+      expect(fixture.skills.pm).toBeUndefined();
+      expect(fixture.skills["pm-iteration"]).toBeUndefined();
+    } finally {
+      if (previousLevel === undefined) delete process.env.MSTAR_SKILL_LEVEL;
+      else process.env.MSTAR_SKILL_LEVEL = previousLevel;
+    }
   });
 
   test("registers a bundled command with its template through the built entry", async () => {

@@ -158,7 +158,7 @@ function buildMarketplaceJson(): Record<string, unknown> {
 
 function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
   const notes = ensureLocalHarnessRepo(dryRun);
-  const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
+  const levelNote = fullSkillLevelNote(initFlags?.level ?? "full");
   if (levelNote !== null) notes.push(levelNote);
   const projectRoot = resolveProjectRoot();
 

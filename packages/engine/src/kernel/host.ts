@@ -133,7 +133,7 @@ export function resolveSkillRoot(host: HostId, paths: SkillRootPaths): string {
     case "codex":
       return `skills/${skill}${suffix}`;
     case "opencode":
-      return `${isCoreTierSkill(skill) ? "harness-skills" : "harness-skills-full"}/${skill}${suffix}`;
+      return `harness-skills/${skill}${suffix}`;
     case "kimi":
     case "devin":
     case "qoder":

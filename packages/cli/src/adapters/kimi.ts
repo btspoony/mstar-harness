@@ -26,7 +26,7 @@ function runInit(_scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags): 
       { dryRun, notes },
     );
   }
-  const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
+  const levelNote = fullSkillLevelNote(initFlags?.level ?? "full");
   if (levelNote !== null) notes.push(levelNote);
   return {
     location: kimiManagedRoot(),

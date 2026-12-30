@@ -13,9 +13,8 @@
  * - Skill-root resolution: `mstar-host` SKILL.md § Resolve loaded skill
  *   root — omp `skill://<name>[/<rel>]`, Cursor global plugin
  *   `~/.cursor/plugins/local/morning-star-harness/skills/<name>/`,
- *   Codex plugin-mounted `skills/<name>/`, OpenCode package-internal tiered
- *   `harness-skills/<name>/` (core/companion) or `harness-skills-full/<name>/`
- *   (full-only `mstar-*` topic; never `process.cwd()/skills/`), Kimi/ZCode
+ *   Codex plugin-mounted `skills/<name>/`, OpenCode package-internal
+ *   `harness-skills/<name>/` (single bundled tree; never `process.cwd()/skills/`), Kimi/ZCode
  *   plugin mount `./skills/<name>/` from the installed plugin root.
  * - dsh row: dsh-adapter roadmap §4 D5 (this
  *   iteration) — dsh detection via its model-facing `subagent` delegation
@@ -174,7 +173,7 @@ describe("resolveSkillRoot", () => {
     );
   });
 
-  test("opencode resolves core skills under harness-skills/ and full-only skills under harness-skills-full/", () => {
+  test("opencode resolves every skill under the single harness-skills/ root", () => {
     expect(resolveSkillRoot("opencode", { skill: "drt", rel: "SKILL.md" })).toBe(
       "harness-skills/drt/SKILL.md",
     );
@@ -182,16 +181,16 @@ describe("resolveSkillRoot", () => {
       "harness-skills/mstar-verification/references/shared/evidence-contract.md",
     );
     expect(resolveSkillRoot("opencode", { skill: "mstar-harness-core", rel: "references/entry-contract.md" })).toBe(
-      "harness-skills-full/mstar-harness-core/references/entry-contract.md",
+      "harness-skills/mstar-harness-core/references/entry-contract.md",
     );
     expect(resolveSkillRoot("opencode", { skill: "mstar-host", rel: "references/opencode.md" })).toBe(
-      "harness-skills-full/mstar-host/references/opencode.md",
+      "harness-skills/mstar-host/references/opencode.md",
     );
     expect(resolveSkillRoot("opencode", { skill: "mstar-roles" })).toBe(
-      "harness-skills-full/mstar-roles",
+      "harness-skills/mstar-roles",
     );
     for (const skill of ["orche", "pm", "pm-iteration", "mgr"]) {
-      expect(resolveSkillRoot("opencode", { skill })).toBe(`harness-skills-full/${skill}`);
+      expect(resolveSkillRoot("opencode", { skill })).toBe(`harness-skills/${skill}`);
     }
     expect(resolveSkillRoot("opencode", { skill: "custom-skill" })).toBe("harness-skills/custom-skill");
   });

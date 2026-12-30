@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import {
   COMPANION_SKILLS,
@@ -53,21 +53,6 @@ function parseSetupReport(stdout: string): SetupReportShape {
     };
   }
   throw new Error(`unexpected setup report: ${stdout}`);
-}
-
-function readObject(filePath: string): Record<string, unknown> {
-  const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error(`expected JSON object in ${filePath}`);
-  }
-  return parsed as Record<string, unknown>;
-}
-
-function skillsField(settings: Record<string, unknown>): Record<string, unknown> | undefined {
-  const skills = settings.skills;
-  return skills !== null && typeof skills === "object" && !Array.isArray(skills)
-    ? skills as Record<string, unknown>
-    : undefined;
 }
 
 type TestEnv = Record<string, string>;
@@ -158,8 +143,9 @@ describe("skill tier SSOT", () => {
     expect(new Set(SKILL_CATALOG).size).toBe(SKILL_CATALOG.length);
   });
 
-  test("resolveSkillLevel defaults to core and rejects unknown values", () => {
-    expect(resolveSkillLevel(undefined)).toBe("core");
+  test("resolveSkillLevel defaults to full and rejects unknown values", () => {
+    expect(resolveSkillLevel(undefined)).toBe("full");
+    expect(resolveSkillLevel("")).toBe("full");
     expect(resolveSkillLevel("core")).toBe("core");
     expect(resolveSkillLevel("full")).toBe("full");
     expect(() => resolveSkillLevel("bogus")).toThrow(/core/);
@@ -188,6 +174,17 @@ describe("skill tier SSOT", () => {
 });
 
 describe("mstar setup skill tier report", () => {
+  test("default setup reports full exposure", { timeout: 30_000 }, () => {
+    withFixture((fixture) => {
+      const result = runCli(fixture.repo, fixture.env, ["setup", "--no-hooks"]);
+      expect(result.status, result.stderr).toBe(0);
+      const report = parseSetupReport(result.stdout);
+      expect(report.level).toBe("full");
+      expect(report.skills.level).toBe("full");
+      expect(report.skills.exposed).toEqual(repoSkillNames().sort());
+    });
+  });
+
   test("--level core reports core exposure with all companion skills retained", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       const result = runCli(fixture.repo, fixture.env, ["setup", "--no-hooks", "--level", "core"]);
@@ -242,42 +239,51 @@ describe("mstar setup skill tier report", () => {
 });
 
 describe("mstar init skill tier propagation", () => {
-  test("default init level is core and full is accepted under --dry-run", { timeout: 30_000 }, () => {
+  test("default init level is full and explicit core is accepted under --dry-run", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       const env = { ...fixture.env, MSTAR_CLI_PROJECT_ROOT: fixture.repo };
-      const core = runCli(fixture.repo, env, ["init", "--target", "omp", "--dry-run", "--no-global-cli"]);
-      expect(core.status, core.stderr).toBe(0);
-      expect(core.stdout).toContain("Skill level: core");
-
-      const full = runCli(fixture.repo, env, ["init", "--target", "omp", "--level", "full", "--dry-run", "--no-global-cli"]);
+      const full = runCli(fixture.repo, env, ["init", "--target", "omp", "--dry-run", "--no-global-cli"]);
       expect(full.status, full.stderr).toBe(0);
       expect(full.stdout).toContain("Skill level: full");
-      expect(full.stdout).toContain(".omp/settings.json");
-      expect(full.stdout).toContain("skills-full");
+      expect(full.stdout).toContain("omp plugin config set @mstar-harness/omp skillTier core");
+      expect(full.stdout).not.toContain(".omp/settings.json");
+      expect(existsSync(join(fixture.repo, ".omp", "settings.json"))).toBe(false);
+      expect(existsSync(join(fixture.home, ".omp", "settings.json"))).toBe(false);
+
+      const core = runCli(fixture.repo, env, ["init", "--target", "omp", "--level", "core", "--dry-run", "--no-global-cli"]);
+      expect(core.status, core.stderr).toBe(0);
+      expect(core.stdout).toContain("Skill level: core");
+      expect(core.stdout).toContain("Would run: omp plugin config set @mstar-harness/omp skillTier core");
       expect(existsSync(join(fixture.repo, ".omp", "settings.json"))).toBe(false);
       expect(existsSync(join(fixture.home, ".omp", "settings.json"))).toBe(false);
     });
   });
 
-  test("opencode config-mode accepts --level full with a host hint and no schema-breaking keys", { timeout: 30_000 }, () => {
+  test("opencode config-mode defaults to full and prints a core hint without schema-breaking keys", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       const env = { ...fixture.env, MSTAR_CLI_PROJECT_ROOT: fixture.repo };
-      const result = runCli(fixture.repo, env, [
-        "init", "--target", "opencode", "--level", "full", "--dry-run", "--no-global-cli",
+      const full = runCli(fixture.repo, env, ["init", "--target", "opencode", "--dry-run", "--no-global-cli"]);
+      expect(full.status, full.stderr).toBe(0);
+      expect(full.stdout).toContain("Skill level: full");
+      expect(full.stdout).not.toContain("MSTAR_SKILL_LEVEL");
+
+      const core = runCli(fixture.repo, env, [
+        "init", "--target", "opencode", "--level", "core", "--dry-run", "--no-global-cli",
       ]);
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.stdout).toContain("Skill level: full");
-      expect(result.stdout).toContain("MSTAR_SKILL_LEVEL=full");
+      expect(core.status, core.stderr).toBe(0);
+      expect(core.stdout).toContain("Skill level: core");
+      expect(core.stdout).toContain("MSTAR_SKILL_LEVEL=core");
       expect(existsSync(join(fixture.repo, "opencode.json"))).toBe(false);
     });
   });
 
-  test("dsh install-mode accepts --level full under --dry-run", { timeout: 30_000 }, () => {
+  test("dsh install-mode accepts explicit --level core under --dry-run with a host note", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       const env = { ...fixture.env, MSTAR_CLI_PROJECT_ROOT: fixture.repo };
-      const result = runCli(fixture.repo, env, ["init", "--target", "dsh", "--level", "full", "--dry-run", "--no-global-cli"]);
+      const result = runCli(fixture.repo, env, ["init", "--target", "dsh", "--level", "core", "--dry-run", "--no-global-cli"]);
       expect(result.status, result.stderr).toBe(0);
-      expect(result.stdout).toContain("Skill level: full");
+      expect(result.stdout).toContain("Skill level: core");
+      expect(result.stdout).toContain("Skill level: core (opt-in");
     });
   });
 
@@ -294,8 +300,8 @@ describe("mstar init skill tier propagation", () => {
   });
 });
 
-describe("omp project-level full selection", () => {
-  function withFakeOmp(fixture: Fixture): TestEnv {
+describe("omp native skill tier configuration", () => {
+  function withFakeOmp(fixture: Fixture): TestEnv & { argv: () => string[] } {
     const binDir = join(fixture.root, "fake-bin");
     mkdirSync(binDir, { recursive: true });
     const pluginsRoot = join(fixture.home, ".omp", "plugins");
@@ -306,9 +312,6 @@ describe("omp project-level full selection", () => {
       `echo "$@" >> ${JSON.stringify(logFile)}`,
       'if [ "$1" = "plugin" ] && [ "$2" = "install" ]; then',
       `  mkdir -p ${JSON.stringify(entry)}`,
-      '  if [ "$FAKE_OMP_SKIP_SKILLS_FULL" != "1" ]; then',
-      `    mkdir -p ${JSON.stringify(join(entry, "skills-full"))}`,
-      "  fi",
       "  exit 0",
       "fi",
       'if [ "$1" = "plugin" ] && [ "$2" = "list" ]; then',
@@ -328,78 +331,66 @@ describe("omp project-level full selection", () => {
     const fakeOmp = join(binDir, "omp");
     writeFileSync(fakeOmp, `${script}\n`);
     chmodSync(fakeOmp, 0o755);
-    return { ...fixture.env, MSTAR_CLI_PROJECT_ROOT: fixture.repo, PATH: `${binDir}:${fixture.env.PATH ?? ""}` };
+    return {
+      ...fixture.env,
+      MSTAR_CLI_PROJECT_ROOT: fixture.repo,
+      PATH: `${binDir}:${fixture.env.PATH ?? ""}`,
+      argv: () => {
+        if (!existsSync(logFile)) return [];
+        const raw = readFileSync(logFile, "utf8").trim();
+        return raw ? raw.split("\n") : [];
+      },
+    };
   }
 
-  test("--level full records project .omp/settings.json customDirectories and never writes ~/.omp settings", { timeout: 30_000 }, () => {
+  test("default init keeps project .omp/settings.json untouched and prints core opt-in guidance", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       const env = withFakeOmp(fixture);
-      const result = runCli(fixture.repo, env, ["init", "--target", "omp", "--level", "full", "--no-global-cli"]);
-      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-      const settingsPath = join(fixture.repo, ".omp", "settings.json");
-      expect(existsSync(settingsPath)).toBe(true);
-      const settings = readObject(settingsPath);
-      const skills = skillsField(settings);
-      const expected = join(fixture.home, ".omp", "plugins", "node_modules", "@mstar-harness", "omp", "skills-full");
-      expect(skills?.customDirectories).toContain(expected);
-      expect(existsSync(join(fixture.home, ".omp", "settings.json"))).toBe(false);
-      expect(existsSync(join(fixture.home, ".omp", "agent", "settings.json"))).toBe(false);
-    });
-  });
-
-  test("--level full from a project subdirectory writes project .omp/settings.json at the project root", { timeout: 30_000 }, () => {
-    withFixture((fixture) => {
-      writeFileSync(join(fixture.repo, "package.json"), JSON.stringify({ name: "consumer-app" }));
-      const nested = join(fixture.repo, "src", "nested");
-      mkdirSync(nested, { recursive: true });
-      const env = withFakeOmp(fixture);
-      delete env.MSTAR_CLI_PROJECT_ROOT;
-      delete env.PWD;
-      delete env.INIT_CWD;
-      const result = runCli(nested, env, ["init", "--target", "omp", "--level", "full", "--no-global-cli"]);
-      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-      const settingsPath = join(fixture.repo, ".omp", "settings.json");
-      expect(existsSync(settingsPath)).toBe(true);
-      const expected = join(fixture.home, ".omp", "plugins", "node_modules", "@mstar-harness", "omp", "skills-full");
-      expect(skillsField(readObject(settingsPath))?.customDirectories).toContain(expected);
-      expect(existsSync(join(nested, ".omp", "settings.json"))).toBe(false);
-    });
-  });
-
-  test("--level full skips customDirectories when the installed plugin lacks skills-full", { timeout: 30_000 }, () => {
-    withFixture((fixture) => {
-      const env = { ...withFakeOmp(fixture), FAKE_OMP_SKIP_SKILLS_FULL: "1" };
-      const result = runCli(fixture.repo, env, ["init", "--target", "omp", "--level", "full", "--no-global-cli"]);
-      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-      expect(result.stdout).toContain("missing");
-      expect(result.stdout).toContain("skills-full");
-      expect(existsSync(join(fixture.repo, ".omp", "settings.json"))).toBe(false);
-    });
-  });
-
-  test("default core removes the managed full directory while preserving user settings", { timeout: 30_000 }, () => {
-    withFixture((fixture) => {
-      const env = withFakeOmp(fixture);
-      const fullDir = join(fixture.home, ".omp", "plugins", "node_modules", "@mstar-harness", "omp", "skills-full");
-      const settingsPath = join(fixture.repo, ".omp", "settings.json");
-      mkdirSync(dirname(settingsPath), { recursive: true });
-      writeFileSync(settingsPath, `${JSON.stringify({
-        theme: "dark",
-        skills: {
-          customDirectories: [fullDir, "/user/custom-skills"],
-          ignoredSkills: ["legacy"],
-        },
-      }, null, 2)}\n`);
-
       const result = runCli(fixture.repo, env, ["init", "--target", "omp", "--no-global-cli"]);
       expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-      expect(result.stdout).toContain("Skill level: core");
-      const settings = readObject(settingsPath);
-      const skills = skillsField(settings);
-      expect(settings.theme).toBe("dark");
-      expect(skills?.ignoredSkills).toEqual(["legacy"]);
-      expect(skills?.customDirectories).toEqual(["/user/custom-skills"]);
+      expect(result.stdout).toContain("Skill level: full");
+      expect(result.stdout).toContain("omp plugin config set @mstar-harness/omp skillTier core");
+      expect(existsSync(join(fixture.repo, ".omp", "settings.json"))).toBe(false);
       expect(existsSync(join(fixture.home, ".omp", "settings.json"))).toBe(false);
+      expect(env.argv()).not.toContain("plugin config set @mstar-harness/omp skillTier core");
+    });
+  });
+
+  test("explicit --level full leaves project settings untouched even when a settings file exists", { timeout: 30_000 }, () => {
+    withFixture((fixture) => {
+      const env = withFakeOmp(fixture);
+      const settingsPath = join(fixture.repo, ".omp", "settings.json");
+      mkdirSync(join(fixture.repo, ".omp"), { recursive: true });
+      const before = `${JSON.stringify({ theme: "dark", skills: { ignoredSkills: ["legacy"] } }, null, 2)}\n`;
+      writeFileSync(settingsPath, before);
+      const result = runCli(fixture.repo, env, ["init", "--target", "omp", "--level", "full", "--no-global-cli"]);
+      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+      expect(result.stdout).toContain("Skill level: full");
+      expect(readFileSync(settingsPath, "utf8")).toBe(before);
+    });
+  });
+
+  test("explicit --level core runs the native omp skillTier command and writes no project settings", { timeout: 30_000 }, () => {
+    withFixture((fixture) => {
+      const env = withFakeOmp(fixture);
+      const result = runCli(fixture.repo, env, ["init", "--target", "omp", "--level", "core", "--no-global-cli"]);
+      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+      expect(result.stdout).toContain("Skill level: core");
+      expect(result.stdout).toContain("Native skill tier set to core");
+      expect(env.argv()).toContain("plugin config set @mstar-harness/omp skillTier core");
+      expect(existsSync(join(fixture.repo, ".omp", "settings.json"))).toBe(false);
+      expect(existsSync(join(fixture.home, ".omp", "settings.json"))).toBe(false);
+    });
+  });
+
+  test("explicit --level core --dry-run prints the exact command without running omp", { timeout: 30_000 }, () => {
+    withFixture((fixture) => {
+      const env = withFakeOmp(fixture);
+      const result = runCli(fixture.repo, env, ["init", "--target", "omp", "--level", "core", "--dry-run", "--no-global-cli"]);
+      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+      expect(result.stdout).toContain("Would run: omp plugin config set @mstar-harness/omp skillTier core");
+      expect(env.argv()).toEqual([]);
+      expect(existsSync(join(fixture.repo, ".omp", "settings.json"))).toBe(false);
     });
   });
 });

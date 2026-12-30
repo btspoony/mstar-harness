@@ -42,7 +42,7 @@ requireFile("harness-agents/orchestrator.md", "agent asset");
 requireFile("harness-commands/amazing-audit.md", "command asset");
 requireFile("harness-skills/mstar-verification/SKILL.md", "skill asset");
 requireFile("harness-skills/mstar-verification/references/shared/evidence-contract.md", "nested reference asset");
-requireFile("harness-skills-full/mstar-roles/SKILL.md", "full skill asset");
+requireFile("harness-skills/mstar-roles/SKILL.md", "full skill asset");
 requireFile("AGENTS.md", "bootstrap asset");
 if (existsSync(join(packageRoot, "mcp.json"))) throw new Error("default package must not ship mcp.json (0 MCP tools by default)");
 process.stdout.write(JSON.stringify({

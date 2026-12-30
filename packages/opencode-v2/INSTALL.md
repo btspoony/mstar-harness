@@ -68,7 +68,7 @@ npx @mstar-harness/cli doctor --target opencode
 - Keep your role models and permissions in `opencode.json` (`agents.<role>`); model overrides live at `agents.orchestrator.model`.
 - The plugin selects the `orchestrator` primary overlay as the default entry when no explicit `default_agent` is configured; set `"default_agent": "orchestrator"` to restore it or `"default_agent": "build"` for the native entry and `/skill:pm`, `/skill:pm-iteration`, `/skill:mgr`, `/skill:drt`.
 - The plugin loads **only paths inside the `@mstar-harness/opencode-v2` package**:
-  - **`harness-skills/`** — core-tier copy of repo `skills/` from the release build (`prepublishOnly` runs `bundle-assets` before `bun build`): the four method-core skills plus nine companion skills (orchestration entries and full-only topics live in `harness-skills-full/`).
+  - **`harness-skills/`** — complete copy of repo `skills/` from the release build (`prepublishOnly` runs `bundle-assets` before `bun build`): every bundled skill is registered by default (`full` tier); `MSTAR_SKILL_LEVEL=core` filters to the core entry and companion skills at load time.
   - **`harness-agents/`** — copy of repo `agents/` from the same build, plus this package's single OpenCode-only primary overlay (`orchestrator.md`).
   - **`harness-commands/`** — copy of repo `commands/`.
 - It does **not** read `<cwd>/skills` or `<cwd>/agents`, so OpenCode's `process.cwd()` (your app project root) does not affect harness resolution.

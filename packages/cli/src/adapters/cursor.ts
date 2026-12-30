@@ -47,7 +47,7 @@ export const cursorAdapter: AgentAdapter = {
         { dryRun, notes: result.notes },
       );
     }
-    const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
+    const levelNote = fullSkillLevelNote(initFlags?.level ?? "full");
     if (levelNote !== null) result.notes.push(levelNote);
     return result;
   },

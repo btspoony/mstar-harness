@@ -1278,7 +1278,7 @@ describe("mstar setup", () => {
       expect(result.status).toBe(0);
       const report = parseReport(result.stdout);
       expect(report.command).toBe("setup");
-      expect(report.level).toBe("core");
+      expect(report.level).toBe("full");
       expect(report.mcp).toEqual({ enabled: false, profile: null });
       expect(checkById(report, "mcp").status).toBe("pass");
       expect(report.dryRun).toBe(true);
@@ -1297,7 +1297,7 @@ describe("mstar setup", () => {
     });
   });
 
-  test("--level core installs hooks and reports complete readiness", { timeout: 30_000 }, () => {
+  test("default full installs hooks and reports complete readiness", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
       mkdirSync(join(fixture.home, ".omp"), { recursive: true });
@@ -1307,7 +1307,8 @@ describe("mstar setup", () => {
       const result = cli(fixture, ["setup"]);
       expect(result.status).toBe(0);
       const report = parseReport(result.stdout);
-      expect(report.level).toBe("core");
+      expect(report.level).toBe("full");
+      expect(checkById(report, "host").status).toBe("pass");
       expect(report.hooks.action).toBe("installed");
       expect(report.hooks.installed).toBe(true);
       expect(report.ready).toBe(true);
@@ -1316,13 +1317,14 @@ describe("mstar setup", () => {
       expect(existsSync(join(fixture.repo, ".mstar", "hooks", "pre-commit"))).toBe(true);
       expect(snapshotTree(fixture.home)).toEqual(homeBefore);
 
-      const ci = cli(fixture, ["setup", "--ci", "--level", "core"]);
-      expect(ci.status).toBe(0);
-      const ciReport = parseReport(ci.stdout);
-      expect(ciReport.ci).toBe(true);
-      expect(ciReport.readOnly).toBe(true);
-      expect(ciReport.ready).toBe(true);
-      expect(ciReport.hooks.action).toBe("none");
+      const core = cli(fixture, ["setup", "--ci", "--level", "core"]);
+      expect(core.status).toBe(0);
+      const coreReport = parseReport(core.stdout);
+      expect(coreReport.level).toBe("core");
+      expect(coreReport.ci).toBe(true);
+      expect(coreReport.readOnly).toBe(true);
+      expect(coreReport.ready).toBe(true);
+      expect(coreReport.hooks.action).toBe("none");
       expect(snapshotTree(fixture.home)).toEqual(homeBefore);
     });
   });
@@ -1602,6 +1604,7 @@ describe("mstar setup", () => {
   test("--check reports readiness and hook status read-only with --ci exit semantics", { timeout: 30_000 }, () => {
     withFixture((fixture) => {
       prepareReadyRepo(fixture);
+      mkdirSync(join(fixture.home, ".omp"), { recursive: true });
       writeFileSync(join(fixture.home, "sentinel.txt"), "untouched\n");
       const homeBefore = snapshotTree(fixture.home);
 

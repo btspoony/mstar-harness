@@ -7,14 +7,14 @@ This guide covers the operator path from the 6-series line to 7.0. It lists the 
 | Item | Consequence | Section |
 | --- | --- | --- |
 | Legacy QC stack retired for Strict Review-Once | QC seat selection commands, exports, and role shells are removed. PR-bot repositories run zero local static review seats after writing; other repositories may run one optional `code-reviewer` round. `mstar init` moves recognized retired managed shells to `.bak` files; `mstar doctor` reports any remaining shell. | [Legacy QC stack retired for Strict Review-Once](#legacy-qc-stack-retired-for-strict-review-once) |
-| Pure method `core` skill tier by default | Default installs expose 15 core and companion skills (six method-core skills plus nine companions). Orchestration and topic skills require `--level full` or package path reads. | [Pure method core skill tier by default](#pure-method-core-skill-tier-by-default) |
+| Full skill exposure by default and core opt-in | Default installs expose every bundled skill, including the orchestration entries and topic skills. The `core` tier is an explicit opt-in (`--level core`, omp's `skillTier` setting, or `MSTAR_SKILL_LEVEL=core`). | [Full skill exposure by default and core opt-in](#full-skill-exposure-by-default-and-core-opt-in) |
 | CLI-first default with 0 MCP tools | Default `init`, `setup`, and host plugin packages expose no MCP tools. Opt in with `--with-mcp`. | [CLI-first default with 0 MCP tools and explicit opt-in](#cli-first-default-with-0-mcp-tools-and-explicit-opt-in) |
 | Direct Contract by default | Single-PR and single-write-track work runs without mandatory execution-store, plan-row, SDD-workspace, or acceptance-file ceremony. The Coordination Ledger activates only for multi-writer, stacked, or cross-session work. | [Direct Contract by default and the Coordination Ledger](#direct-contract-by-default-and-the-coordination-ledger) |
 | Execution `store.db` retired for file-native `mstar run` | The `plan`, `workflow`, `session`, `iteration`, `sdd`, and `persist` command families and the execution `store.db` stack are removed with no aliases. Runs are file-native ledgers under `{HARNESS_DIR}/runs/<run-id>/`. | [Execution store retired for file-native runs](#execution-store-retired-for-file-native-runs) |
 | Top-level `mstar planboard` and three-tier memory | `{HARNESS_DIR}/planboard.md` is managed by top-level `mstar planboard show\|add\|done\|prune`; dated notes and `collaboration.db` form the other two memory tiers. | [Top-level planboard and three-tier memory](#top-level-planboard-and-three-tier-memory) |
 | Decision bundle SSOT and cross-round Clean Cut | `goal-contract.md` frontmatter `decisions[]` owns authored Owner questions. Round N+1 requires cleaning terminal and abandoned items, bumping `revision`, and superseding prior receipts by canonical `decisionId`. | [Decision bundle SSOT and cross-round Clean Cut](#decision-bundle-ssot-and-cross-round-clean-cut) |
 | Scoring V2 single delivery score | Gate Card head and metadata print one `0–100` delivery score (`scoring-v2.0-beta.3`). Sufficiency caps limit the score to `85` or `80` instead of multiplying by confidence. | [Scoring V2 single delivery score](#scoring-v2-single-delivery-score) |
-| Frontend visual delivery chain restored | `mstar-design-md` and `mstar-design-system` return to the default `core` tier; `mstar verify` enforces visual captures, tracked fixtures, Owner waiver receipts, and offline `visual-compare/index.html`; `mstar view` renders `Prototype vs CP` comparisons. | [Frontend visual delivery chain restored](#frontend-visual-delivery-chain-restored) |
+| Frontend visual delivery chain restored | `mstar-design-md` and `mstar-design-system` remain in the bundled skill set; `mstar verify` enforces visual captures, tracked fixtures, Owner waiver receipts, and offline `visual-compare/index.html`; `mstar view` renders `Prototype vs CP` comparisons. | [Frontend visual delivery chain restored](#frontend-visual-delivery-chain-restored) |
 | Retired `design-md` command | `mstar design-md validate` is removed with no alias; use `mstar lint --type design-md <dir>` instead. | [Retired design-md command](#retired-design-md-command) |
 
 ## Legacy QC stack retired for Strict Review-Once
@@ -46,27 +46,27 @@ On Codex and Antigravity (`agy`), `mstar init` moves recognized retired managed 
 
 Preserve your own recovery copies before upgrading. There is no automatic rollback for retired role shells beyond the preserved `.bak` files.
 
-## Pure method core skill tier by default
+## Full skill exposure by default and core opt-in
 
-Default skill exposure (`--level core`) is the pure method tier plus companion skills:
+Default skill exposure is the `full` tier: every bundled skill, including `orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`, and the remaining `mstar-*` topic skills, is exposed out of the box with no `mstar init` step.
+
+The `core` tier is an explicit opt-in. It contains only:
 
 - `CORE_ENTRY_SKILLS`: `mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, and `drt` (6 skills).
 - `COMPANION_SKILLS`: `bro`, `grill-me`, `ketchup`, `reframe`, `sharpen`, `teach`, `technical-writing`, `unslop`, and `why` (9 skills).
 
-Together these 15 skills form the default `core` tier. `orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`, and the remaining `mstar-*` topic skills ship only at `--level full`, though a host or script can still read them from the installed package by path.
+Hosts apply the opt-in differently:
 
-Hosts expose the `full` tier differently:
-
-| Host | Core and full skill registration |
+| Host | Default and core registration |
 | --- | --- |
-| OpenCode | Registers `harness-skills/` for `core` and `harness-skills-full/` for `full`. Select `full` with `MSTAR_SKILL_LEVEL=full`. |
-| omp | Registers `skills-full/` when you run `mstar init --target omp --level full`. |
-| dsh | Mounts its single `harness-skills/` corpus on every level and records `--level` in an init note only. |
+| OpenCode | Registers the single `harness-skills/` tree by default. Set `MSTAR_SKILL_LEVEL=core` to filter to the core tier at load time. |
+| omp | Ships all skills in `skills/` and exposes `full` by default. Run `omp plugin config set @mstar-harness/omp skillTier core` (or set `MSTAR_SKILL_LEVEL=core`) to hide non-core Morning Star skills from the listing; `/skill:<name>` and `skill://<name>` stay loadable. `mstar init --target omp` no longer writes project `.omp/settings.json`. |
+| dsh | Mounts its single `harness-skills/` corpus on every level and records explicit `--level core` in an init note only. |
 
-To expose the full skill set on a host that supports tier selection, run:
+To opt into the smaller core tier:
 
 ```bash
-mstar init --target <host> --level full
+mstar init --target <host> --level core
 ```
 
 ## CLI-first default with 0 MCP tools and explicit opt-in
@@ -240,7 +240,7 @@ The retired `iteration planboard` subcommand has no alias; use `mstar planboard`
 
 The frontend visual delivery chain returns to the default install and gains hard verification gates:
 
-- **Default `core` tier is 15 skills:** `mstar-design-md` and `mstar-design-system` return to `CORE_ENTRY_SKILLS` alongside `mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, and `drt`, plus the nine companion skills.
+- **Design and visual skills stay bundled:** `mstar-design-md` and `mstar-design-system` are in `CORE_ENTRY_SKILLS` alongside `mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, and `drt`, plus the nine companion skills, and are part of the default `full` exposure.
 - **Verification flags:** `verify init` and `verify packet` accept `--surface <visual|behavioral|none>`; `verify init`, `verify packet`, and `verify record` accept `--fixture-file <abs-path>`; `verify packet` also accepts `--owner-waiver-receipt <OD-NNN|dec-...>` (with optional `--owner-decision-file`). Under the visual surface with a confirmed prototype, both prototype and CP renders are required (`verify.visual-captures-missing`); a fixture must be readable and tracked (`git ls-files`; a newly staged file passes; else `verify.fixture-not-tracked`); an in-slice prototype waiver needs an active Owner decision receipt (`verify.prototype-waiver-unattested`).
 - **Blind packets** carry deterministic `## Visual Captures` sections and a self-contained offline `visual-compare/index.html` comparison bundle.
 - **`mstar view`** renders native `Prototype vs CP` side-by-side and curtain comparisons with EN/ZH labels.
@@ -271,7 +271,7 @@ mstar planboard show
 mstar view decisions --pending --bundle <id>
 ```
 
-- Run `mstar init --target <host> --level full` if you want the `full` skill tier (see the host table in [Pure method core skill tier by default](#pure-method-core-skill-tier-by-default) for how each host applies it).
+- Run `mstar init --target <host> --level core` if you want the smaller `core` skill tier (see the host table in [Full skill exposure by default and core opt-in](#full-skill-exposure-by-default-and-core-opt-in) for how each host applies it).
 - Run `mstar init --target <host> --with-mcp` if you want MCP wiring, then rerun `mstar doctor --target <host>` to confirm the reported state.
 - Run `mstar view decisions --pending --bundle <id>` before mirroring Owner questions in chat or passing a `--supersedes` id.
 - Run `mstar planboard show` and `mstar status snapshot` to confirm the file-native surface is readable; `mstar verify status --run <id>` reports open Steering Memos.

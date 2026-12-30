@@ -36,7 +36,7 @@ Morning Star is a deterministic multi-agent delivery harness for supported AI co
 
 ## Install
 
-Install through each host's native plugin manager, or run `@mstar-harness/cli init` where CLI initialization applies. After host install, run `@mstar-harness/cli setup` for the repo-local readiness report and host-agnostic Git hooks in `.mstar/hooks`. Skills default to the `core` tier (six method-core skills — `mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, `drt` — plus nine companion skills); `--level full` exposes all bundled skill directories, including the orchestration entries (`orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`), and full-only topic skills remain package-readable. Default installs expose 0 MCP tools; opt in with `--with-mcp` (optional `--mcp-profile runtime|full`). See [`INSTALL.md`](INSTALL.md) for prerequisites, scopes, and full verification steps.
+Install through each host's native plugin manager, or run `@mstar-harness/cli init` where CLI initialization applies. After host install, run `@mstar-harness/cli setup` for the repo-local readiness report and host-agnostic Git hooks in `.mstar/hooks`. Skills default to the `full` tier (all bundled skill directories, including the orchestration entries `orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`, and the `mstar-*` topic skills); opt into the smaller `core` tier explicitly (`--level core`, omp's `skillTier` plugin setting, or `MSTAR_SKILL_LEVEL=core` for opencode-v2), keeping hidden skills loadable by path. Default installs expose 0 MCP tools; opt in with `--with-mcp` (optional `--mcp-profile runtime|full`). See [`INSTALL.md`](INSTALL.md) for prerequisites, scopes, and full verification steps.
 
 | Host | MCP (opt-in) | Role Subagents | Runtime Hooks & Gates | Cross-Session `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
@@ -103,13 +103,13 @@ Quick install per host (full options in [`INSTALL.md`](INSTALL.md)):
 
 ## Use
 
-> **Start with `drt` for one bounded unit, or `orche` after `--level full`:** describe a wish or goal to receive a read-only Wish Report first, then launch and patrol parallel `pm` / `mgr` / `drt` tracks across worktrees and repositories. Use `pm` for one plan or hotfix (full tier), and `drt` for one bounded unit.
+> **Start with `drt` for one bounded unit, or `orche` for cross-session supervision:** describe a wish or goal to receive a read-only Wish Report first, then launch and patrol parallel `pm` / `mgr` / `drt` tracks across worktrees and repositories. Use `pm` for one plan or hotfix, and `drt` for one bounded unit.
 
 | Identity | Entry | Owns |
 | --- | --- | --- |
 | `orche` | `orche` skill | Faces the Owner: produces Wish Reports, launches and patrols parallel `pm` / `mgr` / `drt` tracks, aggregates progress and evidence, steers on confirmed drift, relays bounded messages, and issues opt-in Owner-delegated PR merge sign-off over passed deterministic gates. |
 | `mgr` | `mgr` skill | Persistent multi-`drt` orchestration for independent verification, async shadow checks, multi-seat codebase/PR audits, multi-scenario E2E, and cross-repo research. |
-| `pm` (entries: `pm`, `pm-iteration`) | `pm` or `pm-iteration` skill (full tier) | Software delivery lifecycle: Prepare, Goal Contract, worktrees, structured execution dispatch, `Review-Once` verification, PM Acceptance, layered PR delivery, file-native `mstar run` ledger and Run Close Out, and Done. |
+| `pm` (entries: `pm`, `pm-iteration`) | `pm` or `pm-iteration` skill | Software delivery lifecycle: Prepare, Goal Contract, worktrees, structured execution dispatch, `Review-Once` verification, PM Acceptance, layered PR delivery, file-native `mstar run` ledger and Run Close Out, and Done. |
 | `drt` | `drt` skill | Single-seat execution of one bounded unit, completing at a report, `AC \| Evidence \| Result` table, or authorized verification report. |
 
 ### Delivery lead entries
@@ -235,7 +235,7 @@ jobs:
 
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) — components, storage layout, roles, skills, CLI, and MCP reference.
 - [`INSTALL.md`](INSTALL.md) — installation and verification across supported hosts, plus `harness report` usage.
-- [`docs/commands.md`](docs/commands.md) — direct commands (`amazing-*`, `codebase-*`) and skill entries (`drt` in core; `orche`, `mgr`, `pm`, `pm-iteration` in `--level full`).
+- [`docs/commands.md`](docs/commands.md) — direct commands (`amazing-*`, `codebase-*`) and skill entries (all bundled skills exposed by default; opt into `core` for `drt` and companion skills only).
 - Portable artifact bundles (`mstar artifact pack|verify|unpack`), the read-only drift miner (`mstar audit drift`), and prompt-to-skill drafts (`mstar skill-draft generate|promote`) are documented in [`docs/commands.md`](docs/commands.md).
 - [`docs/reusable-lint-workflow.md`](docs/reusable-lint-workflow.md) — complete caller workflow, input table, check commands, and troubleshooting.
 - [`CONCEPTS.md`](CONCEPTS.md) — shared harness vocabulary across skills and documentation.

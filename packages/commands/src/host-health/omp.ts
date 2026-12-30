@@ -9,7 +9,7 @@ const PACKAGE_NAMES: Record<string, true> = {
   "@mstar-harness/omp": true,
 };
 const SKILL_SMOKE = ["mstar-host", "mstar-harness-core", "orche", "mgr", "pm", "pm-iteration", "drt", "mstar-delivery"];
-const SKILL_ROOTS = ["skills", "skills-full"] as const;
+const SKILL_ROOT = "skills";
 const COMMAND_SMOKE = ["amazing-audit", "codebase-comment-cleanup"];
 
 /** Parse `omp plugin list --json` output into flat npm + marketplace records. */
@@ -52,11 +52,8 @@ export function findInstalledPlugin(plugins: Array<Record<string, unknown>>) {
 }
 
 function skillAssetPath(pluginRoot: string, ...segments: string[]): string | null {
-  for (const root of SKILL_ROOTS) {
-    const candidate = path.join(pluginRoot, root, ...segments);
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
+  const candidate = path.join(pluginRoot, SKILL_ROOT, ...segments);
+  return fs.existsSync(candidate) ? candidate : null;
 }
 
 function validatePluginTree(pluginRoot: string): string[] {
@@ -65,9 +62,7 @@ function validatePluginTree(pluginRoot: string): string[] {
   if (!fs.existsSync(markerPath)) errors.push(`Missing omp plugin marker: ${markerPath}`);
   for (const skill of SKILL_SMOKE) {
     if (skillAssetPath(pluginRoot, skill, "SKILL.md") === null) {
-      errors.push(
-        `Missing skill: ${path.join(pluginRoot, "skills", skill, "SKILL.md")} (or ${path.join(pluginRoot, "skills-full", skill, "SKILL.md")})`,
-      );
+      errors.push(`Missing skill: ${path.join(pluginRoot, SKILL_ROOT, skill, "SKILL.md")}`);
     }
   }
   for (const command of COMMAND_SMOKE) {
@@ -80,23 +75,35 @@ function validatePluginTree(pluginRoot: string): string[] {
       `Missing omp MCP session identity injection extension: ${identityExtension}. Update @mstar-harness/omp and enable its mcp-identity extension; ACTIVE workflow registration requires the host to supply sessionId on each MCP call.`,
     );
   }
+  const skillTierExtension = path.join(pluginRoot, "extensions", "skill-tier.js");
+  if (!fs.existsSync(skillTierExtension)) {
+    errors.push(
+      `Missing omp skill-tier extension: ${skillTierExtension}. Update @mstar-harness/omp so its skill-tier extension exposes the default full tier and the core opt-in skillTier setting.`,
+    );
+  }
   const packageManifest = path.join(pluginRoot, "package.json");
   try {
     const pkg = JSON.parse(fs.readFileSync(packageManifest, "utf8")) as { omp?: { extensions?: unknown } };
-    if (!Array.isArray(pkg.omp?.extensions) || !pkg.omp.extensions.includes("./extensions/mcp-identity.js")) {
+    const extensions = Array.isArray(pkg.omp?.extensions) ? pkg.omp.extensions : [];
+    if (!extensions.includes("./extensions/mcp-identity.js")) {
       errors.push(
         `omp MCP session identity injection is not registered in ${packageManifest}. Update @mstar-harness/omp so its mcp-identity extension supplies sessionId for ACTIVE workflow registration.`,
       );
     }
+    if (!extensions.includes("./extensions/skill-tier.js")) {
+      errors.push(
+        `omp skill-tier extension is not registered in ${packageManifest}. Update @mstar-harness/omp so its skill-tier extension exposes the default full tier and the core opt-in skillTier setting.`,
+      );
+    }
   } catch {
-    errors.push(`Cannot verify omp MCP session identity extension registration in ${packageManifest}; update @mstar-harness/omp.`);
+    errors.push(`Cannot verify omp bundled extension registration in ${packageManifest}; update @mstar-harness/omp.`);
   }
   if (fs.existsSync(path.join(pluginRoot, "mcp.json"))) {
     errors.push(`Installed omp plugin ships a default mcp.json (${path.join(pluginRoot, "mcp.json")}); default installs must expose 0 MCP tools. Update @mstar-harness/omp and opt in with \`mstar init --target omp --with-mcp\`.`);
   }
   if (skillAssetPath(pluginRoot, "mstar-host", "references", "hosts", "omp.md") === null) {
     errors.push(
-      `Missing omp host reference: ${path.join(pluginRoot, "skills", "mstar-host", "references", "hosts", "omp.md")} (or ${path.join(pluginRoot, "skills-full", "mstar-host", "references", "hosts", "omp.md")})`,
+      `Missing omp host reference: ${path.join(pluginRoot, SKILL_ROOT, "mstar-host", "references", "hosts", "omp.md")}`,
     );
   }
   return errors;

@@ -130,7 +130,7 @@ function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFlags) {
       notes,
     );
   }
-  const levelNote = fullSkillLevelNote(initFlags?.level ?? "core");
+  const levelNote = fullSkillLevelNote(initFlags?.level ?? "full");
   if (levelNote !== null) notes.push(levelNote);
 
   if (!dryRun && !codexAvailable()) {

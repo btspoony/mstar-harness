@@ -17,13 +17,13 @@ function installedFixture(options: { id?: string; effect?: boolean; nestedRefere
     "harness-agents/orchestrator.md": "---\nname: orchestrator\n---\n",
     "harness-commands/amazing-audit.md": "---\nname: amazing-audit\n---\n",
     "harness-skills/mstar-verification/SKILL.md": "---\nname: mstar-verification\n---\n",
-    "harness-skills-full/mstar-roles/SKILL.md": "---\nname: mstar-roles\n---\n",
+    "harness-skills/mstar-roles/SKILL.md": "---\nname: mstar-roles\n---\n",
   };
   if (options.bootstrap === false) delete (assets as Partial<typeof assets>)["AGENTS.md"];
   if (options.nestedReference !== false) {
     Object.assign(assets, { "harness-skills/mstar-verification/references/shared/evidence-contract.md": "nested reference\n" });
   }
-  if (options.fullSkill === false) delete (assets as Partial<typeof assets>)["harness-skills-full/mstar-roles/SKILL.md"];
+  if (options.fullSkill === false) delete (assets as Partial<typeof assets>)["harness-skills/mstar-roles/SKILL.md"];
   if (options.mcpConfig === true) Object.assign(assets, { "mcp.json": '{"mcpServers":{}}\n' });
   for (const [path, contents] of Object.entries(assets)) {
     const target = join(root, path);

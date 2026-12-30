@@ -272,7 +272,7 @@ program.addHelpText(
 program
   .command("setup")
   .description("Repo-local readiness setup: detect hosts, harness files, and install host-agnostic Git hooks (prints a JSON readiness report)")
-  .addOption(new Option("--level <level>", "Readiness level: core or full").default("core"))
+  .addOption(new Option("--level <level>", "Readiness level: full (default) or core").default("full"))
   .option("--with-mcp", "Opt in to mounting the Morning Star MCP server (default: off, 0 MCP tools)")
   .addOption(new Option("--mcp-profile <profile>", "MCP tool profile for --with-mcp: runtime (default) or full").choices([...MCP_PROFILES]))
   .option("--hooks", "Install the repo-local Git hooks into .mstar/hooks")
@@ -325,7 +325,7 @@ program
   .description("Target-aware setup for agent bootstrap")
   .addOption(new Option("--target <target>", "Install target").choices([...SUPPORTED_TARGETS]).default("opencode"))
   .addOption(new Option("--scope <scope>", "Config scope (default: project, or the target's single supported scope)").choices(["global", "project"]))
-  .addOption(new Option("--level <level>", "Skill exposure level: core (default) or full").default("core"))
+  .addOption(new Option("--level <level>", "Skill exposure level: full (default) or core").default("full"))
   .option("--with-mcp", "Opt in to mounting the Morning Star MCP server (default: off, 0 MCP tools)")
   .addOption(new Option("--mcp-profile <profile>", "MCP tool profile for --with-mcp: runtime (default) or full").choices([...MCP_PROFILES]))
   .option("--output <path>", "Config file path override, relative to project root")
