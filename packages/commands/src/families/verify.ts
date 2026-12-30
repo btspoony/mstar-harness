@@ -400,6 +400,21 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
   }
   const parsed = schema.safeParse(input);
   if (!parsed.success) return invalidInput(id, parsed.error, input);
+  // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): the CLI stamps leafSeat only when a command declares a session selector, so these families also read the same trusted shell markers.
+  if ((verb === "resolve-memo" || verb === "unlock-tests")
+    && (context.leafSeat === true || process.env.MSTAR_LEAF_SEAT === "1" || process.env.DSH_MSTAR_LEAF_SEAT === "1")) {
+    // reachability: manual — the action-word scanner reads `--run <id>` as a second command; leaf-seat-cli-authority.test.ts pins the executable recovery.
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: "verify.leaf-seat-forbidden",
+      exitCode: 1,
+      message: `Leaf-seat sessions cannot run ${id}: resolving Steering Memos and unlocking locked tests require the coordinator seat.`,
+      recovery: verb === "resolve-memo"
+        ? "Run mstar verify resolve-memo --run <id> --plan <plan-id> --memo <memo-id> --disposition fixed-and-reverified --recovery-attempt <attempt-id> from the non-leaf coordinator/PM session."
+        : 'Run mstar verify unlock-tests --paths <path> --reason "<why>" from the non-leaf coordinator/PM session.',
+    });
+  }
   const trimOpt = (value: string | undefined): string | undefined =>
     value === undefined ? undefined : value.trim();
   const data = {

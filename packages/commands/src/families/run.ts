@@ -237,6 +237,19 @@ function failure(id: string, error: unknown, context: InvocationContext): Comman
 
 async function executeRun(id: string, input: RunInput, context: InvocationContext): Promise<CommandEnvelope> {
   try {
+    // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): the CLI stamps leafSeat only when a command declares a session selector, so this family also reads the same trusted shell markers.
+    if (id === "run.archive"
+      && (context.leafSeat === true || process.env.MSTAR_LEAF_SEAT === "1" || process.env.DSH_MSTAR_LEAF_SEAT === "1")) {
+      // reachability: manual — the action-word scanner reads `mstar run` as a second command; leaf-seat-cli-authority.test.ts pins the executable recovery.
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "run.leaf-seat-forbidden",
+        exitCode: 1,
+        message: "Leaf-seat sessions cannot archive a run: run.archive requires the coordinator seat.",
+        recovery: "Run mstar run archive --run <id> --outcome <outcome> --reason <text> from the non-leaf coordinator/PM session.",
+      });
+    }
     const harnessDir = resolveHarness(input, context);
     if (harnessDir === null) {
       return refusalEnvelope({
