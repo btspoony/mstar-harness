@@ -3,7 +3,7 @@
  * File-native close-call decision calibration eval engine (`init`, `lint`, `score`).
  * Keeps blind packets strictly separated from sealed ground truth and refuses symlinks.
  */
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { scanDecisionOverrides } from "./drift-miner.js";
 
@@ -402,16 +402,27 @@ function assertNoSymlinkAncestors(targetPath: string, label: string): void {
   }
 }
 
-function writeFileAtomicallyNoFollow(filePath: string, content: string, label: string): void {
-  const tempPath = join(dirname(filePath), `.${basename(filePath)}.tmp-${process.pid}-${Date.now()}`);
+function writeFileAtomicallyNoFollow(
+  filePath: string,
+  content: string,
+  label: string,
+  options: { mode: number; createOnly: boolean },
+): void {
+  const tempPath = join(dirname(filePath), `.${basename(filePath)}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`);
   let fd: number | undefined;
   try {
-    fd = openSync(tempPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o644);
+    fd = openSync(tempPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
     writeFileSync(fd, content, "utf8");
+    fchmodSync(fd, options.mode);
     closeSync(fd);
     fd = undefined;
     assertNotSymlinkIfPresent(filePath, label);
-    renameSync(tempPath, filePath);
+    if (options.createOnly) {
+      linkSync(tempPath, filePath);
+      rmSync(tempPath, { force: true });
+    } else {
+      renameSync(tempPath, filePath);
+    }
   } catch (error) {
     if (fd !== undefined) {
       try { closeSync(fd); } catch {}
@@ -419,6 +430,13 @@ function writeFileAtomicallyNoFollow(filePath: string, content: string, label: s
     try { rmSync(tempPath, { force: true }); } catch {}
     if (error instanceof DecisionEvalError) throw error;
     const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") {
+      throw new DecisionEvalError(
+        "audit.decision-eval.exists",
+        `Refusing to overwrite existing file without --force: ${filePath}`,
+        "Pass --force to overwrite existing decision-eval scaffold files, or choose a fresh --dir <abs>.",
+      );
+    }
     if (code === "ELOOP") {
       throw new DecisionEvalError(
         "audit.decision-eval.symlink-refused",
@@ -435,61 +453,100 @@ function writeFileAtomicallyNoFollow(filePath: string, content: string, label: s
 }
 
 function writePairAtomicallyNoFollow(
+  evalDir: string,
   packetsFile: string,
   publicPayload: DecisionEvalPublicFile,
   groundTruthFile: string,
   sealedPayload: DecisionEvalGroundTruthFile,
   force: boolean,
 ): void {
-  const readExistingIfForce = (filePath: string, label: string): string | undefined => {
-    const kind = assertNotSymlinkIfPresent(filePath, label);
-    if (kind === "absent") return undefined;
-    if (kind !== "file") {
-      throw new DecisionEvalError(
-        "audit.decision-eval.invalid-file",
-        `${label} is not a regular file: ${filePath}`,
-        "Replace the target with a regular JSON file or remove it before running init.",
-      );
-    }
-    if (!force) {
+  const lockPath = join(evalDir, ".decision-eval-init.lock");
+  let lockFd: number | undefined;
+  try {
+    lockFd = openSync(lockPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST") {
       throw new DecisionEvalError(
         "audit.decision-eval.exists",
-        `Refusing to overwrite existing file without --force: ${filePath}`,
-        "Pass --force to overwrite existing decision-eval scaffold files, or choose a fresh --dir <abs>.",
+        `Another decision-eval init is active in ${evalDir} (lock present: ${lockPath}).`,
+        "Wait for the concurrent init to finish (or remove a stale .decision-eval-init.lock), then rerun mstar audit decision-eval init --dir <abs>.",
       );
     }
-    let fd: number | undefined;
-    try {
-      fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
-      return readFileSync(fd, "utf8");
-    } catch {
+    if (code === "ELOOP") {
       throw new DecisionEvalError(
-        "audit.decision-eval.unreadable",
-        `Cannot read existing ${label} to preserve rollback safety: ${filePath}`,
-        "Restore read/write permissions on existing scaffold files before overwriting with --force.",
+        "audit.decision-eval.symlink-refused",
+        `Refusing to follow symlinked init lock: ${lockPath}`,
+        "Remove the symlinked lock entry, then rerun mstar audit decision-eval init --dir <abs>.",
       );
-    } finally {
-      if (fd !== undefined) closeSync(fd);
     }
-  };
+    throw new DecisionEvalError(
+      "audit.decision-eval.write-failed",
+      `Failed to acquire init lock at ${lockPath}: ${error instanceof Error ? error.message : String(error)}`,
+      "Confirm the destination directory is writable, then rerun mstar audit decision-eval init --dir <abs>.",
+    );
+  }
 
-  const prevPackets = readExistingIfForce(packetsFile, "packets/cases.json");
-  const prevSealed = readExistingIfForce(groundTruthFile, "sealed/ground-truth.json");
-  const nextPackets = `${JSON.stringify(publicPayload, null, 2)}\n`;
-  const nextSealed = `${JSON.stringify(sealedPayload, null, 2)}\n`;
-
-  writeFileAtomicallyNoFollow(packetsFile, nextPackets, "packets/cases.json");
   try {
-    writeFileAtomicallyNoFollow(groundTruthFile, nextSealed, "sealed/ground-truth.json");
-  } catch (error) {
+    const readExistingIfForce = (filePath: string, label: string, defaultMode: number): { content?: string; mode: number } => {
+      const kind = assertNotSymlinkIfPresent(filePath, label);
+      if (kind === "absent") return { mode: defaultMode };
+      if (kind !== "file") {
+        throw new DecisionEvalError(
+          "audit.decision-eval.invalid-file",
+          `${label} is not a regular file: ${filePath}`,
+          "Replace the target with a regular JSON file or remove it before running init.",
+        );
+      }
+      if (!force) {
+        throw new DecisionEvalError(
+          "audit.decision-eval.exists",
+          `Refusing to overwrite existing file without --force: ${filePath}`,
+          "Pass --force to overwrite existing decision-eval scaffold files, or choose a fresh --dir <abs>.",
+        );
+      }
+      let fd: number | undefined;
+      try {
+        fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+        const mode = fstatSync(fd).mode & 0o777;
+        return { content: readFileSync(fd, "utf8"), mode };
+      } catch {
+        throw new DecisionEvalError(
+          "audit.decision-eval.unreadable",
+          `Cannot read existing ${label} to preserve rollback safety: ${filePath}`,
+          "Restore read/write permissions on existing scaffold files before overwriting with --force.",
+        );
+      } finally {
+        if (fd !== undefined) closeSync(fd);
+      }
+    };
+
+    const prevPackets = readExistingIfForce(packetsFile, "packets/cases.json", 0o644);
+    const prevSealed = readExistingIfForce(groundTruthFile, "sealed/ground-truth.json", 0o600);
+    const nextPackets = `${JSON.stringify(publicPayload, null, 2)}\n`;
+    const nextSealed = `${JSON.stringify(sealedPayload, null, 2)}\n`;
+
+    writeFileAtomicallyNoFollow(packetsFile, nextPackets, "packets/cases.json", { mode: prevPackets.mode, createOnly: !force });
     try {
-      if (prevPackets !== undefined) writeFileAtomicallyNoFollow(packetsFile, prevPackets, "packets/cases.json");
-      else rmSync(packetsFile, { force: true });
-    } catch {}
-    if (prevSealed !== undefined) {
-      try { writeFileAtomicallyNoFollow(groundTruthFile, prevSealed, "sealed/ground-truth.json"); } catch {}
+      writeFileAtomicallyNoFollow(groundTruthFile, nextSealed, "sealed/ground-truth.json", { mode: prevSealed.mode, createOnly: !force });
+    } catch (error) {
+      try {
+        if (prevPackets.content !== undefined) {
+          writeFileAtomicallyNoFollow(packetsFile, prevPackets.content, "packets/cases.json", { mode: prevPackets.mode, createOnly: false });
+        } else {
+          rmSync(packetsFile, { force: true });
+        }
+      } catch {}
+      if (prevSealed.content !== undefined) {
+        try {
+          writeFileAtomicallyNoFollow(groundTruthFile, prevSealed.content, "sealed/ground-truth.json", { mode: prevSealed.mode, createOnly: false });
+        } catch {}
+      }
+      throw error;
     }
-    throw error;
+  } finally {
+    try { closeSync(lockFd); } catch {}
+    try { rmSync(lockPath, { force: true }); } catch {}
   }
 }
 
@@ -653,7 +710,7 @@ export function initDecisionEval(input: DecisionEvalInitInput): DecisionEvalInit
     records,
   };
 
-  writePairAtomicallyNoFollow(packetsFile, publicPayload, groundTruthFile, sealedPayload, force);
+  writePairAtomicallyNoFollow(evalDir, packetsFile, publicPayload, groundTruthFile, sealedPayload, force);
 
   return {
     evalDir,

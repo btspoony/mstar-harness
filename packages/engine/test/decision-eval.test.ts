@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import * as nodeOs from "node:os";
 import path from "node:path";
 import {
@@ -385,6 +385,25 @@ describe("decision-eval engine", () => {
     mkdirSync(gtPath);
     expect(() => initDecisionEval({ evalDir, force: true })).toThrow(DecisionEvalError);
     expect(readFileSync(path.join(evalDir, "packets", "cases.json"), "utf8")).toBe(originalPackets);
+
+    const permDir = path.join(root, "perm-guard");
+    initDecisionEval({ evalDir: permDir });
+    const sealedPath = path.join(permDir, "sealed", "ground-truth.json");
+    chmodSync(sealedPath, 0o600);
+    initDecisionEval({ evalDir: permDir, force: true });
+    expect(statSync(sealedPath).mode & 0o777).toBe(0o600);
+
+    const lockPath = path.join(permDir, ".decision-eval-init.lock");
+    writeFileSync(lockPath, "");
+    try {
+      initDecisionEval({ evalDir: permDir, force: true });
+      throw new Error("expected lock refusal");
+    } catch (error) {
+      expect(error).toBeInstanceOf(DecisionEvalError);
+      expect((error as DecisionEvalError).code).toBe("audit.decision-eval.exists");
+    } finally {
+      rmSync(lockPath, { force: true });
+    }
   });
 
   test("lint catches option id hints, unexpected extra fields, and unrounded length ratio overflows", () => {
