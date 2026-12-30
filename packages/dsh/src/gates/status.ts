@@ -30,6 +30,7 @@ import {
   STORE_DIRECT_WRITE_CODE,
   TAMPER_LOCK_CODE,
   TAMPER_LOCK_MANIFEST_INVALID_CODE,
+  VERIFICATION_STATE_PROTECTED_CODE,
 } from '@mstar-harness/engine/run'
 import { findingsCleanupGate } from '@mstar-harness/engine/collaboration'
 import type { GateResult, StatusV2Doc, ValidationResult } from '@mstar-harness/engine/kernel'
@@ -354,7 +355,8 @@ async function gateStatusIntent(
           (violation) =>
             violation.code === STORE_DIRECT_WRITE_CODE ||
             violation.code === TAMPER_LOCK_CODE ||
-            violation.code === TAMPER_LOCK_MANIFEST_INVALID_CODE,
+            violation.code === TAMPER_LOCK_MANIFEST_INVALID_CODE ||
+            violation.code === VERIFICATION_STATE_PROTECTED_CODE,
         )
       : []
     if (authorityRefusals.length > 0) {
@@ -362,9 +364,14 @@ async function gateStatusIntent(
       const tamperLocked = authorityRefusals.some(
         (violation) => violation.code === TAMPER_LOCK_CODE || violation.code === TAMPER_LOCK_MANIFEST_INVALID_CODE,
       )
+      const verificationProtected = authorityRefusals.some(
+        (violation) => violation.code === VERIFICATION_STATE_PROTECTED_CODE,
+      )
       const header = tamperLocked
         ? 'Tamper-lock active (unconditional — unlock through mstar verify unlock-tests)'
-        : 'store-authority refusal class; unconditional — an authority invariant, not the enforcement flag'
+        : verificationProtected
+          ? 'Verification state protected (unconditional — mutate through mstar verify or mstar run)'
+          : 'store-authority refusal class; unconditional — an authority invariant, not the enforcement flag'
       ctx.logger(LOGGER_NAME).error(
         `${target.displayPath} ${operation} VETOED (${header}):\n${authorityRefusals.map(formatViolation).join('\n')}`,
       )
@@ -382,7 +389,9 @@ async function gateStatusIntent(
         authorityRefusals,
         tamperLocked
           ? 'the target is protected by an active tamper-lock (unconditional — unlock through mstar verify unlock-tests)'
-          : 'the issue authority is not hand-writable (store-authority refusal class; unconditional — an authority invariant, not the enforcement flag)',
+          : verificationProtected
+            ? 'the target is protected verification state owned by mstar verify or mstar run (unconditional — no direct hand write can repair it)'
+            : 'the issue authority is not hand-writable (store-authority refusal class; unconditional — an authority invariant, not the enforcement flag)',
       )
     }
     if (harnessDir === null) return

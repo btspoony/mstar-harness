@@ -959,6 +959,16 @@ function activeOwnerReceiptMatches(
   });
 }
 
+function ownerWaiverBundleMatchesIds(bundleId: string, ids: ReadonlySet<string>): boolean {
+  if (ids.has(bundleId)) return true;
+  if (bundleId.startsWith("evidence:")) {
+    const segments = bundleId.slice("evidence:".length).split("/").filter((segment) => segment !== "");
+    return segments.length > 0 && segments.length <= 2 && segments.every((segment) => ids.has(segment));
+  }
+  const notes = /^notes:\d{4}-\d{2}-\d{2}\/([^/]+)$/.exec(bundleId);
+  return notes !== null && ids.has(notes[1]!);
+}
+
 function activeOwnerWaiverReceiptForMemo(args: {
   files: readonly string[];
   memoId: string;
@@ -990,10 +1000,7 @@ function activeOwnerWaiverReceiptForMemo(args: {
     }
     const bundle = record.bundleId.trim();
     if (bundle === "") continue;
-    for (const candidate of args.bundleCandidates) {
-      if (candidate === "" || candidate === "ad-hoc") continue;
-      if (bundle === candidate || bundle.endsWith(`:${candidate}`) || bundle.endsWith(`/${candidate}`)) return record;
-    }
+    if (ownerWaiverBundleMatchesIds(bundle, args.bundleCandidates)) return record;
   }
   return null;
 }
@@ -1029,10 +1036,9 @@ function assertOwnerWaivedAttested(args: {
     ]),
   ];
   const bundleCandidates = new Set<string>();
-  for (const id of args.bundleIds) {
+  for (const id of [args.runId, args.planId, ...args.bundleIds]) {
     if (typeof id === "string" && id.trim() !== "") bundleCandidates.add(id.trim());
   }
-  for (const file of files) bundleCandidates.add(basename(dirname(file)));
   const receipt = activeOwnerWaiverReceiptForMemo({
     files,
     memoId: args.memoId,

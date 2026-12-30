@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolveProcessHarnessDir, resolveRunsDir } from "@mstar-harness/engine/kernel";
-import { readRunLedger, scanRunOpenSteeringMemos } from "@mstar-harness/engine/run";
+import { readRunLedger, scanRunOpenSteeringMemos, type RunLedger } from "@mstar-harness/engine/run";
 import {
   DEFAULT_PR_BOT_CHECK,
   decideThreadGate,
@@ -479,31 +479,43 @@ function resolvePrHeadBranch(value: { head: string; host: string; owner: string;
   return null;
 }
 
+type SteeringBlockedRun = { run_id: string; open_memos: string[] };
+type SteeringGateCheck = {
+  blocked: SteeringBlockedRun[];
+  unreadableRun: { runId: string; cause: string } | null;
+};
+
 function steeringBlockedRuns(
   harnessDir: string,
   explicitRun: string | undefined,
   headBranch: string | null,
-): Array<{ run_id: string; open_memos: string[] }> {
-  const blocked: Array<{ run_id: string; open_memos: string[] }> = [];
+): SteeringGateCheck {
+  const blocked: SteeringBlockedRun[] = [];
   const consider = (runId: string): void => {
     const openMemos = scanRunOpenSteeringMemos(harnessDir, runId);
     if (openMemos.length > 0) blocked.push({ run_id: runId, open_memos: openMemos });
   };
   const explicit = explicitRun?.trim() ?? "";
   if (explicit !== "") {
+    let ledger: RunLedger;
     try {
-      const ledger = readRunLedger(harnessDir, explicit);
-      if (ledger.status === "active") consider(ledger.id);
-    } catch {}
-    return blocked;
+      ledger = readRunLedger(harnessDir, explicit);
+    } catch (error) {
+      return {
+        blocked,
+        unreadableRun: { runId: explicit, cause: error instanceof Error ? error.message : String(error) },
+      };
+    }
+    if (ledger.status === "active") consider(ledger.id);
+    return { blocked, unreadableRun: null };
   }
-  if (headBranch === null || headBranch === "") return blocked;
+  if (headBranch === null || headBranch === "") return { blocked, unreadableRun: null };
   const runsDir = resolveRunsDir(harnessDir, { harnessDir });
   let entries;
   try {
     entries = readdirSync(runsDir, { withFileTypes: true });
   } catch {
-    return blocked;
+    return { blocked, unreadableRun: null };
   }
   for (const entry of entries) {
     if (!entry.isDirectory() || !existsSync(join(runsDir, entry.name, "ledger.json"))) continue;
@@ -513,7 +525,7 @@ function steeringBlockedRuns(
       if (ledger.tracks.some((track) => (track.branch ?? "").trim().replace(/^refs\/heads\//, "") === headBranch)) consider(ledger.id);
     } catch {}
   }
-  return blocked;
+  return { blocked, unreadableRun: null };
 }
 
 async function mergeGate(input: Input, context: InvocationContext): Promise<CommandEnvelope> {
@@ -556,7 +568,19 @@ async function mergeGate(input: Input, context: InvocationContext): Promise<Comm
   const maxPages = Number(input.maxPages ?? "50");
   if (!Number.isInteger(maxPages) || maxPages < 1) throw new UsageError("--max-pages requires a positive integer");
   const harnessDir = context.controlRoot ?? resolveProcessHarnessDir(context.cwd);
-  const blocked = harnessDir === null ? [] : steeringBlockedRuns(harnessDir, input.run, resolvePrHeadBranch(resolved.value));
+  const steering = harnessDir === null
+    ? { blocked: [], unreadableRun: null }
+    : steeringBlockedRuns(harnessDir, input.run, resolvePrHeadBranch(resolved.value));
+  if (steering.unreadableRun !== null) {
+    // reachability: manual — the action-word scanner reads `mstar run` as a second command; pr-merge-gate-explicit-run.test.ts pins the executable recovery.
+    return refusalEnvelope({
+      command: id, status: "refused", code: "pr.merge-gate.run-unreadable", exitCode: 1,
+      message: `Cannot verify open Steering Memos for --run ${steering.unreadableRun.runId}: ${steering.unreadableRun.cause}`,
+      details: { head, provider: providerId, run_id: steering.unreadableRun.runId },
+      recovery: "Inspect the ledger with mstar run status --run <id>; if it does not exist, create it with mstar run init --id <id>, then rerun mstar pr merge-gate --pr <n>.",
+    });
+  }
+  const blocked = steering.blocked;
   if (blocked.length > 0) {
     const openMemos = [...new Set(blocked.flatMap((entry) => entry.open_memos))].sort();
     return refusalEnvelope({
