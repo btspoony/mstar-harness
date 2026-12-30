@@ -131,6 +131,8 @@ export type VerificationMemo = {
   recovery_cp_sha: string | null;
   recovery_attempt_id: string | null;
   recovery_note: string | null;
+  goal_contract_revision?: string | null;
+  prototype_revision?: string | null;
   created_at: string;
   resolved_at: string | null;
 };
@@ -866,6 +868,7 @@ type OwnerDecisionReceipt = {
   receiptId: string;
   supersedes: string | null;
   action: string;
+  selectedOption: string | null;
   decisionKey: string;
   targetRevision: string;
   bundleId: string;
@@ -895,6 +898,7 @@ function parseOwnerDecisionReceipts(content: string, sourceFile: string): OwnerD
         receiptId: data.receipt_id,
         supersedes: data.supersedes ?? null,
         action: data.action ?? "",
+        selectedOption: data.selected_option ?? null,
         decisionKey: data.decision_key ?? "",
         targetRevision: data.target_revision ?? "",
         bundleId: data.bundle_id ?? "",
@@ -942,7 +946,9 @@ function activeOwnerReceiptMatches(
   return records.some((record) => {
     if (superseded.has(record.decisionId)) return false;
     if (record.receiptId !== receiptQuery && record.decisionId !== receiptQuery) return false;
-    if (WAIVER_ACTIONS[record.action.trim().toLowerCase()] !== true) return false;
+    const waiverAction = record.action.trim().toLowerCase();
+    const selectedWaiver = (record.selectedOption ?? "").trim().toLowerCase();
+    if (WAIVER_ACTIONS[waiverAction === "select" && selectedWaiver !== "" ? selectedWaiver : waiverAction] !== true) return false;
     const target = record.targetRevision.trim();
     if (target !== "" && target !== "N/A") {
       const segments = target.split("+").map((segment) => segment.trim()).filter(Boolean);
@@ -988,7 +994,9 @@ function activeOwnerWaiverReceiptForMemo(args: {
   );
   for (const record of records) {
     if (superseded.has(record.decisionId)) continue;
-    if (WAIVER_ACTIONS[record.action.trim().toLowerCase()] !== true) continue;
+    const waiverAction = record.action.trim().toLowerCase();
+    const selectedWaiver = (record.selectedOption ?? "").trim().toLowerCase();
+    if (WAIVER_ACTIONS[waiverAction === "select" && selectedWaiver !== "" ? selectedWaiver : waiverAction] !== true) continue;
     if (args.receiptQuery !== null && record.receiptId !== args.receiptQuery && record.decisionId !== args.receiptQuery) continue;
     const key = record.decisionKey.trim();
     if (key !== `steering:${args.memoId}` && key !== args.memoId) continue;
@@ -1799,6 +1807,8 @@ function formatMemoFile(
     `attempt_id: ${memo.attempt_id}`,
     `verdict: ${memo.verdict}`,
     `disposition: ${memo.disposition ?? "pending"}`,
+    `goal_contract_revision: ${memo.goal_contract_revision ?? manifest.goal_contract_revision}`,
+    `prototype_revision: ${memo.prototype_revision ?? manifest.prototype_revision}`,
     "---",
     "",
     `# ${title}`,
@@ -2040,6 +2050,8 @@ function loadDiskMemoById(steeringDir: string, memoId: string): VerificationMemo
       recovery_cp_sha: recoveryCpSha === "N/A" ? null : recoveryCpSha,
       recovery_attempt_id: recoveryAttemptId === "N/A" ? null : recoveryAttemptId,
       recovery_note: recoveryNote === "N/A" ? null : recoveryNote,
+      goal_contract_revision: parseHeaderField(header, "goal_contract_revision"),
+      prototype_revision: parseHeaderField(header, "prototype_revision"),
       created_at: parseHeaderField(header, "created_at") ?? new Date().toISOString(),
       resolved_at: resolvedAt === "N/A" ? null : resolvedAt,
     };
@@ -2102,7 +2114,7 @@ export function scanRunOpenSteeringMemos(harnessRoot: string, runId: string): st
   const memoDirs = [evidenceRoot];
   try {
     for (const entry of readdirSync(evidenceRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name === "steering" || entry.name === "packets" || entry.name.startsWith(".")) continue;
+      if (!entry.isDirectory() || entry.name === "steering" || entry.name === "packets") continue;
       memoDirs.push(join(evidenceRoot, entry.name));
     }
   } catch {}
@@ -2212,6 +2224,8 @@ function missingCheckpointsFor(
       (m) =>
         m.status === "resolved" &&
         m.disposition === "owner-waived" &&
+        m.goal_contract_revision === currentGoalRevision &&
+        m.prototype_revision === currentPrototypeRevision &&
         (cpNormalized === null || normalizeCp(m.cp) === cpNormalized),
     );
 
@@ -2275,11 +2289,17 @@ function preparePlanManifestState(args: {
   const { frontmatter, body, resolvedPath } = parsePlanDocument(args.planFilePath);
   const { cadence: rawCadence, surface, goalContractRevision, prototypeRevision: planPrototypeRevision } =
     extractCadenceAndSurface(frontmatter);
+  const existingAdvance =
+    args.existingPrototypeRevision === undefined
+      ? "unknown"
+      : args.prototypeRevision === args.existingPrototypeRevision
+        ? "same"
+        : revisionAdvanceState(args.existingPrototypeRevision, args.prototypeRevision ?? "");
   const explicitForwardFromManifest =
     args.prototypeRevision !== undefined &&
     args.existingPrototypeRevision !== undefined &&
     isPinnedPrototypeRevision(planPrototypeRevision) &&
-    revisionAdvanceState(args.existingPrototypeRevision, args.prototypeRevision) === "forward" &&
+    (existingAdvance === "forward" || existingAdvance === "same") &&
     (revisionAdvanceState(planPrototypeRevision, args.prototypeRevision) === "forward" ||
       planPrototypeRevision === args.prototypeRevision);
   assertPrototypeRevisionMatches(
@@ -3511,6 +3531,8 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         recovery_cp_sha: null,
         recovery_attempt_id: null,
         recovery_note: null,
+        goal_contract_revision: manifest.goal_contract_revision,
+        prototype_revision: manifest.prototype_revision,
         created_at: now,
         resolved_at: null,
       };

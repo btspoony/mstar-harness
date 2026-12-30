@@ -254,4 +254,27 @@ describe("mstar view decide steering receipt atomicity", () => {
     const after = existsSync(fixture.decisionsPath) ? readFileSync(fixture.decisionsPath, "utf8") : null;
     expect(after).toBe(before);
   });
+
+  test("select with option owner-waive resolves the memo and writes a waiver receipt", async () => {
+    const fixture = await seededFixture(false);
+    const ctx = invocation(fixture.root);
+    const decided = await executeCommand(
+      "view.decide",
+      {
+        harness: fixture.harness,
+        bundle: BUNDLE_ID,
+        key: DECISION_KEY,
+        revision: TARGET_REVISION,
+        action: "select",
+        option: "owner-waive",
+        note: "owner accepted the risk",
+      },
+      ctx,
+    );
+    expect(decided).toMatchObject({ status: "ok", code: "view.decided", exitCode: 0 });
+    expect(memoFromManifest(fixture.manifestPath, "memo-001")).toMatchObject({
+      status: "resolved",
+      disposition: "owner-waived",
+    });
+  });
 });

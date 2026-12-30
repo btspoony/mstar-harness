@@ -12,6 +12,7 @@ import {
   inspectVerification,
   recordVerification,
   resolveSteeringMemo,
+  scanRunOpenSteeringMemos,
 } from "../src/domains/run/verification.js";
 
 const TEMP_DIRS: string[] = [];
@@ -282,5 +283,65 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     expect(recordError).toBeInstanceOf(VerificationError);
     expect((recordError as VerificationError).code).toBe("verify.packet-contaminated");
     expect(readManifestFile(manifestPath).prototype_revision).toBe("p2");
+  });
+
+  test("plan-backed explicit prototype advance can repeat while the plan names the old revision", () => {
+    const harness = makeTempDir("plan-proto-repeat");
+    const planPath = writeText(
+      join(harness, "plans", "p-repeat.md"),
+      "---\nplan_id: p-repeat\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r1\nprototype_revision: proto-2\n---\n\n## Goal Contract\n- G1: Repeat\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
+    );
+    initVerification({ harnessRoot: harness, runId: "wf-repeat", planId: "p-repeat", planFilePath: planPath, cwd: harness });
+    const first = initVerification({ harnessRoot: harness, runId: "wf-repeat", planId: "p-repeat", planFilePath: planPath, prototypeRevision: "proto-9", cwd: harness });
+    expect(first.manifest.prototype_revision).toBe("proto-9");
+    const second = initVerification({ harnessRoot: harness, runId: "wf-repeat", planId: "p-repeat", planFilePath: planPath, prototypeRevision: "proto-9", cwd: harness });
+    expect(second.manifest.prototype_revision).toBe("proto-9");
+  });
+
+  test("scanRunOpenSteeringMemos includes dot-prefixed plan directories", () => {
+    const harness = makeTempDir("dot-plan-memos");
+    const memoPath = join(harness, "evidence", "run", ".release", "steering", "memo-001.md");
+    writeText(memoPath, "---\nmemo_id: memo-001\nstatus: open\n---\n");
+    expect(scanRunOpenSteeringMemos(harness, "run")).toContain("memo-001");
+  });
+
+  test("owner-waived memo from an older revision does not satisfy a later revision", () => {
+    const harness = makeTempDir("waiver-revision");
+    const planPath = writeText(
+      join(harness, "plans", "p-rev.md"),
+      "---\nplan_id: p-rev\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r1\nprototype_revision: p1\n---\n\n## Goal Contract\n- G1: Rev\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
+    );
+    initVerification({ harnessRoot: harness, runId: "run-rev", planId: "p-rev", planFilePath: planPath, cwd: harness });
+    const manifestPath = join(harness, "evidence", "run-rev", "p-rev", "manifest.json");
+    const manifest = readManifestFile(manifestPath);
+    manifest.goal_contract_revision = "r2";
+    manifest.prototype_revision = "p2";
+    manifest.memos = [
+      {
+        memo_id: "memo-001",
+        status: "resolved",
+        cp: "CP1",
+        cp_sha: "sha-1",
+        attempt_id: "att-001",
+        verdict: "impl-drift",
+        memo_path: writeText(join(harness, "evidence", "run-rev", "p-rev", "steering", "memo-001.md"), "---\nmemo_id: memo-001\nstatus: resolved\n---\n"),
+        counterexample: null,
+        disposition: "owner-waived",
+        recovery_cp_sha: null,
+        recovery_attempt_id: null,
+        recovery_note: "waived at r1/p1",
+        goal_contract_revision: "r1",
+        prototype_revision: "p1",
+        created_at: "2026-01-01T00:00:00.000Z",
+        resolved_at: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    writeText(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    writeText(
+      planPath,
+      "---\nplan_id: p-rev\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r2\nprototype_revision: p2\n---\n\n## Goal Contract\n- G1: Rev\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
+    );
+    const result = inspectVerification({ harnessRoot: harness, runId: "run-rev", planId: "p-rev", planFilePath: planPath });
+    expect(result.gate?.missing_checkpoints ?? []).toContain("CP1");
   });
 });
