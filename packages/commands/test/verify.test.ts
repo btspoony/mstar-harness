@@ -179,6 +179,28 @@ function isAlive(pid: number): boolean {
   }
 }
 
+async function waitForPidFile(pidFile: string, timeoutMs = 5000): Promise<number> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    let pid = 0;
+    try {
+      pid = Number(readFileSync(pidFile, "utf8").trim());
+    } catch {
+      pid = 0;
+    }
+    if (Number.isInteger(pid) && pid > 0) return pid;
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for pid file: ${pidFile}`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+async function waitForExit(pid: number, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (isAlive(pid) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 describe("verify command family", () => {
   test("verify.init supports minimal flags, soft-lands final cadence, and refuses plan conflict", async () => {
     const f = fixture();
@@ -761,23 +783,26 @@ describe("verify command family", () => {
 
     const abortPidFile = path.join(f.root, "journey-grandchild-abort.pid");
     const controller = new AbortController();
-    const started = Date.now();
-    const abortTimer = setTimeout(() => controller.abort(new Error("stop")), 150);
+    const abortCommand = executeCommand("verify.journey", {
+      run: "wf-j-abort",
+      scenario: "S1",
+      command: `(sleep 60) & printf '%s\\n' "$!" > "${abortPidFile}.tmp" && mv "${abortPidFile}.tmp" "${abortPidFile}"; wait`,
+      harness: f.harness,
+    }, { ...invocation(f.root, null, spawnProcess), signal: controller.signal });
+    let abortPid = 0;
+    let abortStarted = 0;
     try {
-      const aborted = await executeCommand("verify.journey", {
-        run: "wf-j-abort",
-        scenario: "S1",
-        command: `(sleep 60) & echo $! > "${abortPidFile}"; wait`,
-        harness: f.harness,
-      }, { ...invocation(f.root, null, spawnProcess), signal: controller.signal });
-      expect(aborted.code).toBe("command.cancelled");
+      abortPid = await waitForPidFile(abortPidFile);
+      abortStarted = Date.now();
+      controller.abort(new Error("stop"));
+      expect((await abortCommand).code).toBe("command.cancelled");
     } finally {
-      clearTimeout(abortTimer);
+      if (!controller.signal.aborted) controller.abort(new Error("cleanup"));
+      await abortCommand.catch(() => undefined);
     }
-    expect(Date.now() - started).toBeLessThan(5000);
-    const abortPid = Number(readFileSync(abortPidFile, "utf8").trim());
+    expect(Date.now() - abortStarted).toBeLessThan(5000);
     expect(Number.isInteger(abortPid) && abortPid > 0).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await waitForExit(abortPid);
     expect(isAlive(abortPid)).toBe(false);
 
     let capturedNoisyStdout = "";
@@ -805,24 +830,27 @@ describe("verify command family", () => {
 
     const trapPidFile = path.join(f.root, "trap-grandchild.pid");
     const trapController = new AbortController();
-    const trapTimer = setTimeout(() => trapController.abort(new Error("caller abort")), 100);
+    const trapCommand = spawnProcess({
+      argv: ["sh", "-c", `trap '' TERM; (sleep 60) & printf '%s\\n' "$!" > "${trapPidFile}.tmp" && mv "${trapPidFile}.tmp" "${trapPidFile}"; sleep 60`],
+      cwd: f.root,
+      env: { ...process.env } as Record<string, string>,
+      stdinMode: "ignore",
+      signal: trapController.signal,
+      processGroup: true,
+      maxTailBytes: 16 * 1024,
+    });
+    let trapPid = 0;
     try {
-      const trapped = await spawnProcess({
-        argv: ["sh", "-c", `trap '' TERM; (sleep 60) & echo $! > "${trapPidFile}"; sleep 60`],
-        cwd: f.root,
-        env: { ...process.env } as Record<string, string>,
-        stdinMode: "ignore",
-        signal: trapController.signal,
-        processGroup: true,
-        maxTailBytes: 16 * 1024,
-      });
+      trapPid = await waitForPidFile(trapPidFile);
+      trapController.abort(new Error("caller abort"));
+      const trapped = await trapCommand;
       expect(trapped.timeout).toBeUndefined();
     } finally {
-      clearTimeout(trapTimer);
+      if (!trapController.signal.aborted) trapController.abort(new Error("cleanup"));
+      await trapCommand.catch(() => undefined);
     }
-    const trapPid = Number(readFileSync(trapPidFile, "utf8").trim());
     expect(Number.isInteger(trapPid) && trapPid > 0).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await waitForExit(trapPid);
     expect(isAlive(trapPid)).toBe(false);
   }, { timeout: 30_000 });
 
