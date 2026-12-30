@@ -240,7 +240,10 @@ export type RenderedPromotedDocument = {
 
 function quotePrecedentTrigger(value: string): string {
   const oneLine = value.replace(/\s+/g, " ").trim();
-  const plainSafe = oneLine !== "" && !/[:#"'\\]/.test(oneLine) && !/^[\[\]{}&*!>|%@`-]/.test(oneLine);
+  const plainSafe = oneLine !== ""
+    && !/[:#"'\\]/.test(oneLine)
+    && !/^[\[\]{}&*!>|%@`-]/.test(oneLine)
+    && !/^(?:true|false|null|~|-?\d+(?:\.\d+)?)$/i.test(oneLine);
   return plainSafe ? oneLine : `|-\n  ${oneLine}`;
 }
 

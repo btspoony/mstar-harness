@@ -621,7 +621,30 @@ describe("skill-draft.promote", () => {
     );
     expect(leakedTrigger).toMatchObject({ status: "refused", code: "skill-draft.lint-failed", exitCode: 1 });
 
-    for (const trigger of ["It's time: don't break 'quotes'", 'Revisit when: API "v2" at C:\\path # p95']) {
+    const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+    writeText(
+      path.join(repo, ".agents/decisions/principles.md"),
+      `---\nkind: "principles"\nsync_commit: "${headSha}"\ncovered_paths: []\n---\n\n# Principles\n\n## P1\n- Scope: tests.\n`,
+    );
+    writeText(
+      path.join(repo, ".agents/decisions/goals.md"),
+      `---\nkind: "goals"\nsync_commit: "${headSha}"\ncovered_paths: []\n---\n\n# Goals\n\n## Subsystem Goals & Guardrails\n\n| Subsystem | Goal | Guardrail |\n| --- | --- | --- |\n| Engine | Deterministic | Pure core |\n`,
+    );
+    writeText(
+      path.join(repo, ".agents/decisions/autonomy.md"),
+      `---\nkind: "autonomy"\nsync_commit: "${headSha}"\ncovered_paths: []\n---\n\n# Autonomy\n\n## L0\n\n## L1\n\n## Single-override revocation ledger\n`,
+    );
+    const triggers = [
+      "It's time: don't break 'quotes'",
+      'Revisit when: API "v2" at C:\\path # p95',
+      "2027",
+      "123",
+      "true",
+      "false",
+      "null",
+      "~",
+    ];
+    for (const trigger of triggers) {
       const quotedTrigger = okData<{ targetFile: string }>(
         await executeCommand(
           "skill-draft.promote",
@@ -639,6 +662,12 @@ describe("skill-draft.promote", () => {
       const quotedText = readFileSync(quotedTrigger.targetFile, "utf8");
       const { frontmatter } = extractFrontmatterAndBody(quotedText);
       expect(parseDocumentFrontmatter(frontmatter, "precedent.md").reconsider_trigger).toBe(trigger);
+      const lintResult = await executeCommand(
+        "lint",
+        { type: "decisions", target: path.join(repo, ".agents", "decisions") },
+        context(),
+      );
+      expect(lintResult.exitCode).toBe(0);
     }
   });
 
