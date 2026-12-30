@@ -23,7 +23,7 @@ Attach these four compact fields before recommending a direction or locking a no
 
 | Tier | Entry condition | Required behavior |
 | --- | --- | --- |
-| **`L0` — Mandatory Stop** | Security/auth/secrets/billing; merge/publish/GA authorization; irreversible API/schema/data contracts; unresolved `P#` vs `P#` conflicts; guardrail breaches; uncalibrated domains (no `mstar audit decision-eval score` or `<85%`). | Stop and ask the Owner before acting. Defaults, confidence scores, or silence never authorize an `L0` action. |
+| **`L0` — Mandatory Stop** | Security/auth/secrets/billing; merge/publish/GA authorization; irreversible API/schema/data contracts; unresolved `P#` vs `P#` conflicts; guardrail breaches; uncalibrated domains (no recorded `l1Eligible: true` from `audit decision-eval score`: `>=85%` on `>=5` cases). | Stop and ask the Owner before acting. Defaults, confidence scores, or silence never authorize an `L0` action. |
 | **`L1` — Opt-In Reversible Autonomy** | Active **only** when explicitly delegated by the Owner (never silent). Reversible with clean rollback, unambiguous `P#` tie-breaker, and clean live probe. | Proceed and record an **async Decision Log** (plan/Goal Contract or `{NOTES_DIR}` bundle) citing `P#`, probe, rollback, and calibration source. |
 
 ### Single-Override Revocation (Circuit Breaker)

@@ -330,7 +330,7 @@ function assertNotSymlinkIfPresent(targetPath: string, label: string): "absent" 
   return "other";
 }
 
-function readJsonFileNoFollow(filePath: string, label: string): unknown {
+function readTextFileNoFollow(filePath: string, label: string): string {
   const kind = assertNotSymlinkIfPresent(filePath, label);
   if (kind === "absent") {
     throw new DecisionEvalError(
@@ -343,30 +343,33 @@ function readJsonFileNoFollow(filePath: string, label: string): unknown {
     throw new DecisionEvalError(
       "audit.decision-eval.invalid-file",
       `${label} is not a regular file: ${filePath}`,
-      "Replace the target with a regular JSON file, then rerun mstar audit decision-eval.",
+      "Replace the target with a regular file, then rerun mstar audit decision-eval lint --dir <abs>.",
     );
   }
   let fd: number | undefined;
-  let text: string;
   try {
     fd = openSync(filePath, constants.O_RDONLY | constants.O_NOFOLLOW);
-    text = readFileSync(fd, "utf8");
+    return readFileSync(fd, "utf8");
   } catch {
     throw new DecisionEvalError(
       "audit.decision-eval.unreadable",
       `${label} unreadable: ${filePath}`,
-      "Restore read access to the JSON file, then rerun mstar audit decision-eval.",
+      "Restore read access to the file, then rerun mstar audit decision-eval lint --dir <abs>.",
     );
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
+}
+
+function readJsonFileNoFollow(filePath: string, label: string): unknown {
+  const text = readTextFileNoFollow(filePath, label);
   try {
     return JSON.parse(text);
   } catch {
     throw new DecisionEvalError(
       "audit.decision-eval.invalid-json",
       `${label} is not valid JSON: ${filePath}`,
-      "Fix the JSON syntax errors in the file, then rerun mstar audit decision-eval.",
+      "Fix the JSON syntax errors in the file, then rerun mstar audit decision-eval lint --dir <abs>.",
     );
   }
 }
@@ -743,7 +746,12 @@ function scanObjectForForbiddenKeys(value: unknown, relPath: string, keyPath: st
   }
 }
 
-function walkPacketsDirNoFollow(evalDir: string, packetsDir: string, violations: DecisionEvalViolation[]): void {
+function walkPacketsDirNoFollow(
+  evalDir: string,
+  packetsDir: string,
+  casesFile: string,
+  violations: DecisionEvalViolation[],
+): void {
   const walk = (dir: string): void => {
     const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
@@ -782,6 +790,21 @@ function walkPacketsDirNoFollow(evalDir: string, packetsDir: string, violations:
           continue;
         }
         scanObjectForForbiddenKeys(parsed, rel, "", violations);
+        if (full !== casesFile) {
+          scanRawStringsForLeakage(parsed, rel, "", violations);
+        }
+      } else {
+        const text = readTextFileNoFollow(full, rel);
+        for (const pattern of LEAKAGE_PATTERNS) {
+          if (pattern.re.test(text)) {
+            violations.push({
+              code: "decision-eval.leakage",
+              path: rel,
+              rule: pattern.rule,
+              message: `${rel} matches leakage rule "${pattern.rule}".`,
+            });
+          }
+        }
       }
     }
   };
@@ -1019,7 +1042,7 @@ export function lintDecisionEval(input: DecisionEvalLintInput): DecisionEvalLint
   const violations: DecisionEvalViolation[] = [];
   const warnings: DecisionEvalWarning[] = [];
 
-  walkPacketsDirNoFollow(evalDir, packetsDir, violations);
+  walkPacketsDirNoFollow(evalDir, packetsDir, packetsFile, violations);
 
   const publicRaw = readJsonFileNoFollow(packetsFile, "packets/cases.json");
   const groundTruthRaw = readJsonFileNoFollow(groundTruthFile, "sealed/ground-truth.json");
@@ -1253,7 +1276,8 @@ function rawRate(rate: DecisionEvalRate): number {
 
 /**
  * Score `closecall-predictions/v1` outputs against `packets/cases.json` and `sealed/ground-truth.json`.
- * Separates `discriminating` vs `regression` buckets, flags saturation, and computes `l1Eligible`.
+ * Separates `discriminating` vs `regression` buckets and flags `saturated` independently of `l1Eligible`
+ * (`l1Eligible` tracks Arm B's discriminating threshold: rate >= 0.85 across >= 5 cases).
  */
 export function scoreDecisionEval(input: DecisionEvalScoreInput): DecisionEvalScoreResult {
   const evalDir = resolve(input.evalDir);

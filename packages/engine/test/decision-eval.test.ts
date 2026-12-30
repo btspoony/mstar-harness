@@ -136,7 +136,7 @@ describe("decision-eval engine", () => {
     const harness = path.join(root, ".mstar");
     const bundleDir = path.join(harness, "notes", "2026-12-30", "bundle-x");
     mkdirSync(bundleDir, { recursive: true });
-    const fakeSecret = "sk_live_TESTONLYFAKEVALUE123456";
+    const fakeSecret = ["sk", "live", "TESTONLYFAKEVALUE123456"].join("_");
     writeFileSync(path.join(bundleDir, "goal-contract.md"), [
       "# Goal Contract",
       "",
@@ -237,12 +237,18 @@ describe("decision-eval engine", () => {
       path.join(evalDir, "packets", "ground-truth.json"),
       JSON.stringify({ true_option: "A", source_ref: "leak/path" }),
     );
+    writeFileSync(
+      path.join(evalDir, "packets", "context.md"),
+      "Extra context mentioning docs/adr/example and #777.\n",
+    );
 
     const lint = lintDecisionEval({ evalDir });
     expect(lint.ok).toBe(false);
     expect(lint.violations.some((v) => v.code === "decision-eval.ground-truth-in-packets")).toBe(true);
     expect(lint.violations.some((v) => v.code === "decision-eval.forbidden-key-in-packets" && v.rule === "true_option")).toBe(true);
     expect(lint.violations.some((v) => v.code === "decision-eval.forbidden-key-in-packets" && v.rule === "source_ref")).toBe(true);
+    expect(lint.violations.some((v) => v.code === "decision-eval.leakage" && v.path === "packets/context.md" && v.rule === "adr-path")).toBe(true);
+    expect(lint.violations.some((v) => v.code === "decision-eval.leakage" && v.path === "packets/context.md" && v.rule === "hash-ref")).toBe(true);
     const leakRules = new Set(lint.violations.filter((v) => v.code === "decision-eval.leakage").map((v) => v.rule));
     for (const rule of ["adr-path", "issue-id", "owner-decision-id", "decision-id", "hash-ref", "commit-sha", "recommended-tag", "sync-commit", "semver-tag"]) {
       expect(leakRules.has(rule)).toBe(true);

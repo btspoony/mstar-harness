@@ -55,12 +55,12 @@ For each primary module / package identified in 1.1:
 
 ## Phase 2: Distill `design-principles` and `project-goals` skills
 
-Author two `<= 80`-line, zero-CLI skills directly under `.agents/skills/` (standalone; `mstar harness init --compass` is Phase 6 opt-in only, and placeholders must be replaced):
+Author two `<= 80`-line, zero-CLI skills under `.agents/skills/` (standalone; `mstar harness init --compass` opt-in in Phase 6; replace placeholders):
 
 - **`design-principles/SKILL.md`** (`kind: "design-principles"`): tie-breakers (**scope**, **tradeoff order**, **counter-example**) + `## Autonomy Tiers & Revocation (L0 / L1)` (`L0` stops, opt-in `L1` + Decision Log, single-override revocation).
 - **`project-goals/SKILL.md`** (`kind: "project-goals"`): mission, subsystem table with `Status` (`baseline|tracking|healthy|drifting`) / `Baseline -> Target`, guardrails, eval pointers, north stars.
 
-Frontmatter: `name`, `description`, `sync_commit`, `kind`, `covered_paths`. Check: `mstar lint --type repo-skills` (>80L warns), `mstar audit health`, `mstar audit decision-eval`.
+Frontmatter: `name`, `description`, `sync_commit`, `kind`, `covered_paths`. Check: `mstar lint --type repo-skills`, `mstar audit health`; cohort: `mstar audit decision-eval lint --dir <abs>`.
 
 ### Maintenance triggers
 
