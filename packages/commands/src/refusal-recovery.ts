@@ -265,7 +265,7 @@ const RECOVERY_ARGV: Readonly<Partial<Record<RecoveryIntent, (context: Context) 
   },
   "verify.manifest-status": ({ details }) => ({
     argv: [withHarness(withPlan(["mstar", "verify", "status", "--run", text(details?.run_id, "<run-id>")], details), details)],
-    prose: "Inspect the existing manifest, then rerun the same command with matching flags (matching --prototype-revision, or matching plan id and cadence on init), or use a distinct --run id.",
+    prose: "Inspect the existing manifest, then rerun the same command with matching flags (matching --prototype-revision, or matching plan id and cadence on init), advance the manifest for a revision drift with mstar verify init --run <run-id> --plan <plan-id>, or use a distinct --run id.",
   }),
   "verify.packet-clean": ({ details }) => ({
     argv: [withHarness(withPlan(["mstar", "verify", "packet", "--run", text(details?.run_id, "<run-id>"), "--cp", text(details?.cp, "<CPk>"), "--observation-text", "<text>"], details), details)],
