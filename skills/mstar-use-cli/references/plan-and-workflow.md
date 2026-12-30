@@ -44,7 +44,7 @@ Track status updates on a landed track that only touch `--pr` or non-scope metad
 
 Unresolvable control harness refuses `planboard.harness-unresolved` — pass `--harness <abs>` or run `mstar harness paths`.
 
-## Verification (`mstar verify --run`)
+## Verification (`mstar verify <verb> --run`)
 
 All five core verification verbs require `--run <id>` and accept optional `--plan <id>` and `--harness <dir>`. Evidence is written under `{HARNESS_DIR}/evidence/<run-id>/` (or `{HARNESS_DIR}/evidence/<run-id>/<plan-id>/` when `--plan` differs from `--run`).
 

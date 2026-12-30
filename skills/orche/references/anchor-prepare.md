@@ -15,7 +15,7 @@ Owner may run/skip. Method: `mstar-prepare`; craft: `mstar-roles/references/prot
 ## Dual orchestration
 
 1. **Simple single prototype (`orche` -> bounded `drt`):** one bounded writable `drt` `prototyper` (`mstar roles direct --request-kind prototype --mode writable`) in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`; no product/branch/run-ledger writes or Done/merge.
-2. **Complex multi-screen prototype + blind `verifier` pre-check (`orche` -> `mgr`):** Delegate Anchor dir. `Mgr` drafts in `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`; owning `mgr` runs standalone `mstar verify --run <id>` and the blind `verifier` judges it (`--goal-file`, `--prototype-file`, `--prototype-revision`, `## Prototype Baseline` pointer only, no raw source). Memos: bump/re-verify; digest, no code/run-ledger edits.
+2. **Complex multi-screen prototype + blind `verifier` pre-check (`orche` -> `mgr`):** Delegate Anchor dir. `Mgr` drafts in `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`; owning `mgr` runs standalone `mstar verify init --run <id>` and `mstar verify status --run <id>` and the blind `verifier` judges it (`--goal-file`, `--prototype-file`, `--prototype-revision`, `## Prototype Baseline` pointer only, no raw source). Memos: bump/re-verify; digest, no code/run-ledger edits.
    - Pre-impl issues: `--verdict prototype-drift` (not `impl-drift`); canonical: `on-track`, `goal-or-assumption-break`, `evidence-missing`.
 
 ## Anchor Bundle contract

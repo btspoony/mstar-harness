@@ -13,7 +13,7 @@ Read `mstar-harness-core` first for lifecycle and authorization. Read `mstar-bra
 
 ## Workflow
 
-- **OD-004:** `ADR: <path|none>` + Spec + Knowledge + `mstar audit health` + `mstar verify status --run <slug>`.
+- **OD-004:** `ADR: <path|none>` + Spec + Knowledge + `mstar audit health` + `mstar verify status --run <slug>`; persist packet/memo via `mstar verify init --run <slug>`.
 
 1. Resolve the route and authorization source (`references/pr-delivery.md`, **Authorization source**); missing policy or approval is STOP.
 2. Publish the PR on the registered head and base (`references/pr-delivery.md` § Publish the PR) with the body written from `references/pr-description.md`.

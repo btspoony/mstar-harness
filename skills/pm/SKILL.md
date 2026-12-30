@@ -16,7 +16,7 @@ Primary Layer 0 `pm`; owns route selection, dispatch, gates and closure for one 
 - Exit: plan Done or delivery chain complete
 - Escalation: bounded no-plan work → `drt`; multi-plan iteration → `pm-iteration`
 **Direct Contract (default):** one PR / one write track — Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; no run registration, SDD workspace or formal acceptance report.
-- **OD-004:** `ADR: <path|none>` + Spec + Knowledge + `mstar audit health` + `mstar verify status --run <slug>`.
+- **OD-004:** `ADR: <path|none>` + Spec + Knowledge + `mstar audit health` + `mstar verify status --run <slug>`; persist packet/memo via `mstar verify init --run <slug>`.
 - **Before first product edit:** open `mstar-prepare` (`skill://mstar-prepare`) and lock a 1-page Goal Contract (itemize the original request + explicit Non-goals), Pre-impl Falsifiers and failing black-box tests.
 - **Before commit/PR:** open `mstar-verification` and dispatch one bounded read-only `verifier` on the default model (same-model locking never skips verification).
 
@@ -61,12 +61,12 @@ A bounded unit stays in the lead only under the first row; otherwise dispatch. D
 
 PM whitelist work (scope/trade-offs, route/phase, consolidation, product definition, DESIGN.md, PM Acceptance) is lead work.
 
-**Goal-Contract-first review triage:** → `mstar-delivery/references/pr-delivery.md`.
-**Project decisions:** consult `project-decision` before direction changes.
+**Review triage:** → `mstar-delivery/references/pr-delivery.md`.
+**Decisions:** use `project-decision`.
 **Skill promotion (OD-4):** `ask-first` (`mstar view`); auto via PR only w/ `skill_promotion_delegated: owner-opted-in` + 6 gates (`mstar-knowledge/references/regression-promotion-loop.md`).
 
 ### Delegation record contract
-Use `decideDelegation`; Assignment fields `delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit` are checked by `mstar roles dispatch`.
+Use `decideDelegation`; `mstar roles dispatch` checks Assignment fields `delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`.
 
 Dev spread, non-bypass, host dispatch, PM NEVER, Task Board, Phase Gates and dispatch preconditions → `skills/pm/references/operating-contract.md`.
 

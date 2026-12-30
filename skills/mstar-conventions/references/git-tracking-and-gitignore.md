@@ -14,7 +14,7 @@
 
 Legacy `.agents/` harness 不被采纳为 `{HARNESS_DIR}`：它只作为 tracked 语料默认位置存在；仓库若只有 `.agents/` 而没有 `.mstar/`，解析不到 harness 根（不报错、不采纳），需要时用 `mstar harness init` 建固定根。`mstar harness paths --check` 按 Git 实况判定、**目录名不作准**：被忽略的文件只能留在 **control checkout**，可提交的文件属于**调用方自己的 checkout**；结果目录被忽略只是 warning（`path.result-ignored`，exit `0`），位置越界才是 finding（exit `1`）。
 
-**`mstar harness init` 产物**：`.mstarc` 仅在仓库内找不到可解析 `.mstarc` 时写入——不写 `harness_dir`，只写与默认不同的 corpus / 子目录键；已有 `.mstarc` 永不改写。`{HARNESS_DIR}` 下预建 `plans/`、`iterations/`、`sdd/`、`reviews/` 与 `{NOTES_DIR}`（默认 `notes/`）；`runs/` 与 `evidence/` 由 run / verify 动词按需创建，同样落在被整体忽略的 `.mstar/` 下。tracked 语料按解析后的 `{KNOWLEDGE_DIR}` / `{SPECS_DIR}` / `{ADR_DIR}` / `{DECISIONS_DIR}` 建目录，`.agents/AGENTS.md` 写在工作区根。重跑幂等。
+**`mstar harness init` 产物**：`.mstarc` 仅在仓库内找不到可解析 `.mstarc` 时写入——不写 `harness_dir`，只写与默认不同的 corpus / 子目录键；已有 `.mstarc` 不覆盖既有键；`harness init --decisions` 可在缺少时补 `decisions_dir`。`{HARNESS_DIR}` 下预建 `plans/`、`iterations/`、`sdd/`、`reviews/` 与 `{NOTES_DIR}`（默认 `notes/`）；`runs/` 与 `evidence/` 由 run / verify 动词按需创建，同样落在被整体忽略的 `.mstar/` 下。tracked 语料按解析后的 `{KNOWLEDGE_DIR}` / `{SPECS_DIR}` / `{ADR_DIR}` / `{DECISIONS_DIR}` 建目录，`.agents/AGENTS.md` 写在工作区根。重跑幂等。
 
 **运行时子目录的 gitignore 说明（canonical snippet 零改动）**：`runs/`、`evidence/`、`reviews/` 与 `{NOTES_DIR}`（默认 `notes/`）都位于已被 `.mstar/` 默认忽略的 `{HARNESS_DIR}` 之下，**不需要**在仓库根 `.gitignore` 单独加条目，也不新增 re-include 条目。`{NOTES_DIR}` 由 `mstar harness init` 建目录；`notes_dir` 声明到 harness 之外时须自行在 `.gitignore` 忽略该路径，`mstar harness paths --check` 会检查并给出 recovery。`review_dir` 声明在 `{HARNESS_DIR}` 之外（例如 `review_dir=process/reviews`）时同样需自行声明忽略规则。
 

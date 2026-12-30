@@ -13,7 +13,7 @@ A knowledge document captures engineering experience and method — a pattern, a
 
 ## Frontmatter
 Every document opens with a `---`-fenced YAML block; `references/schema.yaml` is the field SSOT, this table its index.
-|| Field | Kind | Note |
+| Field | Kind | Note |
 |-------|------|------|
 | `module` | string, required | module, component or area affected |
 | `date` | `YYYY-MM-DD`, required | date documented |
