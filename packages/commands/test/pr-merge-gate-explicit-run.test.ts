@@ -122,4 +122,17 @@ describe("pr merge-gate explicit --run steering lookup", () => {
     const allowed = await gate.execute({ pr: "7", provider: "explicit-run-clean", run: "clean-run" }, context);
     expect(allowed).toMatchObject({ status: "ok", data: { mergeAllowed: true } });
   });
+
+  test("refuses fail-closed when a branch-scanned run ledger is unreadable", async () => {
+    const { harness, context } = fixture();
+    const dir = path.join(harness, "runs", "broken-run");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "ledger.json"), "{ not json", "utf8");
+    registerMergeGateProvider("branch-scan-broken", stubProvider("abcdef0123456", "feat/steered"));
+    const gate = command("pr.merge-gate");
+
+    const refused = await gate.execute({ pr: "7", provider: "branch-scan-broken" }, context);
+    expect(refused).toMatchObject({ status: "refused", code: "pr.merge-gate.run-unreadable", exitCode: 1 });
+    expect(refused.status === "ok" ? "" : refused.message).toContain("broken-run");
+  });
 });

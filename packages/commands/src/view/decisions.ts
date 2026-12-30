@@ -12,6 +12,7 @@ import {
   packetTargetRevision,
   pickPrimaryViewFile,
   readOwnerDecisions,
+  removeOwnerDecisionReceipt,
   type OwnerDecisionRecord,
   type ViewDecisionOption,
   type ViewFileKind,
@@ -878,6 +879,7 @@ export function appendDecision(
     try {
       resolveForTarget(receipt);
     } catch (error) {
+      removeOwnerDecisionReceipt(packet.bundleDir, receipt.receiptId);
       return refuse(
         "view.decision-write-refused",
         `${input.bundleId}/${input.decisionKey}`,

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { extractFrontmatterAndBody } from "../../kernel/document-frontmatter.js";
@@ -418,6 +418,32 @@ export function readOwnerDecisions(bundleDir: string): OwnerDecisionState {
   const records = parseRecords(readNoFollow(path));
   const superseded = new Set(records.map((record) => record.supersedes).filter((id): id is string => typeof id === "string"));
   return { records, active: records.filter((record) => !superseded.has(record.decisionId)) };
+}
+
+/** Remove one just-appended owner decision block when a post-append resolution fails. */
+export function removeOwnerDecisionReceipt(bundleDir: string, receiptId: string): boolean {
+  const path = decisionsPath(bundleDir);
+  if (!existsSync(path)) return false;
+  const existing = readNoFollow(path);
+  let removed = false;
+  const next = existing.replace(/## Owner decision\n\n```yaml\n([\s\S]*?)\n```\n\n/g, (block, yamlBody: string) => {
+    if (removed) return block;
+    try {
+      const data = parseYaml(yamlBody) as Record<string, unknown>;
+      if (asString(data.receipt_id) !== receiptId) return block;
+    } catch {
+      return block;
+    }
+    removed = true;
+    return "";
+  });
+  if (!removed) return false;
+  if (next.trim() === "# Owner Decisions") {
+    rmSync(path, { force: true });
+    return true;
+  }
+  writeFileSync(path, next, "utf8");
+  return true;
 }
 
 /** Append one owner decision record to `owner-decisions.md`, preserving prior content. */

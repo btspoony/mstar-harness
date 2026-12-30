@@ -517,15 +517,18 @@ function steeringBlockedRuns(
   } catch {
     return { blocked, unreadableRun: null };
   }
+  let unreadableRun: { runId: string; cause: string } | null = null;
   for (const entry of entries) {
     if (!entry.isDirectory() || !existsSync(join(runsDir, entry.name, "ledger.json"))) continue;
     try {
       const ledger = readRunLedger(harnessDir, entry.name);
       if (ledger.status !== "active") continue;
       if (ledger.tracks.some((track) => (track.branch ?? "").trim().replace(/^refs\/heads\//, "") === headBranch)) consider(ledger.id);
-    } catch {}
+    } catch (error) {
+      unreadableRun ??= { runId: entry.name, cause: error instanceof Error ? error.message : String(error) };
+    }
   }
-  return { blocked, unreadableRun: null };
+  return { blocked, unreadableRun };
 }
 
 async function mergeGate(input: Input, context: InvocationContext): Promise<CommandEnvelope> {

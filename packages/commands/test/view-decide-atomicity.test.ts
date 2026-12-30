@@ -219,4 +219,39 @@ describe("mstar view decide steering receipt atomicity", () => {
       chmodSync(fixture.decisionsPath, 0o644);
     }
   });
+
+  test("owner-waive refusal rolls back the appended receipt when memo resolution fails", async () => {
+    const fixture = await seededFixture(true);
+    const ctx = invocation(fixture.root);
+    const openMemo = readFileSync(fixture.memoPath, "utf8");
+    const resolved = await executeCommand(
+      "verify.resolve-memo",
+      {
+        harness: fixture.harness,
+        run: "test-run",
+        plan: "plan-demo",
+        memo: "memo-001",
+        disposition: "fixed-and-reverified",
+      },
+      ctx,
+    );
+    expect(resolved).toMatchObject({ status: "ok" });
+    writeFileSync(fixture.memoPath, openMemo, "utf8");
+    const before = existsSync(fixture.decisionsPath) ? readFileSync(fixture.decisionsPath, "utf8") : null;
+    const refused = await executeCommand(
+      "view.decide",
+      {
+        harness: fixture.harness,
+        bundle: BUNDLE_ID,
+        key: DECISION_KEY,
+        revision: TARGET_REVISION,
+        action: "owner-waive",
+        note: "late waiver after resolution",
+      },
+      ctx,
+    );
+    expect(refused).toMatchObject({ status: "refused", code: "view.decision-write-refused", exitCode: 1 });
+    const after = existsSync(fixture.decisionsPath) ? readFileSync(fixture.decisionsPath, "utf8") : null;
+    expect(after).toBe(before);
+  });
 });
