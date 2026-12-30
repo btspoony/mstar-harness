@@ -1465,8 +1465,16 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             ? "usage: lint <target> (file or dir) - or omit the target only with --type adr | specs | knowledge | decisions | repo-skills | test-hygiene | locked-paths | arch-boundary"
             : `usage: lint --type ${forced} needs a target - only adr | specs | knowledge | decisions | repo-skills | test-hygiene | locked-paths | arch-boundary resolve their directory without one`, 2);
         }
-        if (!existsSync(abs)) throw new ValidationInputError(`lint target not found: ${abs}`);
-        const isDir = statSync(abs).isDirectory();
+        const targetLstat = (() => {
+          try {
+            return lstatSync(abs);
+          } catch {
+            return null;
+          }
+        })();
+        const decisionsSymlinkTarget = forced === "decisions" && targetLstat?.isSymbolicLink() === true;
+        if (!decisionsSymlinkTarget && !existsSync(abs)) throw new ValidationInputError(`lint target not found: ${abs}`);
+        const isDir = decisionsSymlinkTarget ? false : statSync(abs).isDirectory();
         const probePath = isDir ? abs : path.dirname(abs);
         if (forced === "locked-paths") {
           if (input.diffBase === undefined || input.diffBase.trim() === "") {
@@ -1761,12 +1769,12 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             : annotate(ok(id, { results, exempt: skillProfile.mode === null }), annotations, context.cwd);
         }
         if (forced === "decisions") {
-          const targetIsSymlink = lstatSync(abs).isSymbolicLink();
+          const targetIsSymlink = decisionsSymlinkTarget || lstatSync(abs).isSymbolicLink();
           const targetDir = isDir ? abs : path.dirname(abs);
           let decisionsRoot: string;
           let decisionsDir: string;
           if (targetIsSymlink) {
-            decisionsRoot = isDir ? abs : targetDir;
+            decisionsRoot = path.dirname(abs);
             decisionsDir = abs;
           } else if (resolved !== undefined && corpus === "decisions") {
             decisionsRoot = resolved.root;

@@ -263,6 +263,15 @@ describe("lint --type decisions", () => {
     expect(result).toMatchObject({ status: "refused", code: "decisions.symlink-refused", exitCode: 1 });
   });
 
+  test("refuses a self-loop symlinked decisions target with decisions.symlink-refused", async () => {
+    const repo = makeRepo();
+    mkdirSync(path.join(repo, ".agents"), { recursive: true });
+    const link = path.join(repo, ".agents", "decisions");
+    symlinkSync(link, link);
+    const refused = await runLint(repo, { type: "decisions", target: link });
+    expect(refused).toMatchObject({ status: "refused", code: "decisions.symlink-refused", exitCode: 1 });
+  });
+
   test("reports unreadable decisions and precedents directories as structured rows", async () => {
     if (typeof process.getuid !== "function" || process.getuid() === 0) return;
     const repo = makeRepo();
