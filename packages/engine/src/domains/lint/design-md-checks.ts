@@ -615,29 +615,41 @@ function styleObjectSpans(text: string): Array<readonly [number, number]> {
 
 const CSS_QUOTED_OBJ_DECL_RE = /["'`](--[a-z0-9-]+)["'`]\s*:\s*(["'`])([^"'`]*)\2/g;
 const CSS_SHEET_BLOCK_RE = /([^{}]+)\{([^{}]*)\}/g;
-const CSS_DARK_SELECTOR_RE = /\[data-ms-theme\s*=\s*["']?dark["']?\]|(?:^|[,\s>+~])\.dark(?![a-zA-Z0-9_-])/;
-const CSS_ROOT_SELECTOR_RE = /^(?::root|html|\[data-ms-theme\s*=\s*["']?light["']?\])$/;
+const CSS_DARK_SELECTOR_RE = /\[data-ms-theme\s*=\s*["']?dark["']?\]|\.dark(?![a-zA-Z0-9_-])/;
+const CSS_ROOT_SELECTOR_RE = /^(?::root|html)$/;
+const CSS_LIGHT_SELECTOR_RE = /^\[data-ms-theme\s*=\s*["']?light["']?\]$/;
 
-function parseStylesheetTokens(css: string): { root: Set<string>; dark: Set<string>; hasDarkBlock: boolean } {
+function parseStylesheetTokens(css: string): { root: Set<string>; light: Set<string>; dark: Set<string>; hasDarkBlock: boolean } {
   const stripped = css.replace(BLOCK_COMMENT_RE, "");
   const root = new Set<string>();
+  const light = new Set<string>();
   const dark = new Set<string>();
   let hasDarkBlock = false;
   for (const block of stripped.matchAll(CSS_SHEET_BLOCK_RE)) {
-    const selector = block[1]!.trim();
-    const isDark = CSS_DARK_SELECTOR_RE.test(selector);
-    const isRoot = selector.split(",").some((part) => CSS_ROOT_SELECTOR_RE.test(part.trim()));
-    if (!isDark && !isRoot) continue;
+    const prefix = block[1]!;
+    const statementCut = prefix.lastIndexOf(";");
+    const selector = (statementCut >= 0 ? prefix.slice(statementCut + 1) : prefix).trim();
+    let isRoot = false;
+    let isLight = false;
+    let isDark = false;
+    for (const part of selector.split(",")) {
+      const trimmed = part.trim();
+      if (CSS_ROOT_SELECTOR_RE.test(trimmed)) isRoot = true;
+      else if (CSS_LIGHT_SELECTOR_RE.test(trimmed)) isLight = true;
+      else if (CSS_DARK_SELECTOR_RE.test(trimmed)) isDark = true;
+    }
+    if (!isRoot && !isLight && !isDark) continue;
     if (isDark) hasDarkBlock = true;
     for (const decl of block[2]!.matchAll(CSS_DECLARATION_RE)) {
       const name = decl[1]!.slice(2);
       const value = decl[2]!;
       if (new RegExp(`var\\s*\\(\\s*--${escapeRe(name)}(?=[\\s,)])`).test(value)) continue;
       if (isRoot) root.add(name);
+      if (isLight) light.add(name);
       if (isDark) dark.add(name);
     }
   }
-  return { root, dark, hasDarkBlock };
+  return { root, light, dark, hasDarkBlock };
 }
 
 /** Build per-theme known CSS custom property sets from a fixture or DESIGN.md frontmatters. */
@@ -685,9 +697,16 @@ export function knownTokensByTheme(
   }
   if (generatedStylesheetCss !== undefined) {
     const sheet = parseStylesheetTokens(generatedStylesheetCss);
-    const light = out.light ?? (out.light = new Set());
-    for (const name of sheet.root) light.add(name);
-    if (sheet.hasDarkBlock || out.dark !== undefined) {
+    if (Object.keys(out).length === 0) out.light = new Set();
+    for (const names of Object.values(out)) {
+      for (const name of sheet.root) names.add(name);
+    }
+    if (sheet.light.size > 0) {
+      const light = out.light ?? (out.light = new Set());
+      for (const name of sheet.root) light.add(name);
+      for (const name of sheet.light) light.add(name);
+    }
+    if (sheet.hasDarkBlock || sheet.dark.size > 0 || out.dark !== undefined) {
       const dark = out.dark ?? (out.dark = new Set());
       for (const name of sheet.root) dark.add(name);
       for (const name of sheet.dark) dark.add(name);

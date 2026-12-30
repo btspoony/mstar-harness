@@ -1900,6 +1900,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           }
 
           let generatedStylesheetCss: string | undefined;
+          let generatedStylesheetFailed = false;
           if (dsGenerated !== undefined) {
             const generatedAbs = path.resolve(dir, dsGenerated);
             const generatedRel = path.relative(path.resolve(dir), generatedAbs);
@@ -1920,6 +1921,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               }
             }
             if (escapesDir || symlinked) {
+              generatedStylesheetFailed = true;
               violations.push({
                 ok: false,
                 severity: "medium",
@@ -1930,6 +1932,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
                 fix: "declare a relative path to a regular file inside the design directory in designSystem.generatedStylesheet",
               });
             } else if (!existsSync(generatedAbs)) {
+              generatedStylesheetFailed = true;
               violations.push({
                 ok: false,
                 severity: "medium",
@@ -1941,6 +1944,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               try {
                 generatedStylesheetCss = readFileSync(generatedAbs, "utf8");
               } catch (error) {
+                generatedStylesheetFailed = true;
                 violations.push({
                   ok: false,
                   severity: "medium",
@@ -1975,8 +1979,10 @@ export async function executeValidation(id: string, input: Input, context: Invoc
                 fix: "restore read permissions on the reported path or remove it from designSystem.consumerRoots",
               });
             }
-            cssVars = scanDanglingCssVars(consumerFiles, knownTokensByTheme(fixture, fm, darkFm, generatedStylesheetCss));
-            violations.push(...cssVars.violations);
+            if (!generatedStylesheetFailed) {
+              cssVars = scanDanglingCssVars(consumerFiles, knownTokensByTheme(fixture, fm, darkFm, generatedStylesheetCss));
+              violations.push(...cssVars.violations);
+            }
           }
 
           const contrast = checkDesignContrast(light, dark, fixture);

@@ -477,11 +477,17 @@ designSystem:
 
 describe("knownTokensByTheme generated stylesheet tokens", () => {
   const stylesheet = `
+    @charset "UTF-8";
+    @import url("fonts.css");
+    @namespace svg url("http://www.w3.org/2000/svg");
     :root {
       --ms-bg-surface: #ffffff;
       --ms-space-2: 8px;
       --ms-loop: var(--ms-loop);
       /* --ms-commented: 1px; */
+    }
+    [data-ms-theme="light"] {
+      --ms-light-only: #fafafa;
     }
     [data-ms-theme="dark"] {
       --ms-bg-surface: #14171b;
@@ -496,10 +502,32 @@ describe("knownTokensByTheme generated stylesheet tokens", () => {
     expect(tokens.light?.has("ms-dark-only")).toBe(false);
     expect(tokens.light?.has("ms-loop")).toBe(false);
     expect(tokens.light?.has("ms-commented")).toBe(false);
+    expect(tokens.light?.has("ms-light-only")).toBe(true);
+    expect(tokens.light?.has("ms-dark-only")).toBe(false);
     expect(tokens.dark?.has("ms-bg-surface")).toBe(true);
     expect(tokens.dark?.has("ms-space-2")).toBe(true);
     expect(tokens.dark?.has("ms-dark-only")).toBe(true);
+    expect(tokens.dark?.has("ms-light-only")).toBe(false);
     expect(tokens.dark?.has("ms-loop")).toBe(false);
+  });
+
+  test("adds global root tokens to every fixture theme without leaking theme-specific declarations", () => {
+    const fixture = parseDesignFixture(JSON.stringify({
+      themes: {
+        light: { primitive: { "gray-1000": "#171717" } },
+        dark: { primitive: { "gray-1000": "#f5f5f5" } },
+        sepia: { primitive: { "gray-1000": "#3b2f1f" } },
+      },
+    }));
+    const tokens = knownTokensByTheme(fixture, null, null, stylesheet);
+    expect(tokens.sepia?.has("gray-1000")).toBe(true);
+    expect(tokens.sepia?.has("ms-space-2")).toBe(true);
+    expect(tokens.sepia?.has("ms-light-only")).toBe(false);
+    expect(tokens.sepia?.has("ms-dark-only")).toBe(false);
+    expect(tokens.light?.has("ms-light-only")).toBe(true);
+    expect(tokens.light?.has("ms-dark-only")).toBe(false);
+    expect(tokens.dark?.has("ms-light-only")).toBe(false);
+    expect(tokens.dark?.has("ms-dark-only")).toBe(true);
   });
 
   test("merges stylesheet tokens into fixture themes and keeps the three-argument result unchanged", () => {

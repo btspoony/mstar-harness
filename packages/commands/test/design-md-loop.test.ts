@@ -529,7 +529,7 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
     expect(dangling?.message).toContain("--ms-nonexistent");
   });
 
-  test("refuses a missing generatedStylesheet even without consumer roots", async () => {
+  test("refuses a missing generatedStylesheet even without consumer roots and does not cascade dangling-var violations", async () => {
     const repo = makeTempRepo();
     writeFile(repo, "DESIGN.md", validDesignMd(`designSystem:\n  generatedStylesheet: "design-system/missing.css"\n`));
 
@@ -540,6 +540,20 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
     const missing = violations.find((v) => v.code === "design-md.css.generated-stylesheet-missing");
     expect(missing).toBeDefined();
     expect(missing?.fix).toBeTruthy();
+
+    const consumerRepo = makeTempRepo();
+    writeFile(
+      consumerRepo,
+      "DESIGN.md",
+      validDesignMd(`designSystem:\n  consumerRoots:\n    - "src/app"\n  generatedStylesheet: "design-system/missing.css"\n`),
+    );
+    writeFile(consumerRepo, "src/app/view.css", ".panel { color: var(--ms-bg-surface); }\n");
+    const consumerRes = await executeCommand("lint", { target: consumerRepo, type: "design-md" }, makeContext(consumerRepo));
+    expect(consumerRes.status).toBe("refused");
+    if (consumerRes.status !== "refused") return;
+    const consumerViolations = ((consumerRes.details?.results as { violations: { code: string }[] }[]) ?? []).flatMap((r) => r.violations);
+    expect(consumerViolations.some((v) => v.code === "design-md.css.generated-stylesheet-missing")).toBe(true);
+    expect(consumerViolations.some((v) => v.code === "design-md.css.dangling-var")).toBe(false);
   });
 
   test("runs the cssVars check for a present generatedStylesheet with no consumer roots", async () => {
@@ -568,6 +582,7 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
       "DESIGN.md",
       validDesignMd(`designSystem:\n  consumerRoots:\n    - "src/app"\n  generatedStylesheet: "src/app/tokens.css"\n`),
     );
+    writeFile(repo, "src/app/view.css", ".panel { color: var(--ms-bg-surface); }\n");
     fs.mkdirSync(path.join(repo, "src/app"), { recursive: true });
     fs.symlinkSync(path.join(outside, "tokens.css"), path.join(repo, "src/app/tokens.css"));
 
@@ -578,15 +593,22 @@ describe("V7-C1a mstar lint --type design-md 4 hard checks", () => {
       const unreadable = violations.find((v) => v.code === "design-md.css.generated-stylesheet-unreadable");
       expect(unreadable?.message).toContain("symlink");
       expect(unreadable?.fix).toBeTruthy();
+      expect(violations.some((v) => v.code === "design-md.css.dangling-var")).toBe(false);
     }
 
     const escapeRepo = makeTempRepo();
-    writeFile(escapeRepo, "DESIGN.md", validDesignMd(`designSystem:\n  generatedStylesheet: "../outside.css"\n`));
+    writeFile(
+      escapeRepo,
+      "DESIGN.md",
+      validDesignMd(`designSystem:\n  consumerRoots:\n    - "src/app"\n  generatedStylesheet: "../outside.css"\n`),
+    );
+    writeFile(escapeRepo, "src/app/view.css", ".panel { color: var(--ms-bg-surface); }\n");
     const escaped = await executeCommand("lint", { target: escapeRepo, type: "design-md" }, makeContext(escapeRepo));
     expect(escaped.status).toBe("refused");
     if (escaped.status === "refused") {
       const violations = ((escaped.details?.results as { violations: { code: string; message: string }[] }[]) ?? []).flatMap((r) => r.violations);
       expect(violations.some((v) => v.code === "design-md.css.generated-stylesheet-unreadable" && v.message.includes("escapes"))).toBe(true);
+      expect(violations.some((v) => v.code === "design-md.css.dangling-var")).toBe(false);
     }
   });
 });
