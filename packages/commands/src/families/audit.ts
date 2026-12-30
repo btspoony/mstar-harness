@@ -269,7 +269,7 @@ function makeDecisionEvalDefinition(): CommandDefinition<DecisionEvalInput, unkn
       ],
     },
     input, output: commandEnvelopeSchema, effects: ["read", "write"],
-    description: "File-native close-call decision calibration eval (`init`, `lint`, `score`): scaffolds blind packets separated from sealed ground truth (optional `--from-overrides`), runs read-only leakage/schema/balance pre-flight checks, and scores Arm B (and optional Arm A) predictions with saturation and L1 eligibility.",
+    description: "File-native close-call decision calibration evaluation (`init`, `lint`, `score`): scaffolds blind packets separated from sealed ground truth (optional `--from-overrides`), runs read-only leakage/schema/balance pre-flight checks, and scores Arm B (and optional Arm A) predictions with saturation and L1 eligibility.",
     requirements: (["cli", "mcp"] as const).flatMap((route) => [
       { name: "mode", ownership: "caller" as const, route, required: true, constraint: "init | lint | score" },
       { name: "dir", ownership: "derivable" as const, route, required: false, constraint: "absolute eval directory; defaults to {HARNESS_DIR}/evals/decisions" },
