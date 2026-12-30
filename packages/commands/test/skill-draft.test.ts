@@ -580,7 +580,7 @@ describe("skill-draft.promote", () => {
     expect(precedentText).toContain("  - P1");
     expect(precedentText).toContain("  - P2");
     expect(precedentText).toContain("subsystems: []");
-    expect(precedentText).toContain('reconsider_trigger: "Revisit when policy changes: owner opts in"');
+    expect(precedentText).toContain("reconsider_trigger: 'Revisit when policy changes: owner opts in'");
     expect(precedentText).toContain("source_type: override");
     expect(precedentText).not.toContain(".mstar/");
     expect(existsSync(path.join(repo, ".agents", "skills", NAME))).toBe(false);
@@ -619,6 +619,23 @@ describe("skill-draft.promote", () => {
       ),
     );
     expect(leakedTrigger).toMatchObject({ status: "refused", code: "skill-draft.lint-failed", exitCode: 1 });
+
+    const quotedTrigger = okData<{ targetFile: string }>(
+      await executeCommand(
+        "skill-draft.promote",
+        {
+          draft: generated.draftPath,
+          to: "precedent",
+          principles: "P1",
+          sourceType: "adr",
+          reconsiderTrigger: 'Revisit when owner says "hold" \\ path',
+          force: true,
+        },
+        context(),
+      ),
+    );
+    const quotedText = readFileSync(quotedTrigger.targetFile, "utf8");
+    expect(quotedText).toContain('reconsider_trigger: \'Revisit when owner says "hold" \\ path\'');
   });
 
   test("routes --to precedent and --to knowledge into the caller linked worktree", async () => {

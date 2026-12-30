@@ -238,6 +238,12 @@ export type RenderedPromotedDocument = {
   content: string;
 };
 
+function quotePrecedentTrigger(value: string): string {
+  const oneLine = value.replace(/\s+/g, " ").trim();
+  const plainSafe = oneLine !== "" && !/[:#"'\\]/.test(oneLine) && !/^[\[\]{}&*!>|%@`-]/.test(oneLine);
+  return plainSafe ? oneLine : `'${oneLine.replace(/'/g, "''")}'`;
+}
+
 /** Render a clean incremental precedent file for `{DECISIONS_DIR}/precedents/`. */
 export function renderPrecedentFromDraft(
   draft: SkillDraftInspection,
@@ -264,7 +270,7 @@ export function renderPrecedentFromDraft(
       { draftDir: draft.draftDir, sourceType: options.sourceType },
     );
   }
-  const reconsiderTrigger = options.reconsiderTrigger?.trim() || `Revisit when the workflow or boundary described in ${draft.name} changes.`;
+  const reconsiderTrigger = (options.reconsiderTrigger?.trim() || `Revisit when the workflow or boundary described in ${draft.name} changes.`).replace(/\s+/g, " ");
   const body = draftBodyWithoutFrontmatter(draft);
   if (body.includes(".mstar/") || reconsiderTrigger.includes(".mstar/")) {
     throw new SkillDraftError(
@@ -286,7 +292,7 @@ export function renderPrecedentFromDraft(
     "principles:",
     ...principles.map((entry) => `  - ${quoteFrontmatterScalar(entry)}`),
     "subsystems: []",
-    `reconsider_trigger: ${JSON.stringify(reconsiderTrigger)}`,
+    `reconsider_trigger: ${quotePrecedentTrigger(reconsiderTrigger)}`,
     `source_type: ${options.sourceType}`,
     "---",
     "",
