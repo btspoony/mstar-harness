@@ -37,7 +37,7 @@ Check what already exists and note its condition:
 | `{SPECS_DIR}/` or `designs/` | Any specs or ADRs? | `absent` / `present` |
 | `docs/` | Any architecture docs, design notes? | Count and note relevance |
 | File-native run ledger (after `mstar run init --id <id>`) | Read `{RUNS_DIR}/<run-id>/ledger.{json,md}`; `mstar status snapshot` summarizes it. | `absent` / `present` |
-| `collaboration.db` (after `mstar store upgrade --operator <name>`) | Query `mstar issue list` / `mstar milestone list`; it owns structured collaboration, not run execution. | `absent` / `present` |
+| `collaboration.db` (after `mstar store upgrade --operator <name>`) | Query `mstar issue list` / `mstar milestone list`; owns structured collaboration. | `absent` / `present` |
 
 Report findings to the user: what exists, what's missing, what's stale.
 
@@ -54,7 +54,7 @@ For each primary module / package identified in 1.1:
 
 ## Phase 2: Distill the `{DECISIONS_DIR}` decisions corpus
 
-Author four files under `{DECISIONS_DIR}` (default `.agents/decisions/`; `.mstarc` `decisions_dir` authoritative; `mstar harness init --decisions` seeds them and the static router when the harness is opted in; replace placeholders; never embed rules in `.agents/skills/`):
+Author four files under `{DECISIONS_DIR}` (default `.agents/decisions/`; `.mstarc` `decisions_dir` authoritative; replace placeholders; never embed rules in `.agents/skills/`). `mstar harness init --decisions` is itself the opt-in that seeds the four files and the static router:
 
 - **`principles.md`** (`kind: "principles"`, `<= 80` lines): tie-breakers (**scope**, **tradeoff order**, **counter-example**).
 - **`goals.md`** (`kind: "goals"`, `<= 80` lines): mission, subsystem table (`Status` `baseline|tracking|healthy|drifting`, `Baseline -> Target`), guardrails, eval pointers, north stars.
@@ -116,13 +116,13 @@ Each doc follows the Knowledge track skeleton (`mstar-doc-corpus` `assets/knowle
 
 ### What NOT to generate
 
-- Do not guess implementation details you haven't verified from code
-- Do not document general framework knowledge (e.g., "how to use React")
-- Do not create docs for areas the user explicitly excludes
+- Do not guess unverified implementation details
+- Do not document general framework knowledge
+- Do not create docs for user-excluded areas
 
 ### If knowledge docs already exist
 
-Apply `## Workflow — Maintain` logic: keep accurate docs, update stale references, consolidate overlapping docs, delete docs for code that no longer exists, add new docs only for genuinely undocumented patterns.
+Apply `## Workflow — Maintain` logic: keep accurate docs, update stale references, consolidate overlaps, delete docs for removed code, add docs only for undocumented patterns.
 
 ## Phase 5: Indexing & discoverability
 
@@ -130,17 +130,17 @@ Apply `## Workflow — Maintain` logic: keep accurate docs, update stale referen
 2. Create or update `{ITERATION_DIR}/README.md` index table (if iteration artifacts exist)
 3. Check AGENTS.md references all knowledge artifacts:
    - If missing `{KNOWLEDGE_DIR}/` → propose adding
-   - If missing the `project-decision` router → author `.agents/skills/project-decision/SKILL.md` from the static router text (no harness) or run `mstar harness init --decisions` only when the harness is opted in; then `mstar harness sync-agents --apply` (owner consent) to index it in the root `AGENTS.md` marker block
+   - If missing the `project-decision` router → author repo-root `.agents/skills/project-decision/SKILL.md` per the fixed-router contract in `mstar-doc-corpus/references/decisions.md` (standalone), or run `mstar harness init --decisions` when opting into a harness (it seeds the router and corpus); once opted in, `mstar harness sync-agents --apply` (owner consent) indexes it in the root `AGENTS.md` marker block
    - If missing `CONCEPTS.md` → propose adding
 4. Ask for consent before editing AGENTS.md
 
 ## Phase 6: Initialize harness — opt-in only
 
-Opt in only when the project wants lifecycle tracking (runs, iterations, issue capture); the default standalone outcome needs none of it; the Phase 2–5 artifacts are a complete bootstrap with no `{HARNESS_DIR}`.
+Opt in only when the project wants lifecycle tracking (runs, iterations, issue capture); standalone needs none of it; the Phase 2–5 artifacts are a complete bootstrap with no `{HARNESS_DIR}`.
 
-Scaffold per **`mstar-conventions`**（`.mstar/` via `mstar harness init`）. Create run ledgers only for actual work (`mstar run init --id <id>`); upgrade collaboration via `mstar store upgrade --operator <name>` when issue/milestone tracking is needed; existing ledgers/databases need no reinitialization.
+Scaffold per **`mstar-conventions`**（`.mstar/` via `mstar harness init`）. Create run ledgers only for actual work (`mstar run init --id <id>`); upgrade collaboration via `mstar store upgrade --operator <name>` when needed; existing ledgers/databases need no reinitialization.
 
-Before Phase 7, every bootstrap artifact sits where consumers read it: `{DECISIONS_DIR}/**` with the static `.agents/skills/project-decision/SKILL.md` router, `CONCEPTS.md`, and knowledge docs under `{KNOWLEDGE_DIR}`. No registration step.
+Before Phase 7, every artifact sits where consumers read it: `{DECISIONS_DIR}/**` with the static `.agents/skills/project-decision/SKILL.md` router, `CONCEPTS.md`, and `{KNOWLEDGE_DIR}/**`. No registration step.
 
 ## Phase 7: Commit
 
@@ -148,6 +148,7 @@ All bootstrap artifacts must be committed; add `{HARNESS_DIR}/` only when Phase 
 Bootstrap commits use the configured identity; missing/failing identity is Blocked, never fabricate or use `-c` identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
 
 ```bash
+# router: repo-root .agents/skills/project-decision/ (any decisions_dir)
 git add {DECISIONS_DIR}/ .agents/skills/project-decision/ CONCEPTS.md AGENTS.md {KNOWLEDGE_DIR}/
 git commit -m "chore: bootstrap project knowledge — decision rules, CONCEPTS.md, baseline knowledge docs"
 ```

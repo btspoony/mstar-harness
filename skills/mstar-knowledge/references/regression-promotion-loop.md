@@ -19,7 +19,7 @@ Layer 3 pure domain method; load with `mstar-coding-behavior/references/constrai
 3. **Pick strongest carrier** (`mstar-coding-behavior/references/constraint-ladder.md`; stop at highest rung):
    - **Remove** choice → **Test / lint** check → **Runtime** assert → **Prose** (1-line `REVIEW.md`).
    - **Skill (6th, last resort):** bug class with `>= 2` distinct sources AND judgment not catchable by earlier rungs, **OR** curated knowledge (`promote_candidate: true` / `--from-knowledge`). Stage via `mstar skill-draft generate --name <slug> --from-drift|--from-issue|--from-knowledge`; preview in `mstar view` (`Approve Promote` / `Keep as Knowledge` / `Dismiss`, backed by `owner-decisions.md`).
-   - **Promote destination:** `--to precedent --principles <P1,P2> --source-type <owner-decision|override|adr|pr-disagreement>` (requires a resolved harness root and decisions corpus), `--to knowledge`, or `--to workflow-skill` (explicit multi-step flows only).
+   - **Promote destination:** `--to precedent --principles <P1,P2> --source-type <owner-decision|override|adr|pr-disagreement>` (requires a resolved harness root; creates `{DECISIONS_DIR}/precedents/` if absent; optional `--reconsider-trigger` sets `reconsider_trigger`), `--to knowledge`, or `--to workflow-skill` (explicit multi-step flows only).
 4. **Propose & stop (`ask-first` default; OD-4).** At PR close, drift hit, recurring memos, Owner feedback, or `promote_candidate: true`, `orche`/`pm`/`mgr` proactively ask the Owner:
 
    | Class / doc | Refs | Count | Carrier | Target & rule / sketch |
