@@ -266,10 +266,10 @@ export function renderPrecedentFromDraft(
   }
   const reconsiderTrigger = options.reconsiderTrigger?.trim() || `Revisit when the workflow or boundary described in ${draft.name} changes.`;
   const body = draftBodyWithoutFrontmatter(draft);
-  if (body.includes(".mstar/")) {
+  if (body.includes(".mstar/") || reconsiderTrigger.includes(".mstar/")) {
     throw new SkillDraftError(
       "skill-draft.lint-failed",
-      `draft ${draft.skillPath} references the local .mstar/ harness root, which precedents may not carry`,
+      `draft ${draft.skillPath} or its reconsider trigger references the local .mstar/ harness root, which precedents may not carry`,
       { draftDir: draft.draftDir, skillPath: draft.skillPath },
     );
   }
@@ -286,7 +286,7 @@ export function renderPrecedentFromDraft(
     "principles:",
     ...principles.map((entry) => `  - ${quoteFrontmatterScalar(entry)}`),
     "subsystems: []",
-    `reconsider_trigger: ${quoteFrontmatterScalar(reconsiderTrigger)}`,
+    `reconsider_trigger: ${JSON.stringify(reconsiderTrigger)}`,
     `source_type: ${options.sourceType}`,
     "---",
     "",

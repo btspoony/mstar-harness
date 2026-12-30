@@ -51,7 +51,7 @@ function coreFiles(sha: string, decisionsRel = ".agents/decisions"): Record<stri
     [`${decisionsRel}/goals.md`]: `---\nkind: "goals"\nsync_commit: "${sha}"\ncovered_paths:\n  - "README.md"\n---\n\n# Goals\n\n## Subsystem Goals & Guardrails\n\n| Subsystem | Status | Goal | Baseline -> Target | Guardrail / Signal | Gate / Eval Pointer |\n| --- | --- | --- | --- | --- | --- |\n| Engine | baseline | Deterministic | unknown -> target | Pure core | \`bun test\` |\n`,
     [`${decisionsRel}/autonomy.md`]: `---\nkind: "autonomy"\nsync_commit: "${sha}"\ncovered_paths:\n  - "README.md"\n---\n\n# Autonomy\n\n## L0\n\n## L1\n\n## Single-override revocation ledger\n`,
     [`${decisionsRel}/precedents/README.md`]: "# Precedents\n",
-    [`${decisionsRel}/precedents/2026-12-30-merge-policy.md`]: `---\nstatus: active\nprinciples:\n  - P1\nsubsystems: []\nreconsider_trigger: "When merge policy changes."\nsource_type: owner-decision\n---\n\n# Merge policy\n`,
+    [`${decisionsRel}/precedents/2026-12-30-merge-policy.md`]: `---\nstatus: active\nprinciples:\n  - P1\nsubsystems: []\nreconsider_trigger: "Revisit when policy changes: owner opts in"\nsource_type: owner-decision\n---\n\n# Merge policy\n`,
   };
 }
 

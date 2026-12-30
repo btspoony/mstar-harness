@@ -562,7 +562,13 @@ describe("skill-draft.promote", () => {
     const precedent = okData<{ targetFile: string; destination: string }>(
       await executeCommand(
         "skill-draft.promote",
-        { draft: generated.draftPath, to: "precedent", principles: "P1,P2", sourceType: "override" },
+        {
+          draft: generated.draftPath,
+          to: "precedent",
+          principles: "P1,P2",
+          sourceType: "override",
+          reconsiderTrigger: "Revisit when policy changes: owner opts in",
+        },
         context(),
       ),
     );
@@ -574,7 +580,7 @@ describe("skill-draft.promote", () => {
     expect(precedentText).toContain("  - P1");
     expect(precedentText).toContain("  - P2");
     expect(precedentText).toContain("subsystems: []");
-    expect(precedentText).toContain("reconsider_trigger:");
+    expect(precedentText).toContain('reconsider_trigger: "Revisit when policy changes: owner opts in"');
     expect(precedentText).toContain("source_type: override");
     expect(precedentText).not.toContain(".mstar/");
     expect(existsSync(path.join(repo, ".agents", "skills", NAME))).toBe(false);
@@ -597,6 +603,22 @@ describe("skill-draft.promote", () => {
       ),
     );
     expect(repeated).toMatchObject({ status: "refused", code: "skill-draft.target-exists", exitCode: 1 });
+
+    const leakedTrigger = refusalOf(
+      await executeCommand(
+        "skill-draft.promote",
+        {
+          draft: generated.draftPath,
+          to: "precedent",
+          principles: "P1,P2",
+          sourceType: "override",
+          reconsiderTrigger: "Revisit when .mstar/workflows changes",
+          force: true,
+        },
+        context(),
+      ),
+    );
+    expect(leakedTrigger).toMatchObject({ status: "refused", code: "skill-draft.lint-failed", exitCode: 1 });
   });
 
   test("routes --to precedent and --to knowledge into the caller linked worktree", async () => {
