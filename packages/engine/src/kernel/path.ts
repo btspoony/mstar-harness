@@ -5,8 +5,8 @@
  * and plan-writing path gate.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ValidationResult } from "./core.js";
 import type { StoreContext } from "./contracts.js";
 import { CoordinationError, isNonEmptyString } from "./coordination-primitives.js";
@@ -166,7 +166,7 @@ export function mstarcDirOverride(harnessDir: string, key: MstarcStringKey): str
 }
 
 /** The corpus keys a tracked-dir resolver acts on. */
-export type TrackedDirKey = "specsDir" | "knowledgeDir" | "adrDir";
+export type TrackedDirKey = "specsDir" | "knowledgeDir" | "adrDir" | "decisionsDir";
 
 /** The `.mstarc` declaration and candidate chain one corpus resolution acts on. */
 export type TrackedDirFact = { declared: string | null; candidates: readonly string[] };
@@ -199,11 +199,13 @@ export function trackedDirCandidates(
       ? [[".agents", "specs"], ["docs", "specs"], ["specs"]]
       : key === "adrDir"
         ? [[".agents", "adr"], ["docs", "adr"]]
-        : [[".agents", "knowledge"]];
+        : key === "decisionsDir"
+          ? [[".agents", "decisions"], ["docs", "decisions"]]
+          : [[".agents", "knowledge"]];
   return { declared: null, candidates: [...new Set(chain.map((segments) => join(root, ...segments)))] };
 }
 
-const CORPUS_DEFAULTS = { specsDir: "specs", knowledgeDir: "knowledge", adrDir: "adr" } as const;
+const CORPUS_DEFAULTS = { specsDir: "specs", knowledgeDir: "knowledge", adrDir: "adr", decisionsDir: "decisions" } as const;
 
 /**
  * Resolve a corpus dir from a fact already read, so a caller that must also
@@ -254,6 +256,47 @@ export function assertSafePathComponent(value: string, what: string): void {
 }
 
 /**
+ * Return the first symlinked segment from `root` toward `target`, walking `..`
+ * segments for configured paths outside `root`; `null` when none exists.
+ */
+export function findSymlinkOnPath(root: string, target: string): string | null {
+  const absRoot = resolve(root);
+  const absTarget = resolve(target);
+  const rel = relative(absRoot, absTarget);
+  if (rel === "") {
+    try {
+      return lstatSync(absTarget).isSymbolicLink() ? absTarget : null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return null;
+      throw error;
+    }
+  }
+  if (isAbsolute(rel)) {
+    try {
+      return lstatSync(absTarget).isSymbolicLink() ? absTarget : null;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return null;
+      throw error;
+    }
+  }
+  let current = absRoot;
+  for (const segment of rel.split(sep).filter((part) => part !== "")) {
+    if (segment === "..") {
+      current = dirname(current);
+      continue;
+    }
+    current = join(current, segment);
+    try {
+      if (lstatSync(current).isSymbolicLink()) return current;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as NodeJS.ErrnoException).code === "ENOTDIR") return null;
+      throw error;
+    }
+  }
+  return null;
+}
+
+/**
  * Canonicalize `path` for containment checks when the leaf may not exist.
  */
 export function canonicalizeNearestExisting(path: string): string {
@@ -294,7 +337,7 @@ export function resolveIterationDir(harnessDir: string): string {
   return join(resolve(harnessDir), "iterations");
 }
 
-/** Options for `resolveKnowledgeDir` / `resolveAdrDir`. */
+/** Options for `resolveKnowledgeDir` / `resolveAdrDir` / `resolveDecisionsDir`. */
 export type ResolveTrackedDirOptions = ResolveSpecsDirOptions;
 
 /** Resolve `{KNOWLEDGE_DIR}`. */
@@ -307,13 +350,18 @@ export function resolveAdrDir(harnessDir: string, opts: ResolveTrackedDirOptions
   return resolveTrackedDir(harnessDir, opts, "adrDir");
 }
 
+/** Resolve `{DECISIONS_DIR}`. */
+export function resolveDecisionsDir(harnessDir: string, opts: ResolveTrackedDirOptions = {}): string {
+  return resolveTrackedDir(harnessDir, opts, "decisionsDir");
+}
+
 /**
- * Resolve a tracked-result dir (`specs` / `knowledge` / `adr`) for a caller checkout.
+ * Resolve a tracked-result dir (`specs` / `knowledge` / `adr` / `decisions`) for a caller checkout.
  */
 export function resolveTrackedResultDir(
   callerCheckoutRoot: string,
   harnessDir: string,
-  key: "specsDir" | "knowledgeDir" | "adrDir",
+  key: TrackedDirKey,
 ): string {
   const harness = resolve(harnessDir);
   const mainRoot = mainWorktreeRoot(harness) ?? dirname(harness);
@@ -531,7 +579,7 @@ export function resolveReviewRunDir(opts: { reviewsDir: string; date?: string; s
 /** Options for `resolveScaffoldDirs` / `scaffoldHarness`. */
 export type ScaffoldOptions = {
   harnessDir?: string;
-  compass?: boolean;
+  decisions?: boolean;
 };
 
 /** Resolve the scaffold target dirs for `root`. */

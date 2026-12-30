@@ -769,8 +769,8 @@ export function scanDecisionOverrides(harnessRoot: string): DecisionOverrideScan
       if (signals.length === 0) continue;
 
       const targetSketch = signals.includes("override-recommended") || signals.includes("revise")
-        ? ".agents/skills/design-principles/SKILL.md: propose a principle tie-breaker or counter-example via OD-4 (or update .agents/skills/project-goals/SKILL.md guardrail)"
-        : ".agents/skills/project-goals/SKILL.md: review owner note for a guardrail update or .agents/skills/design-principles/SKILL.md counter-example via OD-4";
+        ? "{DECISIONS_DIR}/precedents/<yyyy-mm-dd>-<slug>.md: propose a principle tie-breaker or counter-example via OD-4 (or update {DECISIONS_DIR}/goals.md guardrail)"
+        : "{DECISIONS_DIR}/goals.md: review owner note for a guardrail update or {DECISIONS_DIR}/principles.md counter-example via OD-4";
 
       decisionOverrides.push({
         bundleId: record.bundleId,

@@ -382,14 +382,14 @@ export async function executeAuditHealth(
     return ok(id, result);
   } catch (error) {
     if (error instanceof CompassHealthError) {
-      if (error.code === "audit.health.compass-missing") {
+      if (error.code === "audit.health.decisions-missing") {
         return refusalEnvelope({
           command: id,
           status: "refused",
-          code: "audit.health.compass-missing",
+          code: "audit.health.decisions-missing",
           exitCode: 1,
           message: error.message,
-          recovery: "Run mstar harness init --compass to scaffold .agents/skills/design-principles/SKILL.md and .agents/skills/project-goals/SKILL.md, then rerun mstar audit health.",
+          recovery: "Run mstar harness init --decisions to scaffold .agents/skills/project-decision/SKILL.md and {DECISIONS_DIR}/, then rerun mstar audit health.",
         });
       }
       if (error.code === "audit.health.symlink-refused") {
@@ -399,7 +399,7 @@ export async function executeAuditHealth(
           code: "audit.health.symlink-refused",
           exitCode: 1,
           message: error.message,
-          recovery: "Replace the symlinked .agents/skills entry with a regular directory or file under the project root, then rerun mstar audit health.",
+          recovery: "Replace the symlinked .agents or {DECISIONS_DIR} entry with a regular directory or file under the project root, then rerun mstar audit health.",
         });
       }
       return refusalEnvelope({
@@ -408,7 +408,7 @@ export async function executeAuditHealth(
         code: error.code,
         exitCode: 1,
         message: error.message,
-        recovery: "Restore read access to .agents/skills/ under the project root, then rerun mstar audit health.",
+        recovery: "Restore read access to the decisions corpus under the project root, then rerun mstar audit health.",
       });
     }
     const facts = engineErrorFacts(error);
@@ -420,7 +420,7 @@ export async function executeAuditHealth(
       exitCode: 1,
       message: error instanceof Error ? error.message : String(error),
       details: facts.details ?? {},
-      recovery: "Correct the reported compass or harness condition, then rerun mstar audit health.",
+      recovery: "Correct the reported decisions or harness condition, then rerun mstar audit health.",
     });
   }
 }

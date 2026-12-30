@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "@mstar-harness/engine/kernel";
 import { CLI_ONLY_COMMANDS, isCliOnlyCommand } from "../src/cli-only.js";
 import { executeCommand, getCommandDefinitions, getCommandSchemas, owningSkillFor } from "../src/index.js";
 import { getSkillDraftCommandDefinitions } from "../src/families/skill-draft.js";
@@ -519,7 +520,7 @@ describe("skill-draft.promote", () => {
       okData(await executeCommand("skill-draft.promote", { draft: generated.draftPath, target, force: true }, context()));
 
       const defaultTarget = path.join(repo, ".agents", "skills", NAME);
-      const defaulted = await executeCommand("skill-draft.promote", { draft: generated.draftPath }, context());
+      const defaulted = await executeCommand("skill-draft.promote", { draft: generated.draftPath, to: "workflow-skill" }, context());
       expect(okData<{ targetDir: string }>(defaulted).targetDir).toBe(defaultTarget);
       expect(existsSync(path.join(defaultTarget, "SKILL.md"))).toBe(true);
 
@@ -530,6 +531,173 @@ describe("skill-draft.promote", () => {
       if (savedHome === undefined) delete process.env.HOME;
       else process.env.HOME = savedHome;
     }
+  });
+
+  test("requires an explicit destination and routes --to precedent/knowledge without touching .agents/skills", async () => {
+    const generated = okData<{ draftPath: string; skillPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ overwrite: true }), context()),
+    );
+
+    const missing = refusalOf(await executeCommand("skill-draft.promote", { draft: generated.draftPath }, context()));
+    expect(missing).toMatchObject({ status: "refused", code: "skill-draft.destination-required", exitCode: 1 });
+    expect(missing.message).toContain("--to precedent");
+    expect(missing.message).toContain("--to knowledge");
+    expect(missing.message).toContain("--to workflow-skill");
+    expect(String(missing.details?.recovery ?? "")).toContain("--to workflow-skill");
+
+    const both = await executeCommand(
+      "skill-draft.promote",
+      { draft: generated.draftPath, target: path.join(tempRoot, "promoted", "both"), to: "precedent" },
+      context(),
+    );
+    expect(both).toMatchObject({ status: "usage", code: "command.invalid-input", exitCode: 2 });
+
+    const missingFields = refusalOf(
+      await executeCommand("skill-draft.promote", { draft: generated.draftPath, to: "precedent" }, context()),
+    );
+    expect(missingFields).toMatchObject({ status: "refused", code: "skill-draft.precedent-fields-required", exitCode: 1 });
+    expect(missingFields.message).toContain("--principles");
+    expect(missingFields.message).toContain("--source-type");
+
+    const today = new Date().toISOString().slice(0, 10);
+    const precedent = okData<{ targetFile: string; destination: string }>(
+      await executeCommand(
+        "skill-draft.promote",
+        {
+          draft: generated.draftPath,
+          to: "precedent",
+          principles: "P1,P2",
+          sourceType: "override",
+          reconsiderTrigger: "Revisit when policy changes: owner opts in",
+        },
+        context(),
+      ),
+    );
+    expect(precedent.destination).toBe("precedent");
+    expect(precedent.targetFile).toBe(path.join(repo, ".agents", "decisions", "precedents", `${today}-${NAME}.md`));
+    const precedentText = readFileSync(precedent.targetFile, "utf8");
+    expect(precedentText).toContain("status: active");
+    expect(precedentText).toContain("principles:");
+    expect(precedentText).toContain("  - P1");
+    expect(precedentText).toContain("  - P2");
+    expect(precedentText).toContain("subsystems: []");
+    expect(precedentText).toContain("reconsider_trigger: |-\n  Revisit when policy changes: owner opts in");
+    expect(precedentText).toContain("source_type: override");
+    expect(precedentText).not.toContain(".mstar/");
+    expect(existsSync(path.join(repo, ".agents", "skills", NAME))).toBe(false);
+
+    const knowledge = okData<{ targetFile: string; category: string }>(
+      await executeCommand("skill-draft.promote", { draft: generated.draftPath, to: "knowledge" }, context()),
+    );
+    expect(knowledge.category).toBe("best-practices");
+    expect(knowledge.targetFile).toBe(path.join(repo, ".agents", "knowledge", "best-practices", `${NAME}.md`));
+    const knowledgeText = readFileSync(knowledge.targetFile, "utf8");
+    expect(knowledgeText).toContain("problem_type: best_practice");
+    expect(knowledgeText).toContain("category: best-practices");
+    expect(existsSync(path.join(repo, ".agents", "skills", NAME))).toBe(false);
+
+    const repeated = refusalOf(
+      await executeCommand(
+        "skill-draft.promote",
+        { draft: generated.draftPath, to: "precedent", principles: "P1,P2", sourceType: "override" },
+        context(),
+      ),
+    );
+    expect(repeated).toMatchObject({ status: "refused", code: "skill-draft.target-exists", exitCode: 1 });
+
+    const leakedTrigger = refusalOf(
+      await executeCommand(
+        "skill-draft.promote",
+        {
+          draft: generated.draftPath,
+          to: "precedent",
+          principles: "P1,P2",
+          sourceType: "override",
+          reconsiderTrigger: "Revisit when .mstar/workflows changes",
+          force: true,
+        },
+        context(),
+      ),
+    );
+    expect(leakedTrigger).toMatchObject({ status: "refused", code: "skill-draft.lint-failed", exitCode: 1 });
+
+    const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
+    writeText(
+      path.join(repo, ".agents/decisions/principles.md"),
+      `---\nkind: "principles"\nsync_commit: "${headSha}"\ncovered_paths: []\n---\n\n# Principles\n\n## P1\n- Scope: tests.\n`,
+    );
+    writeText(
+      path.join(repo, ".agents/decisions/goals.md"),
+      `---\nkind: "goals"\nsync_commit: "${headSha}"\ncovered_paths: []\n---\n\n# Goals\n\n## Subsystem Goals & Guardrails\n\n| Subsystem | Goal | Guardrail |\n| --- | --- | --- |\n| Engine | Deterministic | Pure core |\n`,
+    );
+    writeText(
+      path.join(repo, ".agents/decisions/autonomy.md"),
+      `---\nkind: "autonomy"\nsync_commit: "${headSha}"\ncovered_paths: []\n---\n\n# Autonomy\n\n## L0\n\n## L1\n\n## Single-override revocation ledger\n`,
+    );
+    const triggers = [
+      "It's time: don't break 'quotes'",
+      'Revisit when: API "v2" at C:\\path # p95',
+      "2027",
+      "123",
+      "true",
+      "false",
+      "null",
+      "~",
+    ];
+    for (const trigger of triggers) {
+      const quotedTrigger = okData<{ targetFile: string }>(
+        await executeCommand(
+          "skill-draft.promote",
+          {
+            draft: generated.draftPath,
+            to: "precedent",
+            principles: "P1",
+            sourceType: "adr",
+            reconsiderTrigger: trigger,
+            force: true,
+          },
+          context(),
+        ),
+      );
+      const quotedText = readFileSync(quotedTrigger.targetFile, "utf8");
+      const { frontmatter } = extractFrontmatterAndBody(quotedText);
+      expect(parseDocumentFrontmatter(frontmatter, "precedent.md").reconsider_trigger).toBe(trigger);
+      const lintResult = await executeCommand(
+        "lint",
+        { type: "decisions", target: path.join(repo, ".agents", "decisions") },
+        context(),
+      );
+      expect(lintResult.exitCode).toBe(0);
+    }
+  });
+
+  test("routes --to precedent and --to knowledge into the caller linked worktree", async () => {
+    writeText(path.join(repo, ".mstarc"), "[config]\ndecisions_dir=docs/decisions\nknowledge_dir=docs/knowledge\n");
+    gitIn(repo, "add", "-A");
+    gitIn(repo, "commit", "-q", "-m", "declare decisions_dir");
+    const linked = path.join(tempRoot, "linked-wt");
+    gitIn(repo, "worktree", "add", "-q", "-b", "linked-wt-branch", linked);
+    const generated = okData<{ draftPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ overwrite: true }), context(linked)),
+    );
+
+    const precedent = okData<{ targetFile: string }>(
+      await executeCommand(
+        "skill-draft.promote",
+        { draft: generated.draftPath, to: "precedent", principles: "P1", sourceType: "owner-decision" },
+        context(linked),
+      ),
+    );
+    expect(precedent.targetFile.startsWith(path.join(linked, "docs", "decisions", "precedents") + path.sep)).toBe(true);
+    expect(existsSync(precedent.targetFile)).toBe(true);
+    expect(existsSync(path.join(repo, "docs", "decisions", "precedents"))).toBe(false);
+
+    const knowledge = okData<{ targetFile: string }>(
+      await executeCommand("skill-draft.promote", { draft: generated.draftPath, to: "knowledge" }, context(linked)),
+    );
+    expect(knowledge.targetFile.startsWith(path.join(linked, "docs", "knowledge") + path.sep)).toBe(true);
+    expect(existsSync(knowledge.targetFile)).toBe(true);
+    expect(existsSync(path.join(repo, "docs", "knowledge"))).toBe(false);
   });
 
   test("refuses lint-failing, budget-failing, invalid and symlinked drafts before touching the target", async () => {
@@ -926,7 +1094,7 @@ describe("skill-draft gate refusals", () => {
       await executeCommand("skill-draft.generate", generateInput({ name: "repo-local-helper", overwrite: true }), context()),
     );
     const promoted = okData<{ agentsIndex: { updated: boolean; skillCount?: number } }>(
-      await executeCommand("skill-draft.promote", { draft: generated.draftPath }, context()),
+      await executeCommand("skill-draft.promote", { draft: generated.draftPath, to: "workflow-skill" }, context()),
     );
     expect(promoted.agentsIndex).toMatchObject({ updated: true, skillCount: 1 });
     const updatedAgents = readFileSync(agentsPath, "utf8");
@@ -978,7 +1146,7 @@ describe("skill-draft gate refusals", () => {
       chmodSync(agentsPath, 0o444);
       try {
         const roPromoted = okData<{ targetDir: string; agentsIndex: { updated: boolean; reason?: string } }>(
-          await executeCommand("skill-draft.promote", { draft: roDraft }, context()),
+          await executeCommand("skill-draft.promote", { draft: roDraft, to: "workflow-skill" }, context()),
         );
         expect(existsSync(path.join(roPromoted.targetDir, "SKILL.md"))).toBe(true);
         expect(roPromoted.agentsIndex).toMatchObject({ updated: false, reason: "write-failed" });

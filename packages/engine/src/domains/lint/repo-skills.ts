@@ -10,8 +10,7 @@ export { extractSyncCommit, matchesCoveredPath, normalizeCoveredPath, resolveSyn
 export const REPO_SKILLS_INDEX_START_MARKER = "<!-- mstar:repo-skills:start -->";
 export const REPO_SKILLS_INDEX_END_MARKER = "<!-- mstar:repo-skills:end -->";
 const DEFAULT_RETIRE_WINDOW_DAYS = 90;
-const COMPASS_SKILL_KINDS = new Set(["design-principles", "project-goals"]);
-const COMPASS_SKILL_MAX_LINES = 80;
+const STATIC_BUILTIN_SKILLS: Record<string, true> = { "corpus-discovery": true, "project-decision": true };
 const HEX_SHA_RE = /^[0-9a-f]{7,64}$/i;
 const SCHEME_RE = /^[a-zA-Z][\w+.-]*:/;
 
@@ -177,8 +176,9 @@ function readAgentsBlockSlugs(agentsContent: string): string[] | null {
 /**
  * Read-only audit for project-local `.agents/skills/<slug>/SKILL.md`:
  * structure, `sync_commit` resolution/drift, broken relative links, single-file
- * budget, non-blocking compass length (<=80 lines for `design-principles` /
- * `project-goals`) and retire advisories, and root `AGENTS.md` index drift.
+ * budget, retire advisories, and root `AGENTS.md` index drift. Static built-in
+ * router skills (`corpus-discovery`, `project-decision`) are exempt from
+ * `sync_commit` while keeping every structure, budget, link and index check.
  */
 export function lintRepoSkills(
   projectDir: string,
@@ -345,7 +345,7 @@ export function lintRepoSkills(
             ? parsed.sync_commit.trim()
             : extractSyncCommit(content, skillFile);
         const kind = parsed !== null && typeof parsed.kind === "string" ? parsed.kind.trim() : "";
-        const exemptMissingSync = slug === "corpus-discovery" || kind === "corpus-discovery";
+        const exemptMissingSync = STATIC_BUILTIN_SKILLS[slug] === true || STATIC_BUILTIN_SKILLS[kind] === true;
         const coveredPaths = parsed !== null ? readCoveredPaths(parsed) : [];
         const sync = resolveSyncCommitDrift(root, rawSyncCommit, coveredPaths, headSha);
         if (sync.status === "missing") {
@@ -401,25 +401,6 @@ export function lintRepoSkills(
                 fix: entry.fix,
               });
             }
-          }
-        }
-
-        if (COMPASS_SKILL_KINDS.has(kind)) {
-          const normalizedLines = content.replace(/\r\n?/g, "\n").split("\n");
-          const lineCount =
-            normalizedLines.length > 0 && normalizedLines[normalizedLines.length - 1] === ""
-              ? normalizedLines.length - 1
-              : normalizedLines.length;
-          if (lineCount > COMPASS_SKILL_MAX_LINES) {
-            const warning: RepoSkillFinding = {
-              ok: false,
-              severity: "low",
-              code: "repo-skills.compass-length-advisory",
-              message: `compass skill "${slug}" (${kind}) is ${lineCount} lines, exceeding the concise 1-page target of ${COMPASS_SKILL_MAX_LINES} lines`,
-              fix: `Trim .agents/skills/${slug}/SKILL.md to ${COMPASS_SKILL_MAX_LINES} lines or fewer to keep it scannable (non-blocking advisory).`,
-            };
-            warnings.push(warning);
-            markers.push(`repo-skills.compass-length-advisory: ${warning.message}`);
           }
         }
 

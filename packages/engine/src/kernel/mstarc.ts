@@ -181,6 +181,8 @@ export const MSTARC_KNOWLEDGE_DIR_KEY = "knowledge_dir";
 export const MSTARC_SPECS_DIR_KEY = "specs_dir";
 /** `[config]` key declaring `{ADR_DIR}`. */
 export const MSTARC_ADR_DIR_KEY = "adr_dir";
+/** `[config]` key declaring `{DECISIONS_DIR}`. */
+export const MSTARC_DECISIONS_DIR_KEY = "decisions_dir";
 /** `[config]` key declaring `{RUNS_DIR}` (file-native run ledger layout). */
 export const MSTARC_RUNS_DIR_KEY = "runs_dir";
 /** `[config]` key declaring `{NOTES_DIR}` (gitignored dated local notes). */
@@ -228,6 +230,7 @@ export type MstarcConfig = {
   knowledgeDir?: string;
   specsDir?: string;
   adrDir?: string;
+  decisionsDir?: string;
   runsDir?: string;
   notesDir?: string;
   reviewDir?: string;
@@ -254,6 +257,7 @@ const CONFIG_KEYS: Record<string, keyof MstarcConfig> = {
   [MSTARC_KNOWLEDGE_DIR_KEY]: "knowledgeDir",
   [MSTARC_SPECS_DIR_KEY]: "specsDir",
   [MSTARC_ADR_DIR_KEY]: "adrDir",
+  [MSTARC_DECISIONS_DIR_KEY]: "decisionsDir",
   [MSTARC_RUNS_DIR_KEY]: "runsDir",
   [MSTARC_NOTES_DIR_KEY]: "notesDir",
   [MSTARC_REVIEW_DIR_KEY]: "reviewDir",

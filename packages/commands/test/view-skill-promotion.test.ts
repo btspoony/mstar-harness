@@ -127,11 +127,11 @@ describe("mstar view skill-promotion preview & decision card", () => {
       kind: "skill-promotion",
       bundleId: "notes:2026-12-29/skill-drafts/approve-me",
       preview: { draftDir: approveDir },
-    })).toBe(`mstar skill-draft promote ${approveDir}`);
+    })).toBe(`mstar skill-draft promote ${approveDir} --to workflow-skill`);
     expect(buildPromoteDraftCommand({ action: "approve-promote" }, {
       kind: "skill-promotion",
       bundleId: "notes:2026-12-29/skill-drafts/approve-me",
-    })).toBe("mstar skill-draft promote .mstar/notes/2026-12-29/skill-drafts/approve-me");
+    })).toBe("mstar skill-draft promote .mstar/notes/2026-12-29/skill-drafts/approve-me --to workflow-skill");
     expect(buildPromoteDraftCommand({ action: "dismiss" }, {
       kind: "skill-promotion",
       bundleId: "notes:2026-12-29/skill-drafts/approve-me",

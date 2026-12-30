@@ -69,7 +69,7 @@ export const CLI_ONLY_COMMANDS: Readonly<Record<string, Readonly<{ cli: string; 
     refusal: () => cliOnlyRefusal(
       "skill-draft.promote",
       "mstar skill-draft promote",
-      "Run mstar skill-draft promote <draft-dir> from a shell; skill draft promotion writes stay off MCP connections.",
+      "Run mstar skill-draft promote <draft-dir> --to workflow-skill from a shell; skill draft promotion writes stay off MCP connections.",
       "it copies a reviewed skill draft into a project skill directory and stays off shared MCP connections. Nothing was executed and no target was written.",
     ),
   },

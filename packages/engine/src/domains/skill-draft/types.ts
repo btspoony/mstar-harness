@@ -34,6 +34,11 @@ export type SkillDraftBudgetResult = {
 
 export type SkillDraftKind = "promoted-bug" | "promoted-knowledge";
 
+export type SkillDraftPromoteDestination = "precedent" | "knowledge" | "workflow-skill";
+
+export const PRECEDENT_SOURCE_TYPES = ["owner-decision", "override", "adr", "pr-disagreement"] as const;
+export type PrecedentSourceType = (typeof PRECEDENT_SOURCE_TYPES)[number];
+
 export type SkillDraftMetadata = {
   revision?: string;
   syncCommit?: string;
@@ -50,8 +55,11 @@ export type SkillDraftErrorCode =
   | "skill-draft.invalid-name"
   | "skill-draft.target-exists"
   | "skill-draft.target-invalid"
+  | "skill-draft.destination-required"
+  | "skill-draft.precedent-fields-required"
   | "skill-draft.knowledge-path-invalid"
-  | "skill-draft.issue-not-found";
+  | "skill-draft.issue-not-found"
+  | "skill-draft.lint-failed";
 
 export class SkillDraftError extends Error {
   readonly code: SkillDraftErrorCode;

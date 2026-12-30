@@ -430,6 +430,7 @@ describe("harness language preferences and config command", () => {
       if (pathsRes.status === "ok") {
         expect((pathsRes.data as { language?: Record<string, unknown> }).language)
           .toMatchObject({ tracked: "zh", process: "zh", sources: { tracked: "mstarc", process: "global-config" } });
+        expect((pathsRes.data as { decisionsDir?: string }).decisionsDir).toBe(path.join(root, ".agents", "decisions"));
       }
     });
   }, { timeout: 30_000 });

@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { checkoutRootOrFailure, mainWorktreeRoot } from "../kernel/git-probe.js";
 import { findMstarc, MSTARC_FILE } from "../kernel/mstarc.js";
 import {
+  findSymlinkOnPath,
   mstarcDirOverride,
+  resolveDecisionsDir,
   resolveScaffoldDirs,
   type ScaffoldOptions,
 } from "../kernel/path.js";
@@ -26,16 +28,18 @@ export async function scaffoldHarness(root: string, options: ScaffoldOptions = {
   const knowledgeDir = mstarcDirOverride(harness, "knowledgeDir") ?? join(repoRoot, ".agents", "knowledge");
   const specsDir = mstarcDirOverride(harness, "specsDir") ?? join(repoRoot, ".agents", "specs");
   const adrDir = mstarcDirOverride(harness, "adrDir") ?? join(repoRoot, ".agents", "adr");
-  const corpusSymlinkCode = options.compass === true
-    ? "compass.init-skill.symlink-refused"
+  const decisions = options.decisions === true;
+  const decisionsDir = decisions ? resolveDecisionsDir(harness, { create: false, repoRoot }) : null;
+  const corpusSymlinkCode = decisions
+    ? "decisions.init.symlink-refused"
     : "harness.init-skill.symlink-refused";
-  assertNoRepoSkillSymlinks(repoRoot, "corpus-discovery", corpusSymlinkCode);
+  if (decisionsDir !== null) {
+    assertDecisionsSymlinkPrecheck(repoRoot, decisionsDir, corpusSymlinkCode);
+  } else {
+    assertNoRepoSkillSymlinks(repoRoot, "corpus-discovery", corpusSymlinkCode);
+  }
   if (hasDesignSystemSurface(repoRoot)) {
     assertNoRepoSkillSymlinks(repoRoot, "design-system", "design-md.init-skill.symlink-refused");
-  }
-  if (options.compass === true) {
-    assertNoRepoSkillSymlinks(repoRoot, "design-principles", "compass.init-skill.symlink-refused");
-    assertNoRepoSkillSymlinks(repoRoot, "project-goals", "compass.init-skill.symlink-refused");
   }
   writeBootstrapMstarc(repoRoot, { knowledge: knowledgeDir, specs: specsDir, adr: adrDir });
   for (const dir of SCAFFOLD_DIRS) mkdirSync(join(harness, dir), { recursive: true });
@@ -46,9 +50,9 @@ export async function scaffoldHarness(root: string, options: ScaffoldOptions = {
   if (hasDesignSystemSurface(repoRoot)) {
     seedDesignSystemSkill(repoRoot);
   }
-  if (options.compass === true) {
-    seedDesignPrinciplesSkill(repoRoot);
-    seedProjectGoalsSkill(repoRoot);
+  if (decisionsDir !== null) {
+    seedProjectDecisionSkill(repoRoot);
+    seedDecisionsCorpus(decisionsDir, resolveSyncCommit(repoRoot));
   }
   return harnessDir;
 }
@@ -209,21 +213,80 @@ export function seedDesignSystemSkill(
 }
 
 /**
- * Render the read-only, zero-CLI repo-local `.agents/skills/design-principles/SKILL.md`
- * starter template (<= 1 page / <= 80 lines).
+ * Render the read-only, zero-CLI repo-local `.agents/skills/project-decision/SKILL.md`
+ * static retrieval router template (never embeds mutable rules).
  */
-export function renderDesignPrinciplesSkill(syncCommit: string): string {
+export function renderProjectDecisionSkill(): string {
   return `---
-name: design-principles
-description: "Durable engineering tie-breakers for this repository. Read when weighing competing architecture, API, process, or testing tradeoffs."
+name: project-decision
+description: "Static retrieval router for project decision rules, tradeoff principles, subsystem goals, autonomy tiers, and boundary precedents. Read before weighing competing valid options or proposing architectural, process, testing, or governance tradeoffs."
+---
+
+# Project Decision Router
+
+Use this skill whenever two or more technically valid approaches compete, or before proposing a tradeoff, gate, contract, or boundary change. It is a **read-only static router**: it never embeds mutable rules, never runs a CLI, and never authors files.
+
+## 1. Resolve \`{DECISIONS_DIR}\`
+
+Locate the project's decision directory using the first path that exists and is non-empty:
+
+1. \`.mstarc\` \`[config]\` key \`decisions_dir\` (authoritative; resolved relative to the config file).
+2. \`<repo-root>/.agents/decisions/\`, then \`<repo-root>/docs/decisions/\`.
+
+If none exists, state explicitly that project decision rules are unavailable and stop instead of inventing them.
+
+## 2. Mandatory Read Order (Before Choosing Options)
+
+Before proposing, ranking, or choosing between options, read **all three** core files inside \`{DECISIONS_DIR}\`:
+
+1. \`{DECISIONS_DIR}/principles.md\` \u2014 priority-ordered tie-breakers (\`P1\u2013P#\`) with scope, tradeoff order, and generic counter-examples.
+2. \`{DECISIONS_DIR}/goals.md\` \u2014 overall mission, subsystem goals/guardrails, and cross-cutting North Stars.
+3. \`{DECISIONS_DIR}/autonomy.md\` \u2014 \`L0\` mandatory-stop boundaries, \`L1\` opt-in autonomy criteria, and override revocation rules.
+
+## 3. Check \`precedents/\` for Boundary Rulings
+
+After reading the three core files, **always check \`{DECISIONS_DIR}/precedents/\`** (if the directory exists and is non-empty):
+
+1. List the files in \`{DECISIONS_DIR}/precedents/\` (or grep their frontmatter for \`status: active\`, matching \`principles\`, or matching \`subsystems\`).
+2. Read **every active precedent file** whose \`principles\` or \`subsystems\` intersects the decision at hand before resolving a conflict or declaring a close-call winner.
+3. Precedents hold concrete boundary rulings and counter-examples extracted from prior decisions; when a precedent refines a core principle or goal, apply the precedent's specific boundary rather than guessing from generic wording.
+
+## 4. Citation & Honesty Contract
+
+- Cite the **exact files and rules** relied upon (for example: \`principles.md\` \`P3\`, \`goals.md\` subsystem row, \`autonomy.md\` \`L0\`, or the specific \`precedents/<slug>.md\` filename).
+- Never cite a rule from memory without having read its file in this session.
+- If a tradeoff remains unresolved by the core files and active precedents, or falls under an \`L0\` mandatory-stop boundary in \`autonomy.md\`, flag it explicitly instead of guessing.
+`;
+}
+
+/**
+ * Seed `.agents/skills/project-decision/SKILL.md` in `repoRoot`.
+ * Refuses symlinked target directories or files; keeps an existing file untouched.
+ */
+export function seedProjectDecisionSkill(
+  repoRoot: string,
+  options: { force?: boolean } = {},
+): SeedRepoSkillResult {
+  return seedRepoSkillFile(
+    repoRoot,
+    "project-decision",
+    () => renderProjectDecisionSkill(),
+    "decisions.init.symlink-refused",
+    options,
+  );
+}
+
+/** Render the `{DECISIONS_DIR}/principles.md` starter document. */
+export function renderDecisionsPrinciples(syncCommit: string): string {
+  return `---
+kind: "principles"
 sync_commit: "${syncCommit}"
-kind: "design-principles"
 covered_paths:
   - "CONCEPTS.md"
   - "DESIGN.md"
 ---
 
-# Design Principles
+# Principles
 
 Keep this file to one page (<= 80 lines). Apply tie-breakers in priority order when two or more valid approaches compete.
 
@@ -241,42 +304,14 @@ Keep this file to one page (<= 80 lines). Apply tie-breakers in priority order w
 - **Scope**: <Which decisions this governs.>
 - **Tradeoff order**: <What wins> > <what yields>.
 - **Counter-example**: <When NOT to over-apply this principle.>
-
-## Autonomy Tiers & Revocation (L0 / L1)
-
-- **L0 \u2014 Mandatory stop (ask Owner first)**: security/auth/secrets/billing, merge/publish/GA authorization, irreversible API/schema/data contracts, unresolved principle conflicts (\`P#\` vs \`P#\`), guardrail breaches, and uncalibrated domains (no close-call eval or \`< 85%\` agreement).
-- **L1 \u2014 Opt-in reversible autonomy**: active only when the Owner explicitly delegates that decision class (never silent); requires a reversible change, unambiguous \`P#\` coverage, a clean live read-only probe, and an async Decision Log citing \`P#\`, probe, rollback command, and calibration source.
-- **Single-override revocation**: any single Owner override in an \`L1\` class immediately demotes it back to \`L0\` ask-first until a counter-example is added here and recalibrated.
 `;
 }
 
-/**
- * Seed `.agents/skills/design-principles/SKILL.md` in `repoRoot`.
- * Refuses symlinked target directories or files.
- */
-export function seedDesignPrinciplesSkill(
-  repoRoot: string,
-  options: { force?: boolean; syncCommit?: string } = {},
-): SeedRepoSkillResult {
-  return seedRepoSkillFile(
-    repoRoot,
-    "design-principles",
-    renderDesignPrinciplesSkill,
-    "compass.init-skill.symlink-refused",
-    { ...options, pinUnpinned: true },
-  );
-}
-
-/**
- * Render the read-only, zero-CLI repo-local `.agents/skills/project-goals/SKILL.md`
- * starter template (<= 1 page / <= 80 lines).
- */
-export function renderProjectGoalsSkill(syncCommit: string): string {
+/** Render the `{DECISIONS_DIR}/goals.md` starter document. */
+export function renderDecisionsGoals(syncCommit: string): string {
   return `---
-name: project-goals
-description: "Overall mission, per-subsystem goals, guardrails, and evaluation pointers for this repository. Read before scoping or reviewing changes."
+kind: "goals"
 sync_commit: "${syncCommit}"
-kind: "project-goals"
 covered_paths:
   - "README.md"
   - "DESIGN.md"
@@ -305,21 +340,158 @@ Set \`Status\` to \`baseline | tracking | healthy | drifting\` and state \`Basel
 `;
 }
 
-/**
- * Seed `.agents/skills/project-goals/SKILL.md` in `repoRoot`.
- * Refuses symlinked target directories or files.
- */
-export function seedProjectGoalsSkill(
-  repoRoot: string,
-  options: { force?: boolean; syncCommit?: string } = {},
-): SeedRepoSkillResult {
-  return seedRepoSkillFile(
-    repoRoot,
-    "project-goals",
-    renderProjectGoalsSkill,
-    "compass.init-skill.symlink-refused",
-    { ...options, pinUnpinned: true },
-  );
+/** Render the `{DECISIONS_DIR}/autonomy.md` starter document. */
+export function renderDecisionsAutonomy(syncCommit: string): string {
+  return `---
+kind: "autonomy"
+sync_commit: "${syncCommit}"
+covered_paths:
+  - "AGENTS.md"
+---
+
+# Autonomy Tiers & Revocation
+
+## L0 \u2014 Mandatory stop (ask Owner first)
+
+- Security, auth, secrets, billing, and irreversible data or API contracts.
+- Merge, publish, and GA authorization.
+- Unresolved principle conflicts (\`P#\` vs \`P#\`) and guardrail breaches.
+- Domains without a calibrated close-call eval or with \`< 85%\` agreement.
+
+## L1 \u2014 Opt-in reversible autonomy
+
+- Active only when the Owner explicitly delegates that decision class; never silent.
+- Requires a reversible change, unambiguous \`P#\` coverage, a clean live read-only probe, and an async Decision Log citing \`P#\`, probe, rollback command, and calibration source.
+
+## Single-override revocation ledger
+
+- Any single Owner override in an \`L1\` class immediately demotes it back to \`L0\` ask-first until a counter-example is added to \`principles.md\` and recalibrated.
+
+| Date | Class | Override | Status |
+| --- | --- | --- | --- |
+| \u2014 | \u2014 | \u2014 | \u2014 |
+`;
+}
+
+const PRECEDENTS_README = `# Boundary Precedents
+
+One file per settled Owner override or boundary ruling. Keep it incremental: one decision per file.
+
+## File naming
+
+\`YYYY-MM-DD-<slug>.md\` (for example \`2026-12-30-merge-policy.md\`).
+
+## Required frontmatter
+
+\`\`\`yaml
+---
+status: active
+principles:
+  - P1
+subsystems:
+  - engine
+reconsider_trigger: "<observable condition that reopens this ruling>"
+source_type: owner-decision
+sync_commit: "<optional pinned commit>"
+covered_paths:
+  - "<optional path glob>"
+---
+\`\`\`
+
+- \`status\`: \`active | superseded | archived\`
+- \`principles\`: non-empty string array of \`P#\` ids.
+- \`subsystems\`: string array matching \`goals.md\` subsystem rows (may be empty).
+- \`reconsider_trigger\`: non-empty condition that reopens the ruling.
+- \`source_type\`: \`owner-decision | override | adr | pr-disagreement\`
+- \`sync_commit\` / \`covered_paths\`: optional; when \`sync_commit\` is present, \`mstar lint --type decisions\` checks covered-path drift.
+
+Keep each precedent concise: ruling, context, counter-example, and links to the receipt or ADR.
+`;
+
+function assertPathNoSymlinks(repoRoot: string, target: string, code: string): void {
+  const symlink = findSymlinkOnPath(repoRoot, target);
+  if (symlink !== null) {
+    throw new Error(`${code}: refusing to write through symlink ${symlink}. Replace the symlink with a regular directory or file under the repository root and retry.`);
+  }
+}
+
+function assertDecisionsSymlinkPrecheck(repoRoot: string, decisionsDir: string, code: string): void {
+  const skillTargets = [
+    join(repoRoot, ".agents"),
+    join(repoRoot, ".agents", "skills", "corpus-discovery", "SKILL.md"),
+    join(repoRoot, ".agents", "skills", "project-decision", "SKILL.md"),
+  ];
+  for (const target of skillTargets) assertPathNoSymlinks(repoRoot, target, code);
+  const decisionsTargets = [
+    decisionsDir,
+    join(decisionsDir, "principles.md"),
+    join(decisionsDir, "goals.md"),
+    join(decisionsDir, "autonomy.md"),
+    join(decisionsDir, "precedents"),
+    join(decisionsDir, "precedents", "README.md"),
+  ];
+  for (const target of decisionsTargets) assertPathNoSymlinks(repoRoot, target, code);
+}
+
+export type SeedDecisionsFileResult = {
+  path: string;
+  created: boolean;
+  pinned: boolean;
+  skipped: boolean;
+  unpinned: boolean;
+  syncCommit: string;
+};
+
+function seedDecisionsDoc(
+  target: string,
+  render: (syncCommit: string) => string,
+  syncCommit: string,
+): SeedDecisionsFileResult {
+  if (existsSync(target)) {
+    const current = readFileSync(target, "utf8");
+    if (syncCommit !== "unpinned") {
+      const next = pinOpeningFrontmatterSyncCommit(current, syncCommit);
+      if (next !== current) {
+        writeFileSync(target, next, "utf8");
+        return { path: target, created: false, pinned: true, skipped: false, unpinned: false, syncCommit };
+      }
+    }
+    return {
+      path: target,
+      created: false,
+      pinned: false,
+      skipped: true,
+      unpinned: hasUnpinnedFrontmatterSyncCommit(current),
+      syncCommit,
+    };
+  }
+  mkdirSync(dirname(target), { recursive: true });
+  writeFileSync(target, render(syncCommit), "utf8");
+  return { path: target, created: true, pinned: false, skipped: false, unpinned: syncCommit === "unpinned", syncCommit };
+}
+
+/** Seed the `{DECISIONS_DIR}` corpus documents, pinning only unpinned opening frontmatter on rerun. */
+export function seedDecisionsCorpus(decisionsDir: string, syncCommit: string): SeedDecisionsFileResult[] {
+  const results = [
+    seedDecisionsDoc(join(decisionsDir, "principles.md"), renderDecisionsPrinciples, syncCommit),
+    seedDecisionsDoc(join(decisionsDir, "goals.md"), renderDecisionsGoals, syncCommit),
+    seedDecisionsDoc(join(decisionsDir, "autonomy.md"), renderDecisionsAutonomy, syncCommit),
+  ];
+  const readmePath = join(decisionsDir, "precedents", "README.md");
+  const existed = existsSync(readmePath);
+  if (!existed) {
+    mkdirSync(join(decisionsDir, "precedents"), { recursive: true });
+    writeFileSync(readmePath, PRECEDENTS_README, "utf8");
+  }
+  results.push({
+    path: readmePath,
+    created: !existed,
+    pinned: false,
+    skipped: existed,
+    unpinned: false,
+    syncCommit,
+  });
+  return results;
 }
 
 function extractSkillSummary(skillMdText: string, fallbackName: string): { name: string; summary: string } {
@@ -649,6 +821,7 @@ Read \`.mstarc\` at the repository root when it exists; its \`[config]\` keys wi
 - \`knowledge_dir\` - pitfalls, lessons and reusable engineering experience.
 - \`specs_dir\` - current state: layers, boundaries, contracts, paths and commands.
 - \`adr_dir\` - decisions among alternatives under \`proposed/\`, \`implemented/\`, \`rejected/\`, \`archived/\`.
+- \`decisions_dir\` - rules, goals, autonomy, precedents.
 
 Without a declaration, take the first existing non-empty directory in each chain:
 
@@ -657,8 +830,9 @@ Without a declaration, take the first existing non-empty directory in each chain
 | knowledge | \`.agents/knowledge/\` |
 | specs | \`.agents/specs/\` then \`docs/specs/\` then \`specs/\` |
 | ADR | \`.agents/adr/\` then \`docs/adr/\` |
+| decisions | \`.agents/decisions/\`, \`docs/decisions/\` |
 
-\`CONCEPTS.md\` sits at the repository root. When present, read \`.agents/skills/design-principles/SKILL.md\` for tie-breakers and \`.agents/skills/project-goals/SKILL.md\` for subsystem guardrails. None of this needs a harness root.
+\`CONCEPTS.md\` sits at the repository root. When present, read \`.agents/skills/project-decision/SKILL.md\` for tie-breakers and guardrails, then core files under \`{DECISIONS_DIR}\`. None of this needs a harness root.
 
 ## 2. Recall narrowly before editing (max 2 lookups)
 
@@ -666,13 +840,13 @@ Without a declaration, take the first existing non-empty directory in each chain
 - For Q&A: "how does X work?" -> specs; "why X over Y?" -> ADR; "known pitfall or pattern?" -> knowledge; "<term>?" -> \`CONCEPTS.md\`.
 - Search names first: \`rg -l --glob '*.md' '<topic>' <root>\`, then read only the matching file (\`rg -n '^#+ ' <file>\` for long docs).
 - If checkout history is needed: \`git log --oneline -- <root>\` or \`git grep <pattern> -- <root>\`.
-- Do not enumerate every directory or read an entire corpus for one edit or question.
+- Do not enumerate every directory or read an entire corpus.
 
 ## 3. Apply what you read
 
 - Cite the document path you relied on; unsourced claims are inference, not contract.
-- Specs state current behavior, ADRs state decisions and cost, knowledge guides choices. Report conflicts between specs and ADRs.
-- Empty or missing roots mean nothing is recorded yet: continue without inventing docs, writing into a corpus, or requiring any CLI command.
+- Specs state current behavior, ADRs decisions and cost, knowledge guides choices. Report conflicts.
+- Empty or missing roots mean nothing is recorded yet: continue without inventing docs or requiring any CLI command.
 `;
 
 const ADR_BUCKETS = ["proposed", "implemented", "rejected", "archived"] as const;

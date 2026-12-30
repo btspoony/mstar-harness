@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "../../kernel/document-frontmatter.js";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { extractFrontmatterAndBody, parseDocumentFrontmatter, quoteFrontmatterScalar } from "../../kernel/document-frontmatter.js";
 import { isValidSkillDraftName } from "./render.js";
-import { SKILL_DRAFT_FILE, SkillDraftError } from "./types.js";
+import { PRECEDENT_SOURCE_TYPES, SKILL_DRAFT_FILE, SkillDraftError, type PrecedentSourceType } from "./types.js";
 
 export type SkillDraftInspection = {
   draftDir: string;
@@ -211,6 +211,194 @@ export function refreshAgentsRepoSkillsIndex(repoRoot: string): AgentsIndexRefre
     }
   }
   return { updated: true, path: agentsPath, skillCount: skills.length };
+}
+
+function draftBodyWithoutFrontmatter(draft: SkillDraftInspection): string {
+  const { body } = extractFrontmatterAndBody(draft.text);
+  return body.trim();
+}
+
+function fencesBalanced(text: string): boolean {
+  let open: { char: string; length: number } | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (open === undefined) {
+      if (match !== null) open = { char: match[1]![0]!, length: match[1]!.length };
+      continue;
+    }
+    if (match !== null && match[1]![0] === open.char && match[1]!.length >= open.length && match[2]!.trim() === "") {
+      open = undefined;
+    }
+  }
+  return open === undefined;
+}
+
+export type RenderedPromotedDocument = {
+  fileName: string;
+  content: string;
+};
+
+function quotePrecedentTrigger(value: string): string {
+  const oneLine = value.replace(/\s+/g, " ").trim();
+  const plainSafe = oneLine !== ""
+    && !/[:#"'\\]/.test(oneLine)
+    && !/^[\[\]{}&*!>|%@`-]/.test(oneLine)
+    && !/^(?:true|false|null|~|-?\d+(?:\.\d+)?)$/i.test(oneLine);
+  return plainSafe ? oneLine : `|-\n  ${oneLine}`;
+}
+
+/** Render a clean incremental precedent file for `{DECISIONS_DIR}/precedents/`. */
+export function renderPrecedentFromDraft(
+  draft: SkillDraftInspection,
+  options: {
+    date?: string;
+    principles: readonly string[];
+    sourceType: PrecedentSourceType;
+    reconsiderTrigger?: string;
+  },
+): RenderedPromotedDocument {
+  const date = options.date ?? new Date().toISOString().slice(0, 10);
+  const principles = options.principles.map((entry) => entry.trim()).filter((entry) => entry !== "");
+  if (principles.length === 0 || principles.some((entry) => !/^P\d+$/.test(entry))) {
+    throw new SkillDraftError(
+      "skill-draft.precedent-fields-required",
+      "promoting to a precedent requires non-empty P# principles",
+      { draftDir: draft.draftDir, principles },
+    );
+  }
+  if (!(PRECEDENT_SOURCE_TYPES as readonly string[]).includes(options.sourceType)) {
+    throw new SkillDraftError(
+      "skill-draft.precedent-fields-required",
+      `source_type must be one of ${PRECEDENT_SOURCE_TYPES.join(", ")}`,
+      { draftDir: draft.draftDir, sourceType: options.sourceType },
+    );
+  }
+  const reconsiderTrigger = (options.reconsiderTrigger?.trim() || `Revisit when the workflow or boundary described in ${draft.name} changes.`).replace(/\s+/g, " ");
+  const body = draftBodyWithoutFrontmatter(draft);
+  if (body.includes(".mstar/") || reconsiderTrigger.includes(".mstar/")) {
+    throw new SkillDraftError(
+      "skill-draft.lint-failed",
+      `draft ${draft.skillPath} or its reconsider trigger references the local .mstar/ harness root, which precedents may not carry`,
+      { draftDir: draft.draftDir, skillPath: draft.skillPath },
+    );
+  }
+  if (!fencesBalanced(body)) {
+    throw new SkillDraftError(
+      "skill-draft.lint-failed",
+      `draft ${draft.skillPath} has an unclosed fenced code block`,
+      { draftDir: draft.draftDir, skillPath: draft.skillPath },
+    );
+  }
+  const content = [
+    "---",
+    "status: active",
+    "principles:",
+    ...principles.map((entry) => `  - ${quoteFrontmatterScalar(entry)}`),
+    "subsystems: []",
+    `reconsider_trigger: ${quotePrecedentTrigger(reconsiderTrigger)}`,
+    `source_type: ${options.sourceType}`,
+    "---",
+    "",
+    `# Precedent: ${draft.name}`,
+    "",
+    body,
+    "",
+  ].join("\n");
+  return { fileName: `${date}-${draft.name}.md`, content };
+}
+
+/** Render a clean knowledge entry for `{KNOWLEDGE_DIR}/<category>/<slug>.md`. */
+export function renderKnowledgeFromDraft(
+  draft: SkillDraftInspection,
+  options: { date?: string } = {},
+): RenderedPromotedDocument & { category: string } {
+  const date = options.date ?? new Date().toISOString().slice(0, 10);
+  const body = draftBodyWithoutFrontmatter(draft);
+  const category = "best-practices";
+  const content = [
+    "---",
+    "module: workflow",
+    `date: "${date}"`,
+    "problem_type: best_practice",
+    `category: ${category}`,
+    "severity: low",
+    "---",
+    "",
+    `# ${draft.name}`,
+    "",
+    body,
+    "",
+  ].join("\n");
+  return { fileName: `${draft.name}.md`, content, category };
+}
+
+function assertNoSymlinkAncestors(target: string): void {
+  const abs = resolve(target);
+  const segments = abs.split(sep);
+  let current = segments[0] === "" ? sep : segments[0]!;
+  for (let index = 1; index < segments.length; index += 1) {
+    current = join(current, segments[index]!);
+    let stat;
+    try {
+      stat = lstatSync(current);
+    } catch {
+      return;
+    }
+    if (stat.isSymbolicLink()) {
+      throw new SkillDraftError(
+        "skill-draft.target-invalid",
+        `refusing to write through symlink ${current}; replace it with a regular directory or file`,
+        { targetDir: abs },
+      );
+    }
+    if (index < segments.length - 1 && !stat.isDirectory()) {
+      throw new SkillDraftError(
+        "skill-draft.target-invalid",
+        `target parent is not a directory: ${current}`,
+        { targetDir: abs },
+      );
+    }
+  }
+}
+
+/** Atomically write one promoted document, refusing symlinks and existing files unless force is set. */
+export function writePromotedDocumentFile(input: { targetFile: string; content: string; force?: boolean }): { targetFile: string } {
+  const abs = resolve(input.targetFile);
+  assertNoSymlinkAncestors(abs);
+  const existing = lstatOrNull(abs);
+  if (existing !== null) {
+    if (existing.isSymbolicLink() || !existing.isFile()) {
+      throw new SkillDraftError(
+        "skill-draft.target-invalid",
+        `target path exists and is not a regular file: ${abs}; remove or relocate it`,
+        { targetDir: abs },
+      );
+    }
+    if (!input.force) {
+      throw new SkillDraftError(
+        "skill-draft.target-exists",
+        `target file already exists: ${abs}; pass --force to overwrite it`,
+        { targetDir: abs },
+      );
+    }
+  }
+  const parent = dirname(abs);
+  mkdirSync(parent, { recursive: true });
+  const tempFile = join(parent, `.${basename(abs)}.tmp-${randomUUID()}`);
+  try {
+    writeFileSync(tempFile, input.content, "utf8");
+    renameSync(tempFile, abs);
+  } catch (error) {
+    try {
+      rmSync(tempFile, { force: true });
+    } catch {}
+    throw new SkillDraftError(
+      "skill-draft.target-invalid",
+      `target file ${abs} could not be written (${error instanceof Error ? error.message : String(error)})`,
+      { targetDir: abs },
+    );
+  }
+  return { targetFile: abs };
 }
 
 export function promoteSkillDraft(input: { draftDir: string; targetDir: string; force?: boolean }): PromotedSkillDraft {

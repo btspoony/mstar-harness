@@ -1,23 +1,30 @@
 /**
- * see skills/mstar-knowledge/references/regression-promotion-loop.md —
- * Read-only compass and subsystem health miner: inspects `.agents/skills/{design-principles,project-goals}/SKILL.md`,
- * checks `sync_commit` drift via the shared kernel helper, summarizes decision overrides and planboard counts,
- * and emits zero-write `mstar planboard add` suggestions.
+ * see skills/mstar-audit/SKILL.md — read-only decision corpus health miner:
+ * reads the three core files under `{DECISIONS_DIR}`, active precedents, the
+ * fixed `.agents/skills/project-decision/SKILL.md` router, `sync_commit`
+ * drift, decision overrides and planboard counts, and emits zero-write
+ * `mstar planboard add` suggestions.
  */
-import { closeSync, constants, lstatSync, openSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, readdirSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { extractFrontmatterAndBody } from "../../kernel/document-frontmatter.js";
 import { cellText, compassTable } from "../../kernel/markdown-table.js";
+import { findSymlinkOnPath, resolveDecisionsDir } from "../../kernel/path.js";
 import { extractSyncCommit, resolveSyncCommitDrift, type SyncCommitResolution } from "../../kernel/sync-commit.js";
 import { scanDecisionOverrides } from "./drift-miner.js";
 
 const COMPASS_LINE_ADVISORY = 80;
 
-export type CompassSkillId = "design-principles" | "project-goals";
+export type DecisionFileId = "principles" | "goals" | "autonomy";
+const DECISION_FILE_NAMES: Record<DecisionFileId, string> = {
+  principles: "principles.md",
+  goals: "goals.md",
+  autonomy: "autonomy.md",
+};
 
 export type CompassFileHealth = Readonly<{
-  id: CompassSkillId;
+  id: DecisionFileId;
   path: string;
   exists: boolean;
   lineCount: number | null;
@@ -65,8 +72,10 @@ export type CompassHealthInput = Readonly<{
 
 export type CompassHealthResult = Readonly<{
   projectDir: string;
-  compasses: readonly CompassFileHealth[];
+  decisionsDir: string;
+  decisions: readonly CompassFileHealth[];
   subsystems: readonly ProjectGoalSubsystem[];
+  precedents: Readonly<{ active: number; total: number }>;
   findings: readonly CompassHealthFinding[];
   decisionOverrideSummary: Readonly<{
     scanned: boolean;
@@ -89,57 +98,67 @@ export class CompassHealthError extends Error {
   }
 }
 
-type ReadCompassOutcome =
+type ReadDecisionOutcome =
   | { kind: "absent"; relPath: string }
   | { kind: "present"; relPath: string; content: string };
 
-function readCompassNoFollow(projectDir: string, id: CompassSkillId): ReadCompassOutcome {
-  const segments = [".agents", "skills", id, "SKILL.md"];
-  const relPath = segments.join("/");
-  let current = projectDir;
-  for (let index = 0; index < segments.length; index += 1) {
-    current = join(current, segments[index]!);
-    let stat;
-    try {
-      stat = lstatSync(current);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return { kind: "absent", relPath };
-      }
-      throw new CompassHealthError(
-        "audit.health.compass-unreadable",
-        `Compass path unreadable: ${segments.slice(0, index + 1).join("/")}`,
-        "Restore read access to .agents/skills/ under the project root, then rerun mstar audit health.",
-      );
-    }
-    if (stat.isSymbolicLink()) {
-      throw new CompassHealthError(
-        "audit.health.symlink-refused",
-        `Refusing to follow symlinked compass path: ${segments.slice(0, index + 1).join("/")}`,
-        "Replace the symlinked .agents/skills entry with a regular directory or file under the project root, then rerun mstar audit health.",
-      );
-    }
-    const isFile = index === segments.length - 1;
-    if (isFile && !stat.isFile()) {
-      throw new CompassHealthError(
-        "audit.health.compass-unreadable",
-        `Compass skill path is not a regular file: ${relPath}`,
-        "Replace the non-file SKILL.md entry with a regular Markdown file, then rerun mstar audit health.",
-      );
-    }
-    if (!isFile && !stat.isDirectory()) {
-      return { kind: "absent", relPath };
-    }
+function displayPath(projectDir: string, target: string): string {
+  const rel = relative(projectDir, target);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return target;
+  return rel.split(sep).join("/");
+}
+
+function assertNoSymlinkSegments(projectDir: string, target: string): void {
+  let symlink: string | null;
+  try {
+    symlink = findSymlinkOnPath(projectDir, target);
+  } catch {
+    throw new CompassHealthError(
+      "audit.health.decisions-unreadable",
+      `Decisions path unreadable: ${displayPath(projectDir, target)}`,
+      "Restore read access to the decisions corpus under the project root, then rerun mstar audit health.",
+    );
+  }
+  if (symlink !== null) {
+    throw new CompassHealthError(
+      "audit.health.symlink-refused",
+      `Refusing to follow symlinked decisions path: ${displayPath(projectDir, symlink)}`,
+      "Replace the symlinked entry with a regular directory or file under the project root, then rerun mstar audit health.",
+    );
+  }
+}
+
+function readDecisionNoFollow(projectDir: string, decisionsDir: string, id: DecisionFileId): ReadDecisionOutcome {
+  const target = join(decisionsDir, DECISION_FILE_NAMES[id]);
+  const relPath = displayPath(projectDir, target);
+  assertNoSymlinkSegments(projectDir, target);
+  let stat;
+  try {
+    stat = lstatSync(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kind: "absent", relPath };
+    throw new CompassHealthError(
+      "audit.health.decisions-unreadable",
+      `Decisions file unreadable: ${relPath}`,
+      "Restore read access to the decisions corpus under the project root, then rerun mstar audit health.",
+    );
+  }
+  if (!stat.isFile()) {
+    throw new CompassHealthError(
+      "audit.health.decisions-unreadable",
+      `Decisions path is not a regular file: ${relPath}`,
+      "Replace the non-file entry with a regular Markdown file, then rerun mstar audit health.",
+    );
   }
   let fd: number | undefined;
   try {
-    fd = openSync(current, constants.O_RDONLY | constants.O_NOFOLLOW);
+    fd = openSync(target, constants.O_RDONLY | constants.O_NOFOLLOW);
     return { kind: "present", relPath, content: readFileSync(fd, "utf8") };
   } catch {
     throw new CompassHealthError(
-      "audit.health.compass-unreadable",
-      `Compass skill file unreadable: ${relPath}`,
-      "Restore read access to the SKILL.md file under .agents/skills/, then rerun mstar audit health.",
+      "audit.health.decisions-unreadable",
+      `Decisions file unreadable: ${relPath}`,
+      "Restore read access to the decisions file under {DECISIONS_DIR}, then rerun mstar audit health.",
     );
   } finally {
     if (fd !== undefined) closeSync(fd);
@@ -222,34 +241,125 @@ function isReadableDirectoryNoFollow(dirPath: string): boolean {
   }
 }
 
+type PrecedentScan = {
+  active: number;
+  total: number;
+  drifts: Array<{ relPath: string; name: string; drift: SyncCommitResolution }>;
+};
+
+function countActivePrecedents(
+  projectDir: string,
+  decisionsDir: string,
+  headShaOverride?: string | null,
+): PrecedentScan {
+  const precedentsDir = join(decisionsDir, "precedents");
+  assertNoSymlinkSegments(projectDir, precedentsDir);
+  if (!existsSync(precedentsDir)) return { active: 0, total: 0, drifts: [] };
+  let names: string[];
+  try {
+    if (!lstatSync(precedentsDir).isDirectory()) return { active: 0, total: 0, drifts: [] };
+    names = readdirSync(precedentsDir).sort();
+  } catch {
+    return { active: 0, total: 0, drifts: [] };
+  }
+  let active = 0;
+  let total = 0;
+  const drifts: PrecedentScan["drifts"] = [];
+  for (const name of names) {
+    if (!name.endsWith(".md") || name === "README.md") continue;
+    total += 1;
+    const target = join(precedentsDir, name);
+    assertNoSymlinkSegments(projectDir, target);
+    try {
+      if (!lstatSync(target).isFile()) continue;
+      const content = readFileSync(target, "utf8");
+      const { frontmatter, fenced } = extractFrontmatterAndBody(content);
+      if (!fenced) continue;
+      const parsed: unknown = parseYaml(frontmatter);
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+      const record = parsed as Record<string, unknown>;
+      if (record.status !== "active") continue;
+      active += 1;
+      const syncCommit = typeof record.sync_commit === "string" ? record.sync_commit.trim() : "";
+      if (syncCommit !== "") {
+        drifts.push({
+          relPath: displayPath(projectDir, target),
+          name,
+          drift: resolveSyncCommitDrift(projectDir, syncCommit, extractCoveredPaths(content), headShaOverride),
+        });
+      }
+    } catch {
+      continue;
+    }
+  }
+  return { active, total, drifts };
+}
+
+function checkRouterAdvisory(projectDir: string, findings: CompassHealthFinding[], candidates: PlanboardCandidateSuggestion[]): void {
+  const routerTarget = join(projectDir, ".agents", "skills", "project-decision", "SKILL.md");
+  const relPath = displayPath(projectDir, routerTarget);
+  assertNoSymlinkSegments(projectDir, routerTarget);
+  let present = false;
+  try {
+    const stat = lstatSync(routerTarget);
+    present = stat.isFile() && !stat.isSymbolicLink();
+  } catch {
+    present = false;
+  }
+  if (present) return;
+  findings.push({
+    code: "decisions.router-missing",
+    severity: "advisory",
+    path: relPath,
+    message: `${relPath} is missing; run mstar harness init --decisions to scaffold the fixed static decision router.`,
+  });
+  candidates.push({
+    title: "Scaffold fixed project-decision router skill",
+    reason: `${relPath} is absent while {DECISIONS_DIR} exists.`,
+    suggestedCommand: "mstar harness init --decisions",
+  });
+}
+
 /**
- * Inspect compass skills, `sync_commit` drift, decision overrides, and optional planboard counts
- * without mutating the workspace or harness directory.
+ * Inspect the decision corpus, `sync_commit` drift, precedents, router presence,
+ * decision overrides, and optional planboard counts without mutating the
+ * workspace or harness directory.
  */
 export function checkCompassHealth(input: CompassHealthInput): CompassHealthResult {
   const projectDir = resolve(input.projectDir);
-  const outcomes: Record<CompassSkillId, ReadCompassOutcome> = {
-    "design-principles": readCompassNoFollow(projectDir, "design-principles"),
-    "project-goals": readCompassNoFollow(projectDir, "project-goals"),
-  };
-
-  if (outcomes["design-principles"].kind === "absent" && outcomes["project-goals"].kind === "absent") {
+  const decisionsDir = resolveDecisionsDir(join(projectDir, ".mstar"), { create: false, repoRoot: projectDir });
+  assertNoSymlinkSegments(projectDir, decisionsDir);
+  const dirStat = (() => {
+    try {
+      return lstatSync(decisionsDir);
+    } catch {
+      return null;
+    }
+  })();
+  if (dirStat === null || !dirStat.isDirectory() || dirStat.isSymbolicLink()) {
     throw new CompassHealthError(
-      "audit.health.compass-missing",
-      `No compass skills found under ${join(projectDir, ".agents", "skills")}`,
-      "Run mstar harness init --compass to scaffold .agents/skills/design-principles/SKILL.md and .agents/skills/project-goals/SKILL.md, then rerun mstar audit health.",
+      "audit.health.decisions-missing",
+      `No decisions corpus found at ${decisionsDir}`,
+      "Run mstar harness init --decisions to scaffold .agents/skills/project-decision/SKILL.md and {DECISIONS_DIR}/, then rerun mstar audit health.",
     );
   }
 
-  const compasses: CompassFileHealth[] = [];
+  const outcomes: Record<DecisionFileId, ReadDecisionOutcome> = {
+    principles: readDecisionNoFollow(projectDir, decisionsDir, "principles"),
+    goals: readDecisionNoFollow(projectDir, decisionsDir, "goals"),
+    autonomy: readDecisionNoFollow(projectDir, decisionsDir, "autonomy"),
+  };
+
+  const decisions: CompassFileHealth[] = [];
   const findings: CompassHealthFinding[] = [];
   const planboardCandidates: PlanboardCandidateSuggestion[] = [];
   let subsystems: ProjectGoalSubsystem[] = [];
+  const decisionsRel = displayPath(projectDir, decisionsDir);
 
-  for (const id of ["design-principles", "project-goals"] as const) {
+  for (const id of ["principles", "goals", "autonomy"] as const) {
     const outcome = outcomes[id];
     if (outcome.kind === "absent") {
-      compasses.push({
+      decisions.push({
         id,
         path: outcome.relPath,
         exists: false,
@@ -260,15 +370,15 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
         detail: `${outcome.relPath} is missing`,
       });
       findings.push({
-        code: "compass.companion-missing",
+        code: "decisions.file-missing",
         severity: "warning",
         path: outcome.relPath,
-        message: `Companion compass skill ${outcome.relPath} is missing.`,
+        message: `Decision corpus file ${outcome.relPath} is missing.`,
       });
       planboardCandidates.push({
-        title: `Scaffold missing ${id} compass skill`,
-        reason: `${outcome.relPath} is absent while its companion exists.`,
-        suggestedCommand: "mstar harness init --compass",
+        title: `Scaffold missing ${id} decision file`,
+        reason: `${outcome.relPath} is absent from {DECISIONS_DIR}.`,
+        suggestedCommand: "mstar harness init --decisions",
       });
       continue;
     }
@@ -277,7 +387,7 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
     const syncCommit = extractSyncCommit(outcome.content, outcome.relPath);
     const coveredPaths = extractCoveredPaths(outcome.content);
     const drift = resolveSyncCommitDrift(projectDir, syncCommit, coveredPaths, input.headShaOverride);
-    compasses.push({
+    decisions.push({
       id,
       path: outcome.relPath,
       exists: true,
@@ -290,7 +400,7 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
 
     if (drift.status === "stale") {
       findings.push({
-        code: "compass.sync-commit-stale",
+        code: "decisions.sync-commit-stale",
         severity: "warning",
         path: outcome.relPath,
         message: drift.detail,
@@ -303,7 +413,7 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
       });
     } else if (drift.status === "missing" || drift.status === "invalid" || drift.status === "diff-error") {
       findings.push({
-        code: `compass.sync-commit-${drift.status}`,
+        code: `decisions.sync-commit-${drift.status}`,
         severity: "warning",
         path: outcome.relPath,
         message: drift.detail,
@@ -317,38 +427,75 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
       }
     }
 
-    if (id === "design-principles") {
+    if (id === "principles" || id === "goals") {
       if (lineCount > COMPASS_LINE_ADVISORY) {
         findings.push({
-          code: "compass.design-principles.length-advisory",
+          code: "decisions.length-advisory",
           severity: "advisory",
           path: outcome.relPath,
           message: `${outcome.relPath} has ${lineCount} lines (advisory ceiling ${COMPASS_LINE_ADVISORY}).`,
         });
         planboardCandidates.push({
-          title: "Trim design-principles line count",
+          title: `Trim ${id} line count`,
           reason: `${outcome.relPath} is ${lineCount} lines, above the ${COMPASS_LINE_ADVISORY}-line advisory.`,
-          suggestedCommand: planboardAddCommand(`Trim design-principles SKILL.md below ${COMPASS_LINE_ADVISORY} lines`, outcome.relPath),
+          suggestedCommand: planboardAddCommand(`Trim ${id} below ${COMPASS_LINE_ADVISORY} lines`, outcome.relPath),
         });
       }
-      const { body } = extractFrontmatterAndBody(outcome.content);
-      if (!/^##\s+Autonomy Tiers\b/im.test(body)) {
-        findings.push({
-          code: "compass.design-principles.autonomy-tiers-missing",
-          severity: "advisory",
-          path: outcome.relPath,
-          message: `${outcome.relPath} has no "## Autonomy Tiers" section (non-blocking advisory).`,
-        });
-        planboardCandidates.push({
-          title: "Add Autonomy Tiers section to design-principles",
-          reason: "Graduated autonomy metadata is absent; add L0/L1 tiers when adopting Decision OS.",
-          suggestedCommand: planboardAddCommand("Add Autonomy Tiers section to design-principles", outcome.relPath),
-        });
+      if (id === "goals") {
+        subsystems = parseProjectGoalSubsystems(outcome.content);
       }
     } else {
-      subsystems = parseProjectGoalSubsystems(outcome.content);
+      const { body } = extractFrontmatterAndBody(outcome.content);
+      if (!/\bL0\b/.test(body) || !/\bL1\b/.test(body) || !/revoc/i.test(body)) {
+        findings.push({
+          code: "decisions.autonomy-tiers-missing",
+          severity: "advisory",
+          path: outcome.relPath,
+          message: `${outcome.relPath} must declare L0 boundaries, L1 opt-in autonomy, and single-override revocation (non-blocking advisory).`,
+        });
+        planboardCandidates.push({
+          title: "Declare L0/L1 tiers and revocation in autonomy.md",
+          reason: "Graduated autonomy metadata is incomplete.",
+          suggestedCommand: planboardAddCommand("Declare L0/L1 tiers and revocation in autonomy.md", outcome.relPath),
+        });
+      }
     }
   }
+
+  const precedentScan = countActivePrecedents(projectDir, decisionsDir, input.headShaOverride);
+  const precedents = { active: precedentScan.active, total: precedentScan.total };
+  for (const entry of precedentScan.drifts) {
+    const { drift } = entry;
+    if (drift.status === "stale") {
+      findings.push({
+        code: "decisions.precedent-sync-commit-stale",
+        severity: "warning",
+        path: entry.relPath,
+        message: drift.detail,
+      });
+      const samplePath = drift.driftedFiles[0] ?? entry.relPath;
+      planboardCandidates.push({
+        title: "Refresh precedent sync_commit",
+        reason: `${entry.name}: ${drift.driftedFiles.length} covered file(s) changed since ${drift.syncCommit} (including ${samplePath}).`,
+        suggestedCommand: planboardAddCommand(`Refresh precedent ${entry.name} sync_commit after drift in ${samplePath}`, entry.relPath),
+      });
+    } else if (drift.status === "missing" || drift.status === "invalid" || drift.status === "diff-error") {
+      findings.push({
+        code: `decisions.precedent-sync-commit-${drift.status}`,
+        severity: "warning",
+        path: entry.relPath,
+        message: drift.detail,
+      });
+      if (drift.status !== "diff-error") {
+        planboardCandidates.push({
+          title: "Pin valid sync_commit in precedent",
+          reason: `${entry.name}: ${drift.detail}`,
+          suggestedCommand: planboardAddCommand(`Pin valid sync_commit in precedent ${entry.name}`, entry.relPath),
+        });
+      }
+    }
+  }
+  checkRouterAdvisory(projectDir, findings, planboardCandidates);
 
   let decisionOverrideSummary: CompassHealthResult["decisionOverrideSummary"] = {
     scanned: false,
@@ -363,10 +510,11 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
       overrideCount: scan.decisionOverrides.length,
     };
     if (scan.decisionOverrides.length > 0) {
+      const evidencePath = `${decisionsRel}/principles.md`;
       findings.push({
-        code: "compass.decision-overrides-pending",
+        code: "decisions.decision-overrides-pending",
         severity: "advisory",
-        path: ".agents/skills/design-principles/SKILL.md",
+        path: evidencePath,
         message: `${scan.decisionOverrides.length} active Owner decision override/note signal(s) found for OD-4 review.`,
       });
       planboardCandidates.push({
@@ -374,7 +522,7 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
         reason: `${scan.decisionOverrides.length} active override/revise/note receipt(s) found across ${scan.decisionsScanned} decision(s).`,
         suggestedCommand: planboardAddCommand(
           `Review ${scan.decisionOverrides.length} Owner decision override(s) via OD-4`,
-          ".agents/skills/design-principles/SKILL.md",
+          evidencePath,
         ),
       });
     }
@@ -392,8 +540,10 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
 
   return {
     projectDir,
-    compasses,
+    decisionsDir,
+    decisions,
     subsystems,
+    precedents,
     findings,
     decisionOverrideSummary,
     planboardSummary,
