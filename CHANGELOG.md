@@ -8,6 +8,21 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [7.0.0] - 2026-12-30
+
+### Changed
+
+- **Morning Star 7.0.0 GA summary (6.6.0 → 7.0.0):** this release is the clean-cut major upgrade from the 6-series. The legacy QC stack, execution `store.db`, and the `plan`/`workflow`/`session`/`iteration`/`sdd`/`persist` command families are removed with no aliases; runs are file-native `{RUNS_DIR}` ledgers (`mstar run init|track|status|land|archive`), `{HARNESS_DIR}/planboard.md` is managed by top-level `mstar planboard show|add|done|prune`, and existing 6-series `collaboration.db` lanes keep issues, milestones, and GitHub/Linear sync intact after a one-time `mstar store upgrade --operator <name>` (`v13 → v14`). See `docs/migration-7.0.md` for the full breaking-change and recovery guide.
+- **Default install is full-exposure and CLI-first:** every bundled skill is exposed by default (`core` is explicit opt-in via `--level core`, `MSTAR_SKILL_LEVEL=core`, or omp `skillTier`); `init`, `setup`, and default host packages expose 0 MCP tools unless `--with-mcp`; Direct Contract is the default delivery path and Strict Review-Once replaces local static review seats on PR-bot repositories.
+- **Review scoring and gates:** Scoring V2 `scoring-v2.0-beta.4` prints one `0–100` delivery score with sufficiency caps instead of `score × confidence`; `renderVerdictHead` enforces the Override Invariant (`Gate <floor> passed` only for a non-incomplete `ship it` verdict, with optional `RenderReviewMarkdownOptions.gatePassed`); `mstar-inspector` stays compatible on `mstar.review/v1`.
+- **Decision OS v2 and four-corpus governance:** tracked `{DECISIONS_DIR}` (`decisions_dir` → `.agents/decisions/` → `docs/decisions/`) joins specs, knowledge, and ADRs; `mstar harness init --decisions` seeds the static `.agents/skills/project-decision/SKILL.md` router and corpus starters (`--compass` retired); `mstar lint --type decisions`, `mstar audit health`, `mstar audit decision-eval init|lint|score`, `mstar audit drift --include-decisions`, and explicit `mstar skill-draft promote --to <precedent|knowledge|workflow-skill>` (or exclusive `--target <dir>`) validate and route normative decisions.
+- **Frontend visual delivery chain restored and hardened:** `mstar verify --surface` / `--fixture-file` / `--owner-waiver-receipt`, tracked fixtures, offline `visual-compare/index.html`, and `mstar view` `Prototype vs CP`; conditional `.agents/skills/design-system/SKILL.md` seeding via `mstar design-md init-skill`; `DESIGN.md` `designSystem.generatedStylesheet`/`consumerRoots` CSS-variable checks and `.mstarc` `design_system_check`.
+- **Security and robustness:** explicit `mstar view serve --trust-proxy <allowlist>`, view-server body/stream/timeout caps, shared owner-token file locks, unified secret redaction, git-guard parser hardening, and `skill-draft promote` symlink boundaries.
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 7.0.0**
+
 ## [7.0.0-rc.11] - 2026-12-30
 
 ### Added
