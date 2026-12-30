@@ -642,10 +642,39 @@ function selectActiveReceipts(receipts: readonly ParsedOwnerReceipt[]): ParsedOw
   return [...latestByKey.values()];
 }
 
+const SKIPPED_DECISION_DIRS = new Set([
+  ".mstar",
+  "_fixture",
+  "fixture",
+  "fixtures",
+  "__fixtures__",
+  "harness-template",
+  "packets",
+  "sealed",
+]);
+
+const SKIPPED_EVIDENCE_SUBDIRS = new Set([
+  "notes",
+  "evidence",
+  "base",
+  "captures",
+  "steering",
+]);
+
+function shouldSkipDecisionDir(lane: "notes" | "evidence", name: string, depth: number): boolean {
+  const lower = name.toLowerCase();
+  if (SKIPPED_DECISION_DIRS.has(lower)) return true;
+  if (lane === "evidence" && depth > 0) {
+    if (SKIPPED_EVIDENCE_SUBDIRS.has(lower)) return true;
+    if (lower.startsWith("cp-") || name.startsWith("_")) return true;
+  }
+  return false;
+}
+
 function findDecisionFiles(harnessRoot: string): string[] {
   const root = resolve(harnessRoot);
   const files: string[] = [];
-  const walk = (dir: string): void => {
+  const walk = (dir: string, lane: "notes" | "evidence", depth: number): void => {
     let entries;
     try {
       entries = readdirSync(dir, { withFileTypes: true });
@@ -654,13 +683,17 @@ function findDecisionFiles(harnessRoot: string): string[] {
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
-      if (entry.isSymbolicLink() || entry.name === ".mstar") continue;
+      if (entry.isSymbolicLink()) continue;
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && entry.name === "owner-decisions.md") files.push(full);
+      if (entry.isDirectory()) {
+        if (shouldSkipDecisionDir(lane, entry.name, depth)) continue;
+        walk(full, lane, depth + 1);
+      } else if (entry.isFile() && entry.name === "owner-decisions.md") {
+        files.push(full);
+      }
     }
   };
-  for (const lane of ["notes", "evidence"]) {
+  for (const lane of ["notes", "evidence"] as const) {
     const laneDir = join(root, lane);
     let stat;
     try {
@@ -669,7 +702,7 @@ function findDecisionFiles(harnessRoot: string): string[] {
       continue;
     }
     if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
-    walk(laneDir);
+    walk(laneDir, lane, 0);
   }
   return files;
 }
