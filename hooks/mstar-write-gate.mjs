@@ -11061,6 +11061,23 @@ function makeBuiltinMeta(recommended, ids) {
 var BUILTIN_APPROVE_META = makeBuiltinMeta("approve", ["approve", "request-changes"]);
 var BUILTIN_STEERING_META = makeBuiltinMeta("fix-reverify", ["fix-reverify", "owner-waive", "reopen-plan"]);
 var BUILTIN_PROMOTE_META = makeBuiltinMeta("approve-promote", ["approve-promote", "keep-as-knowledge", "dismiss"]);
+var SKIPPED_DECISION_DIRS = new Set([
+  ".mstar",
+  "_fixture",
+  "fixture",
+  "fixtures",
+  "__fixtures__",
+  "harness-template",
+  "packets",
+  "sealed"
+]);
+var SKIPPED_EVIDENCE_SUBDIRS = new Set([
+  "notes",
+  "evidence",
+  "base",
+  "captures",
+  "steering"
+]);
 var FORBIDDEN_PACKET_KEYS = new Set([
   "true_option",
   "source_ref",
