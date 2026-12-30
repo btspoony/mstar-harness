@@ -6,6 +6,34 @@
 
 ## [Unreleased]
 
+## [7.0.0-rc.11] - 2026-12-30
+
+### Added
+
+- `lint --type design-md` 现会解析 `designSystem.generatedStylesheet` 中声明的 CSS 自定义属性来扫描消费方文件，将 `:root` 令牌继承到深色主题，并对缺失、不可读或符号链接逃逸的样式表声明给出带恢复说明的拒绝结果。
+- `DESIGN.md` 声明 `geometry` 与 `designSystem`（生成样式表 + 消费方根目录），`.mstarc` 配置 `design_system_check`，`mstar skill-draft promote` 文档说明 `--to <precedent|knowledge|workflow-skill>`。
+- 新增仓库级 `design-system` 项目技能（`.agents/skills/design-system/SKILL.md`），并在 `AGENTS.md` 项目技能索引中登记。
+- `verify-mstar` 的 `covered_paths` 改为跟踪源码 `hooks/src/**` 而非编译产物 `hooks/mstar-write-gate.mjs`，并刷新 `sync_commit` 固定值。
+- 澄清 `mstar skill-draft promote` 文档：补充 `--to precedent` 的必需参数与 `--target`/`--to` 互斥用法。
+
+### Changed
+
+- 在 PR #1522（`validation.impl.ts` 与 `lint/decisions.ts` 加固）之后，将 `verify-mstar` 仓库技能的 `sync_commit` 对齐到 `main`。
+
+### Fixed
+
+- **`skill-draft promote` symlink 边界：** `assertNoSymlinkAncestors` 以项目根（`rootDir`）为锚点，在任何写入前拒绝 symlink 化的 `.agents`/`.agents/skills` 父目录并返回 `skill-draft.target-invalid`；锚点规范化后，仓库之上的 OS 级 symlink（如 macOS `/tmp -> /private/tmp`）不再误拒。
+- **`lint --type decisions` 仓库根对称性：** 传入仓库根时按 `lint --type repo-skills` 对称解析 `{DECISIONS_DIR}`（遵循 `.mstarc decisions_dir`），显式 decisions 目录继续可用；外层父目录 symlink 别名可通过，仓内 symlink 仍拒 `decisions.symlink-refused`。
+- **`verify doctor` drift scope：** 省略 `coveredPaths` 时合并 `SKILL.md` frontmatter `covered_paths` 与 `features/README.md`（去重），与 `lint --type repo-skills` 对齐。
+- **无 `origin` 仓库的 `audit drift --include-decisions`：** `collaboration.repo-identity-unresolved` 不再拒绝，正常扫描本地 `owner-decisions.md` override 与 `prFindings`。
+- **跳过决策块可观测性：** `scanDecisionOverrides`、`audit drift --include-decisions`（`totals.skippedDecisionBlocks`）与 `audit health`（`decisionOverrideSummary.skippedDecisionBlocks`）统计无法解析或缺必填字段的 fenced YAML 块，不影响合法 receipt。
+- **`omp` `skillTier` schema 与 `doctor --scope`：** `diagnoseOmpHost` 校验 `omp.settings.skillTier` enum schema（默认 `full`、`full`/`core`、`MSTAR_SKILL_LEVEL`）；`doctor --target omp` 默认 `global` 而显式 `--scope project` 仍拒绝；`packages/omp/README.md` 澄清 `mstar init --target omp` 从不写项目 `.omp/settings.json`，`--level core` 通过 `omp plugin config set @mstar-harness/omp skillTier core` 设置用户级 `skillTier`。
+- **技能层级大小写归一化：** `MSTAR_SKILL_LEVEL` 与 CLI `--level` 在 omp、opencode-v2 与 CLI 统一大小写不敏感归一化 `"CORE"`/`"Full"`。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.0.0-rc.11**。
+
 ## [7.0.0-rc.10] - 2026-12-30
 
 ### Breaking

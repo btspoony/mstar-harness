@@ -8,6 +8,34 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [7.0.0-rc.11] - 2026-12-30
+
+### Added
+
+- `lint --type design-md` now resolves CSS custom properties declared in `designSystem.generatedStylesheet` when scanning consumer files, inheriting `:root` tokens into dark theme and refusing missing, unreadable, or symlink-escaped stylesheet declarations with recovery text.
+- `DESIGN.md` declares its `geometry` and `designSystem` (generated stylesheet + consumer roots), `.mstarc` configures `design_system_check`, and `mstar skill-draft promote` documentation describes `--to <precedent|knowledge|workflow-skill>`.
+- Added the repo-local `design-system` project skill (`.agents/skills/design-system/SKILL.md`) and registered it in the `AGENTS.md` project-skills index.
+- Updated `verify-mstar` `covered_paths` to track source `hooks/src/**` instead of the compiled `hooks/mstar-write-gate.mjs` artifact and refreshed `sync_commit` pins.
+- Clarified `mstar skill-draft promote` documentation to show `--to precedent` required flags and mutually exclusive `--target`/`--to` usage.
+
+### Changed
+
+- Aligned the `verify-mstar` repo skill `sync_commit` with `main` after PR #1522 (`validation.impl.ts` and `lint/decisions.ts` hardening).
+
+### Fixed
+
+- **`skill-draft promote` symlink boundary:** `assertNoSymlinkAncestors` now anchors on the project root (`rootDir`) and refuses symlinked `.agents`/`.agents/skills` parents with `skill-draft.target-invalid` before any write, while canonicalizing the anchor so OS-level symlinks above the repository (such as macOS `/tmp -> /private/tmp`) no longer false-fail.
+- **`lint --type decisions` repo-root symmetry:** passing a repository root resolves `{DECISIONS_DIR}` (honoring `.mstarc decisions_dir`) like `lint --type repo-skills`, explicit decisions directories keep working, and outer-parent symlink aliases pass while in-repo symlinks still refuse `decisions.symlink-refused`.
+- **`verify doctor` drift scope:** omitted `coveredPaths` now unions `SKILL.md` frontmatter `covered_paths` with `features/README.md` (deduplicated), matching `lint --type repo-skills`.
+- **Local-only `audit drift --include-decisions`:** repos without an `origin` remote (`collaboration.repo-identity-unresolved`) now scan local `owner-decisions.md` overrides and `prFindings` instead of refusing.
+- **Skipped decision-block observability:** `scanDecisionOverrides`, `audit drift --include-decisions` (`totals.skippedDecisionBlocks`) and `audit health` (`decisionOverrideSummary.skippedDecisionBlocks`) count unparseable or incomplete fenced YAML blocks without disturbing valid receipts.
+- **`omp` `skillTier` schema and `doctor --scope`:** `diagnoseOmpHost` validates the `omp.settings.skillTier` enum schema (`full` default, `full`/`core`, `MSTAR_SKILL_LEVEL`); `doctor --target omp` defaults to `global` scope while explicit `--scope project` still refuses; `packages/omp/README.md` clarifies that `mstar init --target omp` never writes project `.omp/settings.json` and `--level core` sets the user-global `skillTier` setting.
+- **Skill level case normalization:** `MSTAR_SKILL_LEVEL` and CLI `--level` now normalize `"CORE"`/`"Full"` case-insensitively across omp, opencode-v2 and the CLI.
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 7.0.0-rc.11**
+
 ## [7.0.0-rc.10] - 2026-12-30
 
 ### Breaking

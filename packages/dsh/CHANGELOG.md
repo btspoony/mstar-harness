@@ -6,6 +6,12 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.0.0-rc.11] - 2026-12-30
+
+- Version alignment with harness **7.0.0-rc.11**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.0.0-rc.11**.
+
 ## [7.0.0-rc.10] - 2026-12-30
 
 - Version alignment with harness **7.0.0-rc.10**.
