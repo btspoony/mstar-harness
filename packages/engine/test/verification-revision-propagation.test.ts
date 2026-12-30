@@ -30,7 +30,7 @@ function writeText(filePath: string, content: string): string {
   return filePath;
 }
 
-/** Plan with a goal item and one checkpoint, used for revision propagation checks. */
+// see packages/engine/src/domains/run/verification.ts - plan with a goal item and one checkpoint, used for revision propagation checks.
 function revisionPlan(goalRevision: string, prototypeRevision: string, planId = "plan-demo"): string {
   return [
     "---",
@@ -114,7 +114,7 @@ describe("verification revision propagation (r1->r2 / p1->p2)", () => {
     expect(gateAtR1P1.ok).toBe(true);
     expect(gateAtR1P1.missing_checkpoints).toEqual([]);
 
-    // Forward prototype advance p1 -> p2 must not raise verify.manifest-conflict.
+    // see packages/engine/src/domains/run/verification.ts - forward prototype advance p1 -> p2 must not raise verify.manifest-conflict.
     writeText(planPath, revisionPlan("r1", "p2"));
     const advancedPrototype = initVerification({
       harnessRoot: harness,
@@ -147,7 +147,7 @@ describe("verification revision propagation (r1->r2 / p1->p2)", () => {
     expect(attemptRevisions(secondAttempt.attempt).goal_contract_revision).toBe("r1");
     expect(attemptRevisions(secondAttempt.attempt).prototype_revision).toBe("p2");
 
-    // Forward goal contract advance r1 -> r2.
+    // see packages/engine/src/domains/run/verification.ts - forward goal contract advance r1 -> r2.
     writeText(planPath, revisionPlan("r2", "p2"));
     const advancedGoal = initVerification({
       harnessRoot: harness,
@@ -168,7 +168,7 @@ describe("verification revision propagation (r1->r2 / p1->p2)", () => {
     expect(gateAfterGoalAdvance.ok).toBe(false);
     expect(gateAfterGoalAdvance.missing_checkpoints).toContain("CP1");
 
-    // Historical attempts stay preserved in attempts[].
+    // see packages/engine/src/domains/run/verification.ts - historical attempts stay preserved in attempts[].
     const inspectedBeforeFresh = inspectVerification({ harnessRoot: harness, runId: "test-run", planId: "plan-demo" });
     expect(inspectedBeforeFresh.manifest?.attempts.length).toBe(2);
 
@@ -196,7 +196,7 @@ describe("verification revision propagation (r1->r2 / p1->p2)", () => {
     const inspectedAfterFresh = inspectVerification({ harnessRoot: harness, runId: "test-run", planId: "plan-demo" });
     expect(inspectedAfterFresh.manifest?.attempts.length).toBe(3);
 
-    // Backward prototype regression p2 -> p1 is refused and leaves the manifest unchanged.
+    // see packages/engine/src/domains/run/verification.ts - backward prototype regression p2 -> p1 is refused and leaves the manifest unchanged.
     writeText(planPath, revisionPlan("r2", "p1"));
     expectVerificationError(() =>
       initVerification({
@@ -209,7 +209,7 @@ describe("verification revision propagation (r1->r2 / p1->p2)", () => {
     );
     expect(inspectVerification({ harnessRoot: harness, runId: "test-run", planId: "plan-demo" }).manifest?.prototype_revision).toBe("p2");
 
-    // Backward goal contract regression r2 -> r1 is refused and leaves the manifest unchanged.
+    // see packages/engine/src/domains/run/verification.ts - backward goal contract regression r2 -> r1 is refused and leaves the manifest unchanged.
     writeText(planPath, revisionPlan("r1", "p2"));
     expectVerificationError(() =>
       initVerification({
@@ -235,7 +235,7 @@ describe("verification revision propagation (r1->r2 / p1->p2)", () => {
       prototypeRevision: "p1",
     });
 
-    // Plan advances to r2 without re-running verify init.
+    // see packages/engine/src/domains/run/verification.ts - plan advances to r2 without re-running verify init.
     writeText(planPath, revisionPlan("r2", "p1"));
     const refused = expectVerificationError(() =>
       buildVerificationPacket({
@@ -249,7 +249,7 @@ describe("verification revision propagation (r1->r2 / p1->p2)", () => {
     const text = errorText(refused);
     expect(text).toContain("mstar verify init --run test-run --plan plan-demo");
 
-    // Re-running init advances the manifest, after which the packet header carries the current revision.
+    // see packages/engine/src/domains/run/verification.ts - re-running init advances the manifest, after which the packet header carries the current revision.
     const reinitialized = initVerification({
       harnessRoot: harness,
       runId: "test-run",

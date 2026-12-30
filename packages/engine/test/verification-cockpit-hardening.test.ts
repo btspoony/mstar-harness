@@ -48,7 +48,7 @@ function readFrontmatter(filePath: string): { frontmatter: Record<string, unknow
   };
 }
 
-/** Rewrite SKILL.md frontmatter covered_paths without assuming whether bootstrap already emits it. */
+// see packages/engine/src/domains/run/verification-cockpit.ts - rewrite SKILL.md frontmatter covered_paths without assuming whether bootstrap already emits it.
 function setSkillCoveredPaths(skillPath: string, paths: readonly string[]): void {
   const content = readFileSync(skillPath, "utf8");
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(content);
