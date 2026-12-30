@@ -851,17 +851,19 @@ function rgbFunctionParts(input: string): { channels: string[]; alpha: string | 
   const m = /^rgba?\(\s*([^)]+?)\s*\)$/i.exec(input.trim());
   if (m === null) return null;
   const body = m[1]!;
+  if (body.includes(",")) {
+    if (body.includes("/")) return null;
+    const parts = body.split(",").map((part) => part.trim());
+    if (parts.length !== 3 && parts.length !== 4) return null;
+    if (parts.some((part) => part === "")) return null;
+    return { channels: parts.slice(0, 3), alpha: parts[3] };
+  }
   const slashParts = body.split("/");
   if (slashParts.length > 2) return null;
-  const alpha = slashParts[1];
-  const main = slashParts[0]!;
-  const commaParts = main.includes(",") ? main.split(",") : null;
-  if (commaParts !== null && alpha !== undefined) return null;
-  const channels = (commaParts ?? main.split(/\s+/)).map((part) => part.trim()).filter((part) => part !== "");
+  const channels = slashParts[0]!.split(/\s+/).filter((part) => part !== "");
   if (channels.length !== 3) return null;
-  if (commaParts !== null && body.split(",").length === 4) {
-    return { channels, alpha: body.split(",")[3] };
-  }
+  const alpha = slashParts[1]?.trim();
+  if (slashParts.length === 2 && (alpha === undefined || alpha === "")) return null;
   return { channels, alpha };
 }
 

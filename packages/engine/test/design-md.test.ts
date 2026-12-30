@@ -711,6 +711,7 @@ describe("semantic role token completeness and contrast", () => {
 
   test("measures opaque rgb() and hsl() colors and keeps transparent or invalid values unresolved", () => {
     expect(wcagContrastRatio("rgb(0 0 0)", "rgb(255 255 255)")).toBeGreaterThan(20);
+    expect(wcagContrastRatio("rgba(255, 255, 255, 1)", "rgb(0, 0, 0)")).toBeGreaterThan(20);
     expect(wcagContrastRatio("hsl(0 0% 0%)", "hsl(0 0% 100%)")).toBeGreaterThan(20);
     const css = `:root {
       --ms-bg-surface: rgb(255 255 255);
@@ -739,6 +740,15 @@ describe("semantic role token completeness and contrast", () => {
     expect(measured.ok).toBe(true);
     expect(measured.measurements.some((m) => m.theme === "dark" && m.foreground === "text-primary" && m.foregroundValue === "rgb(240 240 240)" && m.ok)).toBe(true);
 
+    const commaOpaque = checkDesignContrast(
+      SEMANTIC_FM,
+      undefined,
+      undefined,
+      ':root { --ms-bg-surface: rgba(255, 255, 255, 1); --ms-text-primary: rgb(0, 0, 0); }\n',
+    );
+    expect(commaOpaque.skipped).toEqual([]);
+    expect(commaOpaque.ok).toBe(true);
+
     const transparent = checkDesignContrast(
       SEMANTIC_FM,
       undefined,
@@ -748,6 +758,16 @@ describe("semantic role token completeness and contrast", () => {
     expect(transparent.ok).toBe(false);
     expect(transparent.skipped.length).toBeGreaterThan(0);
     expect(transparent.violations.some((v) => v.code === "design-md.contrast.unresolved")).toBe(true);
+
+    const fullyTransparent = checkDesignContrast(
+      SEMANTIC_FM,
+      undefined,
+      undefined,
+      ':root { --ms-bg-surface: rgba(255, 255, 255, 0); --ms-text-primary: rgb(0, 0, 0); }\n',
+    );
+    expect(fullyTransparent.ok).toBe(false);
+    expect(fullyTransparent.skipped.length).toBeGreaterThan(0);
+    expect(fullyTransparent.violations.some((v) => v.code === "design-md.contrast.unresolved")).toBe(true);
 
     const invalid = checkDesignContrast(
       SEMANTIC_FM,
