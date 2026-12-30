@@ -705,7 +705,7 @@ const contract: Record<VerifyVerb, {
   init: {
     path: ["verify", "init"],
     options: [
-      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory; works for Direct Contract runs with no run ledger and no prior mstar run init." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; when --plan-file is omitted, reads <harness>/plans/<plan>.md if it exists, otherwise initializes an ad-hoc workspace." },
       { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Optional; explicit plan path override. Without it, --plan reads <harness>/plans/<plan>.md when that file exists, otherwise initializes ad-hoc." },
       { key: "goal", flags: "--goal <text>", required: false, help: "Inline Goal Contract; without a plan file the workspace initializes as ad-hoc." },
@@ -726,7 +726,7 @@ const contract: Record<VerifyVerb, {
   packet: {
     path: ["verify", "packet"],
     options: [
-      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory; works for Direct Contract runs with no run ledger and no prior mstar run init." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "cp", flags: "--cp <CPk>", required: true, help: "Verification checkpoint id (for example CP1)." },
       { key: "observation", flags: "--observation <abs-path>", required: false, help: "Observation file for non-visual/ad-hoc verification, or visual with --base-status feature-absent." },
@@ -756,7 +756,7 @@ const contract: Record<VerifyVerb, {
   record: {
     path: ["verify", "record"],
     options: [
-      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory; works for Direct Contract runs with no run ledger and no prior mstar run init." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "cp", flags: "--cp <CPk>", required: true, help: "Verification checkpoint id (for example CP1)." },
       { key: "cpSha", flags: "--cp-sha <sha>", required: false, help: "Defaults to git rev-parse HEAD or unpinned." },
@@ -787,7 +787,7 @@ const contract: Record<VerifyVerb, {
   "resolve-memo": {
     path: ["verify", "resolve-memo"],
     options: [
-      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory; works for Direct Contract runs with no run ledger and no prior mstar run init." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "memo", flags: "--memo <memo-id>", required: true, help: "Open Steering Memo id to resolve." },
       { key: "disposition", flags: "--disposition <fixed-and-reverified|plan-reopened|owner-waived>", required: true, help: "Resolution disposition (fixed-and-reverified | plan-reopened | owner-waived)." },
@@ -804,7 +804,7 @@ const contract: Record<VerifyVerb, {
   status: {
     path: ["verify", "status"],
     options: [
-      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory; works for Direct Contract runs with no run ledger and no prior mstar run init." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Optional plan document path used to evaluate applicability and gate status." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
@@ -861,7 +861,7 @@ const contract: Record<VerifyVerb, {
   journey: {
     path: ["verify", "journey"],
     options: [
-      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory; works for Direct Contract runs with no run ledger and no prior mstar run init." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "scenario", flags: "--scenario <id>", required: true, help: "Journey scenario id recorded as the verification checkpoint." },
       { key: "command", flags: "--command <cmd>", required: false, help: "Hermetic behavioral command to execute (refuses pure unit-test runners targeting src/)." },

@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { gitRead } from "@mstar-harness/engine/kernel";
+import { gitRead, planQualityBar } from "@mstar-harness/engine/kernel";
 import {
   RUN_MODES,
   RUN_OUTCOMES,
@@ -267,7 +267,7 @@ async function executeRun(id: string, input: RunInput, context: InvocationContex
       const base = parsed.base === undefined
         ? (gitRead(context.cwd, ["rev-parse", "HEAD"]) ?? "HEAD")
         : (gitRead(context.cwd, ["rev-parse", "--verify", `${parsed.base}^{commit}`]) ?? parsed.base);
-      return ok(id, initRun({
+      const ledger = initRun({
         harnessDir,
         id: parsed.id,
         base,
@@ -275,7 +275,24 @@ async function executeRun(id: string, input: RunInput, context: InvocationContex
         mode: (parsed.mode ?? "single") as RunMode,
         plan: parsed.plan ?? null,
         ...(parsed.forceStaleLock === undefined ? {} : { forceStaleLock: parsed.forceStaleLock }),
-      }));
+      });
+      const planId = parsed.plan ?? "";
+      const planFile = planId !== "" && !/[\\/]/.test(planId) ? join(harnessDir, "plans", `${planId}.md`) : null;
+      if (planFile !== null && existsSync(planFile)) {
+        const quality = planQualityBar(readFileSync(planFile, "utf8"));
+        if (!quality.ok) {
+          return ok(id, {
+            ...ledger,
+            advisories: quality.violations.map((violation) => ({
+              code: violation.code,
+              severity: violation.severity,
+              message: violation.message,
+              ...(violation.fix === undefined ? {} : { fix: violation.fix }),
+            })),
+          });
+        }
+      }
+      return ok(id, ledger);
     }
     if (id === "run.track") {
       const parsed = trackSchema.parse(input);

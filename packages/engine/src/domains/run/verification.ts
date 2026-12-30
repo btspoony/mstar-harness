@@ -22,6 +22,7 @@ import {
   parseDocumentFrontmatter,
 } from "../../kernel/document-frontmatter.js";
 import { resolveLanguagePreferences } from "../../kernel/language.js";
+import { declaredGoalIdsFromLines, parseCheckpointSection } from "../../kernel/plan-quality.js";
 import type { ProcessLanguage } from "../../kernel/mstarc.js";
 import {
   detectEmbeddedUnitOnlyRunner,
@@ -112,6 +113,8 @@ export type VerificationAttempt = {
   gap: string | null;
   reusable_l4_scope: string | null;
   ability_to_fail?: string | null;
+  goal_contract_revision?: string;
+  prototype_revision?: string;
   recorded_at: string;
 };
 
@@ -1172,6 +1175,41 @@ function renderVisualCompareHtml(args: {
   ].join("\n");
 }
 
+function revisionAdvanceState(previous: string, next: string): "same" | "forward" | "backward" | "unknown" {
+  if (previous === next) return "same";
+  const ordinal = (value: string): { prefix: string; number: number } | null => {
+    const match = /^(.*?)(\d+)$/.exec(value.trim());
+    return match === null ? null : { prefix: match[1]!, number: Number(match[2]!) };
+  };
+  const from = ordinal(previous);
+  const to = ordinal(next);
+  if (from === null || to === null || from.prefix !== to.prefix) return "unknown";
+  return to.number > from.number ? "forward" : "backward";
+}
+
+function assertGoalContractRevisionAdvance(
+  runId: string,
+  manifestPath: string,
+  planId: string,
+  existingRevision: string,
+  requestedRevision: string,
+): void {
+  if (existingRevision === "ad-hoc" || existingRevision === "N/A" || existingRevision.trim() === "") return;
+  if (requestedRevision === existingRevision) return;
+  if (revisionAdvanceState(existingRevision, requestedRevision) !== "backward") return;
+  const recovery = `mstar verify init --run ${runId} --plan ${planId}`;
+  throw new VerificationError(
+    "verify.manifest-conflict",
+    `Goal Contract revision regression refused: manifest records ${existingRevision} but the plan declares ${requestedRevision}. Restore goal_contract_revision: ${existingRevision} (or advance it to a newer revision) in the plan, then rerun ${recovery}.`,
+    {
+      manifest_path: manifestPath,
+      existing_goal_contract_revision: existingRevision,
+      requested_goal_contract_revision: requestedRevision,
+      recovery,
+    },
+  );
+}
+
 function assertPrototypeRevisionMatches(
   runId: string,
   manifestPath: string,
@@ -1203,38 +1241,26 @@ function assertPrototypeRevisionMatches(
 function parseDeclaredCheckpoints(body: string, warnings?: string[]): string[] {
   const section = extractLevel2SectionVisible(body, "Verification Checkpoints");
   if (section === null) return [];
-  const bulletPattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
-  const headingPattern = /^\s*#{3,6}\s+(CP\d+)\b/i;
-  const tableRowPattern = /^\s*\|\s*`?(CP\d+)`?\s*\|/i;
+  const declarations = parseCheckpointSection(section);
+  const goalSection = extractLevel2SectionVisible(body, "Goal Contract");
+  const declaredGoals = goalSection === null ? null : new Set(declaredGoalIdsFromLines(goalSection));
   const seen = new Set<string>();
   const checkpoints: string[] = [];
-  const addId = (rawId: string): string => {
-    const id = rawId.toUpperCase();
+  for (const decl of declarations) {
+    const id = decl.id.toUpperCase();
     if (!seen.has(id)) {
       seen.add(id);
       checkpoints.push(id);
     }
-    return id;
-  };
-  for (const line of section) {
-    const bulletMatch = bulletPattern.exec(line);
-    if (bulletMatch !== null) {
-      const id = addId(bulletMatch[1]!);
-      const rest = bulletMatch[2]!.trim();
-      const probeMatch = /(?:^|;)\s*probe\s*=\s*([^;]*)/i.exec(rest);
-      if (probeMatch !== null && isPlaceholder(probeMatch[1]!)) {
-        warnings?.push(`Checkpoint ${id} has an empty or placeholder probe= value under ## Verification Checkpoints.`);
-      }
-      continue;
+    if (decl.probe !== null && isPlaceholder(decl.probe)) {
+      warnings?.push(`Checkpoint ${id} has an empty or placeholder probe= value under ## Verification Checkpoints.`);
     }
-    const headingMatch = headingPattern.exec(line);
-    if (headingMatch !== null) {
-      addId(headingMatch[1]!);
-      continue;
-    }
-    const tableMatch = tableRowPattern.exec(line);
-    if (tableMatch !== null) {
-      addId(tableMatch[1]!);
+    if (declaredGoals === null) continue;
+    for (const goal of decl.goals) {
+      if (declaredGoals.has(goal)) continue;
+      warnings?.push(
+        `Checkpoint ${id} references goal ${goal} that is not declared under ## Goal Contract; declare "- ${goal}: <outcome>" under ### Expected behavior change or ### Success signals, or correct the ${id} goal reference.`,
+      );
     }
   }
   return checkpoints;
@@ -1244,18 +1270,9 @@ function extractCheckpointScope(body: string, cp: string): { inSlice: string | n
   const section = extractLevel2SectionVisible(body, "Verification Checkpoints");
   if (section === null) return { inSlice: null, deferred: null };
   const target = normalizeCp(cp);
-  const pattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
-  for (const line of section) {
-    const match = pattern.exec(line);
-    if (match === null || match[1]!.toUpperCase() !== target) continue;
-    const rest = match[2]!.trim();
-    const inSliceMatch = /(?:^|;)\s*in[_-]?slice\s*=\s*([^;]*)/i.exec(rest);
-    const deferredMatch = /(?:^|;)\s*deferred\s*=\s*([^;]*)/i.exec(rest);
-    const inSlice = inSliceMatch?.[1]?.trim() || rest;
-    const deferred = deferredMatch?.[1]?.trim() || null;
-    return { inSlice, deferred };
-  }
-  return { inSlice: null, deferred: null };
+  const declaration = parseCheckpointSection(section).find((entry) => normalizeCp(entry.id) === target);
+  if (declaration === undefined) return { inSlice: null, deferred: null };
+  return { inSlice: declaration.inSlice, deferred: declaration.deferred };
 }
 
 function parseAsyncConfig(
@@ -2155,7 +2172,14 @@ function missingCheckpointsFor(
   planBody: string | null,
 ): string[] {
   if (cadence === "ad-hoc") return [];
-  const attempts = manifest?.attempts ?? [];
+  const currentGoalRevision = manifest?.goal_contract_revision;
+  const currentPrototypeRevision = manifest?.prototype_revision;
+  // see skills/mstar-phase-gates/references/verification.md - historical attempts without stamped revisions stay compatible; stamped attempts only satisfy the gate at the manifest's current revisions.
+  const attempts = (manifest?.attempts ?? []).filter(
+    (attempt) =>
+      (attempt.goal_contract_revision === undefined || attempt.goal_contract_revision === currentGoalRevision) &&
+      (attempt.prototype_revision === undefined || attempt.prototype_revision === currentPrototypeRevision),
+  );
   const memos = manifest?.memos ?? [];
   const waivedWhole = (cpNormalized: string | null): boolean =>
     memos.some(
@@ -2482,12 +2506,26 @@ export function initVerification(input: InitVerificationInput): InitVerification
         planSurface,
         requested: requestedSurface,
       });
+      const planDrivenPrototypeAdvance =
+        prototypeRevision !== undefined &&
+        planPrototypeRevision !== "N/A" &&
+        prototypeRevision === planPrototypeRevision &&
+        revisionAdvanceState(existing.prototype_revision, prototypeRevision) === "forward";
       assertPrototypeRevisionMatches(
         input.runId,
         paths.manifestPath,
         "existing_prototype_revision",
         existing.prototype_revision,
         prototypeRevision,
+        { allowExistingUpdate: planDrivenPrototypeAdvance },
+      );
+      const requestedGoalRevision = goalContractRevision !== "N/A" ? goalContractRevision : existing.goal_contract_revision;
+      assertGoalContractRevisionAdvance(
+        input.runId,
+        paths.manifestPath,
+        safePlanId,
+        existing.goal_contract_revision,
+        requestedGoalRevision,
       );
       const nextPrototypeRevision =
         planPrototypeRevision !== "N/A"
@@ -2504,7 +2542,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
         ...existing,
         plan_path: resolvedPath,
         verification_surface: effectiveSurface,
-        goal_contract_revision: goalContractRevision,
+        goal_contract_revision: requestedGoalRevision,
         prototype_revision: nextPrototypeRevision,
         prototype_file: prototypeFile ?? existing.prototype_file,
         fixture_file: fixtureFile ?? existing.fixture_file,
@@ -2780,7 +2818,8 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     let goalContractBody = manifest.goal_contract?.trim() ?? "";
     if (manifest.plan_path.trim() !== "") {
       const parsed = parsePlanDocument(manifest.plan_path);
-      planPrototypeRevision = extractCadenceAndSurface(parsed.frontmatter).prototypeRevision;
+      const planMeta = extractCadenceAndSurface(parsed.frontmatter);
+      planPrototypeRevision = planMeta.prototypeRevision;
       assertPrototypeRevisionMatches(
         input.runId,
         paths.manifestPath,
@@ -2788,6 +2827,21 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         planPrototypeRevision,
         prototypeRevision,
       );
+      const planGoalRevision = planMeta.goalContractRevision;
+      if (planGoalRevision !== "N/A" && planGoalRevision !== manifest.goal_contract_revision) {
+        const planFlag = manifest.plan_id !== "ad-hoc" ? manifest.plan_id : (input.planId ?? manifest.plan_id);
+        const recovery = `mstar verify init --run ${input.runId} --plan ${planFlag}`;
+        throw new VerificationError(
+          "verify.manifest-conflict",
+          `Plan goal_contract_revision is ${planGoalRevision} but the verification manifest still records ${manifest.goal_contract_revision}; packets would mix plan content with a stale revision header. Rerun ${recovery} to advance the manifest before building the packet.`,
+          {
+            manifest_path: paths.manifestPath,
+            manifest_goal_contract_revision: manifest.goal_contract_revision,
+            plan_goal_contract_revision: planGoalRevision,
+            recovery,
+          },
+        );
+      }
       planBody = parsed.body;
       const goalContractLines = extractLevel2SectionRaw(planBody, "Goal Contract");
       goalContractBody =
@@ -3260,6 +3314,27 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       }
     }
 
+    if (manifestExisted) {
+      const protoUpdate = resolvePrototypeUpdate({
+        manifest,
+        prototypeRevision,
+        prototypeFile,
+        planPrototypeRevision,
+      });
+      if (protoUpdate.changed) {
+        manifest.prototype_revision = protoUpdate.prototypeRevision;
+        manifest.prototype_file = protoUpdate.prototypeFile;
+      }
+      const nextBase = resolveBaseState(manifest, validatedBase, isPaired);
+      if (nextBase.changed) {
+        manifest.base_status = nextBase.base_status;
+        manifest.base_reason = nextBase.base_reason;
+      }
+      if (fixtureFile !== undefined) {
+        manifest.fixture_file = fixtureFile;
+      }
+    }
+
     const now = new Date().toISOString();
     const attempt: VerificationAttempt = {
       attempt_id: attemptId,
@@ -3275,6 +3350,8 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       gap: input.gap?.trim() || null,
       reusable_l4_scope: input.scope?.trim() || (input.verdict === "on-track" ? cp : null),
       ability_to_fail: input.abilityToFail?.trim() || null,
+      goal_contract_revision: manifest.goal_contract_revision,
+      prototype_revision: manifest.prototype_revision,
       recorded_at: now,
     };
     manifest.attempts.push(attempt);
@@ -3321,27 +3398,6 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       );
       manifest.memos.push(memo);
       message = formatChannelMessage(manifest, memo, attempt, lang);
-    }
-
-    if (manifestExisted) {
-      const protoUpdate = resolvePrototypeUpdate({
-        manifest,
-        prototypeRevision,
-        prototypeFile,
-        planPrototypeRevision,
-      });
-      if (protoUpdate.changed) {
-        manifest.prototype_revision = protoUpdate.prototypeRevision;
-        manifest.prototype_file = protoUpdate.prototypeFile;
-      }
-      const nextBase = resolveBaseState(manifest, validatedBase, isPaired);
-      if (nextBase.changed) {
-        manifest.base_status = nextBase.base_status;
-        manifest.base_reason = nextBase.base_reason;
-      }
-      if (fixtureFile !== undefined) {
-        manifest.fixture_file = fixtureFile;
-      }
     }
 
     manifest.updated_at = now;
