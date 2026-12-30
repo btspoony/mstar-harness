@@ -762,7 +762,7 @@ describe("skill-draft.promote", () => {
     const generated = okData<{ draftPath: string }>(
       await executeCommand("skill-draft.generate", generateInput({ overwrite: true }), context()),
     );
-    for (const category of ["../../escape", "not-a-known-category"]) {
+    for (const category of ["../../escape", "not-a-known-category", "build-errors"]) {
       const refused = refusalOf(
         await executeCommand("skill-draft.promote", { draft: generated.draftPath, to: "knowledge", category }, context()),
       );
@@ -771,9 +771,11 @@ describe("skill-draft.promote", () => {
       expect(recovery).toContain("mstar skill-draft promote");
       expect(recovery).toContain("best-practices");
       expect(recovery).toContain("conventions");
+      expect(recovery).not.toContain("build-errors");
     }
     expect(existsSync(path.join(repo, "escape"))).toBe(false);
     expect(existsSync(path.join(repo, ".agents", "knowledge", "not-a-known-category"))).toBe(false);
+    expect(existsSync(path.join(repo, ".agents", "knowledge", "build-errors"))).toBe(false);
   });
 
   test("refuses lint-failing, budget-failing, invalid and symlinked drafts before touching the target", async () => {
