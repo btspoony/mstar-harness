@@ -541,6 +541,7 @@ export async function executeAuditDecisionEval(
         });
       }
       if (error.code === "audit.decision-eval.symlink-refused") {
+        const hasArmA = input.armA !== undefined;
         return refusalEnvelope({
           command: id,
           status: "refused",
@@ -550,7 +551,9 @@ export async function executeAuditDecisionEval(
           recovery: input.mode === "init"
             ? "Replace the symlinked path with a regular file or directory, then rerun mstar audit decision-eval init --dir <abs>."
             : input.mode === "score"
-              ? "Replace the symlinked path with a regular file or directory, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+              ? hasArmA
+                ? "Replace the symlinked path with a regular file or directory, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+                : "Replace the symlinked path with a regular file or directory, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
               : "Replace the symlinked path with a regular file or directory, then rerun mstar audit decision-eval lint --dir <abs>.",
         });
       }
@@ -567,6 +570,7 @@ export async function executeAuditDecisionEval(
       if (error.code === "audit.decision-eval.missing") {
         const isPredictionFile = error.message.includes("predictions file");
         const isArmA = error.message.includes("arm-a predictions file");
+        const hasArmA = input.armA !== undefined;
         return refusalEnvelope({
           command: id,
           status: "refused",
@@ -576,15 +580,20 @@ export async function executeAuditDecisionEval(
           recovery: isPredictionFile
             ? isArmA
               ? "Confirm the --arm-a predictions file path exists, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
-              : "Confirm the --arm-b predictions file path exists, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+              : hasArmA
+                ? "Confirm the --arm-b predictions file path exists, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+                : "Confirm the --arm-b predictions file path exists, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
             : input.mode === "score"
-              ? "Scaffold the cohort first with mstar audit decision-eval init --dir <abs>, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+              ? hasArmA
+                ? "Scaffold the cohort first with mstar audit decision-eval init --dir <abs>, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+                : "Scaffold the cohort first with mstar audit decision-eval init --dir <abs>, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
               : "Scaffold the cohort first with mstar audit decision-eval init --dir <abs>, then rerun mstar audit decision-eval lint --dir <abs>.",
         });
       }
       if (error.code === "audit.decision-eval.invalid-json") {
         const isPredictionFile = error.message.includes("predictions file");
         const isArmA = error.message.includes("arm-a predictions file");
+        const hasArmA = input.armA !== undefined;
         return refusalEnvelope({
           command: id,
           status: "refused",
@@ -594,12 +603,20 @@ export async function executeAuditDecisionEval(
           recovery: isPredictionFile
             ? isArmA
               ? "Fix the JSON syntax errors in the --arm-a predictions file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
-              : "Fix the JSON syntax errors in the --arm-b predictions file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
-            : "Fix the JSON syntax errors in packets/ or sealed/, then rerun mstar audit decision-eval lint --dir <abs>.",
+              : hasArmA
+                ? "Fix the JSON syntax errors in the --arm-b predictions file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+                : "Fix the JSON syntax errors in the --arm-b predictions file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+            : input.mode === "score"
+              ? hasArmA
+                ? "Fix the JSON syntax errors in packets/ or sealed/, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+                : "Fix the JSON syntax errors in packets/ or sealed/, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+              : "Fix the JSON syntax errors in packets/ or sealed/, then rerun mstar audit decision-eval lint --dir <abs>.",
         });
       }
       if (error.code === "audit.decision-eval.invalid-file" || error.code === "audit.decision-eval.unreadable") {
         const isPredictionFile = error.message.includes("predictions file");
+        const isArmA = error.message.includes("arm-a predictions file");
+        const hasArmA = input.armA !== undefined;
         return refusalEnvelope({
           command: id,
           status: "refused",
@@ -607,22 +624,31 @@ export async function executeAuditDecisionEval(
           exitCode: 1,
           message: error.message,
           recovery: isPredictionFile
-            ? "Confirm the --arm-b / --arm-a predictions file is a readable regular file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+            ? isArmA
+              ? "Confirm the --arm-a predictions file is a readable regular file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+              : hasArmA
+                ? "Confirm the --arm-b predictions file is a readable regular file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+                : "Confirm the --arm-b predictions file is a readable regular file, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
             : input.mode === "init"
               ? "Ensure the destination path is a writable regular file or directory, then rerun mstar audit decision-eval init --dir <abs>."
               : input.mode === "score"
-                ? "Ensure packets/ and sealed/ contain readable regular JSON files, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+                ? hasArmA
+                  ? "Ensure packets/ and sealed/ contain readable regular JSON files, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+                  : "Ensure packets/ and sealed/ contain readable regular JSON files, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
                 : "Ensure packets/ and sealed/ contain readable regular files, then rerun mstar audit decision-eval lint --dir <abs>.",
         });
       }
       if (error.code === "audit.decision-eval.invalid-predictions") {
+        const hasArmA = input.armA !== undefined;
         return refusalEnvelope({
           command: id,
           status: "refused",
           code: "audit.decision-eval.invalid-predictions",
           exitCode: 1,
           message: error.message,
-          recovery: "Fix the closecall-predictions/v1 JSON to match sealed/ground-truth.json ids, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>.",
+          recovery: hasArmA
+            ? "Fix the closecall-predictions/v1 JSON to match sealed/ground-truth.json ids, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+            : "Fix the closecall-predictions/v1 JSON to match sealed/ground-truth.json ids, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>.",
         });
       }
       if (error.code === "audit.decision-eval.cohort-invalid") {
@@ -635,6 +661,7 @@ export async function executeAuditDecisionEval(
           recovery: "Fix the cohort schema, draft status, true_option membership, and ID parity violations with mstar audit decision-eval lint --dir <abs>, then rerun scoring.",
         });
       }
+      const hasArmA = input.armA !== undefined;
       return refusalEnvelope({
         command: id,
         status: "refused",
@@ -644,12 +671,15 @@ export async function executeAuditDecisionEval(
         recovery: input.mode === "init"
           ? "Correct the reported decision-eval file or directory condition, then rerun mstar audit decision-eval init --dir <abs>."
           : input.mode === "score"
-            ? "Correct the reported decision-eval file or directory condition, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+            ? hasArmA
+              ? "Correct the reported decision-eval file or directory condition, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+              : "Correct the reported decision-eval file or directory condition, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
             : "Correct the reported decision-eval file or directory condition, then rerun mstar audit decision-eval lint --dir <abs>.",
       });
     }
     const facts = engineErrorFacts(error);
     if (facts.code === undefined) return unexpectedThrowFailure(id, error, context);
+    const hasArmA = input.armA !== undefined;
     return refusalEnvelope({
       command: id,
       status: "refused",
@@ -660,7 +690,9 @@ export async function executeAuditDecisionEval(
       recovery: input.mode === "init"
         ? "Correct the reported decision-eval input or directory condition, then rerun mstar audit decision-eval init --dir <abs>."
         : input.mode === "score"
-          ? "Correct the reported decision-eval input or directory condition, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
+          ? hasArmA
+            ? "Correct the reported decision-eval input or directory condition, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file> --arm-a <file>."
+            : "Correct the reported decision-eval input or directory condition, then rerun mstar audit decision-eval score --dir <abs> --arm-b <file>."
           : "Correct the reported decision-eval input or directory condition, then rerun mstar audit decision-eval lint --dir <abs>.",
     });
   }

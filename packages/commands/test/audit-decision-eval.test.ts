@@ -116,6 +116,24 @@ describe("audit.decision-eval command contract", () => {
       expect(String(malformedPred.details?.recovery)).toContain("JSON syntax errors");
       expect(String(malformedPred.details?.recovery)).toContain("mstar audit decision-eval score --dir <abs> --arm-b <file>");
     }
+
+    const dirAsArmA = path.join(root, "arm-a-dir");
+    mkdirSync(dirAsArmA);
+    const dirArmARefusal = await executeCommand("audit.decision-eval", { mode: "score", dir: cleanDir, armB, armA: dirAsArmA }, ctx(root));
+    expect(dirArmARefusal).toMatchObject({ status: "refused", code: "audit.decision-eval.invalid-file", exitCode: 1 });
+    if (dirArmARefusal.status !== "ok") {
+      expect(String(dirArmARefusal.details?.recovery)).toContain("--arm-a <file>");
+    }
+
+    const badCohortDir = path.join(root, "bad-cohort-json");
+    expect((await executeCommand("audit.decision-eval", { mode: "init", dir: badCohortDir }, ctx(root))).status).toBe("ok");
+    writeFileSync(path.join(badCohortDir, "packets", "cases.json"), "{broken-cohort");
+    const badCohortScore = await executeCommand("audit.decision-eval", { mode: "score", dir: badCohortDir, armB }, ctx(root));
+    expect(badCohortScore).toMatchObject({ status: "refused", code: "audit.decision-eval.invalid-json", exitCode: 1 });
+    if (badCohortScore.status !== "ok") {
+      expect(String(badCohortScore.details?.recovery)).toContain("mstar audit decision-eval score --dir <abs> --arm-b <file>");
+      expect(String(badCohortScore.details?.recovery)).not.toContain("decision-eval lint");
+    }
   });
 
   test("refuses foreign mode flags, missing --arm-b, and undeclared launch directory", async () => {
