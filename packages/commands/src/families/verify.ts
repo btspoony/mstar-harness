@@ -339,7 +339,7 @@ function failed(
     recovery: error.code === "verify.manifest-not-found"
       ? "Initialize verification state with mstar verify init --run <id> --plan <plan-id> (scoping evidence to <run-id>/<plan-id> when distinct), then retry."
       : error.code === "verify.manifest-conflict"
-        ? "Inspect the existing manifest with mstar verify status --run <id> [--plan <plan-id>], then rerun the same command with matching flags (for example matching --prototype-revision, or matching plan id and cadence on init), or use a distinct --run id."
+        ? "Inspect the existing manifest with mstar verify status --run <id> --plan <plan-id>. For goal-contract or prototype revision drift, advance the manifest with mstar verify init --run <id> --plan <plan-id> using the current revisions; otherwise rerun with matching flags or use a distinct --run id."
         : error.code === "verify.packet-contaminated"
           ? id === "verify.packet"
             ? "Remove prior verdict/score lines and any source files, diff headers, or review reports from the observation, then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."

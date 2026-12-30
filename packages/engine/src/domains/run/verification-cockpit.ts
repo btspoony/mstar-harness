@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "../../kernel/document-frontmatter.js";
 import { gitOutput } from "../../kernel/git-probe.js";
@@ -105,6 +105,9 @@ function renderBootstrapSkillMd(app: string, skillName: string, syncCommit: stri
     `name: ${skillName}`,
     `description: Hermetic local behavioral verification checklist and journey runner guide for ${app}.`,
     `sync_commit: ${syncCommit}`,
+    'kind: "verify"',
+    "covered_paths:",
+    '  - "src/"',
     "---",
     "",
     `# ${skillName}`,
@@ -139,6 +142,119 @@ function renderBootstrapFeaturesReadme(app: string, syncCommit: string): string 
     "| Example feature | `src/` | `example-smoke` | `<hermetic-command>` |",
     "",
   ].join("\n");
+}
+
+const REPO_SKILLS_INDEX_START = "<!-- mstar:repo-skills:start -->";
+const REPO_SKILLS_INDEX_END = "<!-- mstar:repo-skills:end -->";
+
+function countOccurrences(haystack: string, needle: string): number {
+  let count = 0;
+  let offset = 0;
+  for (;;) {
+    const index = haystack.indexOf(needle, offset);
+    if (index === -1) return count;
+    count += 1;
+    offset = index + needle.length;
+  }
+}
+
+function extractLocalSkillSummary(skillMdText: string, fallbackName: string): { name: string; summary: string } {
+  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(skillMdText);
+  let name = fallbackName;
+  let description = "";
+  if (frontmatter !== null) {
+    const nameMatch = /^name:\s*["']?([^"'\r\n]+)["']?\s*$/m.exec(frontmatter[1]!);
+    if (nameMatch !== null) name = nameMatch[1]!.trim();
+    const descMatch = /^description:\s*(?:"([^"]*)"|'([^']*)'|([^\r\n]+))/m.exec(frontmatter[1]!);
+    if (descMatch !== null) description = (descMatch[1] ?? descMatch[2] ?? descMatch[3] ?? "").trim();
+  }
+  const singleLine = description.replace(/\s+/g, " ").trim();
+  const summary = singleLine.length > 120 ? `${singleLine.slice(0, 117)}...` : singleLine;
+  return { name, summary };
+}
+
+function renderLocalRepoSkillsBlock(entries: readonly { slug: string; name: string; summary: string }[]): string {
+  return [
+    REPO_SKILLS_INDEX_START,
+    "## Project Skills (`.agents/skills/`)",
+    "",
+    "Read the matching repo-local skill before editing covered areas (no Morning Star plugin required):",
+    "",
+    ...entries.map((entry) =>
+      entry.summary
+        ? `- [\`${entry.name}\`](.agents/skills/${entry.slug}/SKILL.md) - ${entry.summary}`
+        : `- [\`${entry.name}\`](.agents/skills/${entry.slug}/SKILL.md)`,
+    ),
+    REPO_SKILLS_INDEX_END,
+  ].join("\n");
+}
+
+function collectLocalRepoSkillEntries(projectDir: string): {
+  entries: { slug: string; name: string; summary: string }[];
+  symlinkRefused: boolean;
+} {
+  const agentsDir = join(projectDir, ".agents");
+  const skillsDir = join(agentsDir, "skills");
+  const entries: { slug: string; name: string; summary: string }[] = [];
+  if (!existsSync(skillsDir)) return { entries, symlinkRefused: false };
+  try {
+    if (lstatSync(agentsDir).isSymbolicLink() || lstatSync(skillsDir).isSymbolicLink()) {
+      return { entries, symlinkRefused: true };
+    }
+  } catch {
+    return { entries, symlinkRefused: false };
+  }
+  let slugs: string[] = [];
+  try {
+    slugs = readdirSync(skillsDir).sort();
+  } catch {
+    slugs = [];
+  }
+  for (const slug of slugs) {
+    const fullDir = join(skillsDir, slug);
+    const skillFile = join(fullDir, "SKILL.md");
+    try {
+      const dirStat = lstatSync(fullDir);
+      if (dirStat.isSymbolicLink() || !dirStat.isDirectory() || !existsSync(skillFile)) continue;
+      const fileStat = lstatSync(skillFile);
+      if (fileStat.isSymbolicLink() || !fileStat.isFile()) continue;
+    } catch {
+      continue;
+    }
+    const { name, summary } = extractLocalSkillSummary(readFileSync(skillFile, "utf8"), slug);
+    entries.push({ slug, name, summary });
+  }
+  return { entries, symlinkRefused: false };
+}
+
+// see packages/engine/src/application/scaffold.ts - why: mirrors repo-skills rendering; unified by the project-corpus track to avoid a domain->application import.
+function refreshLocalAgentsRepoSkillsIndex(projectDir: string): string | null {
+  const agentsPath = join(projectDir, "AGENTS.md");
+  try {
+    if (!existsSync(agentsPath)) return null;
+    if (lstatSync(agentsPath).isSymbolicLink()) return `Refused to refresh symlinked AGENTS.md: ${agentsPath}`;
+    const existing = readFileSync(agentsPath, "utf8");
+    const startCount = countOccurrences(existing, REPO_SKILLS_INDEX_START);
+    const endCount = countOccurrences(existing, REPO_SKILLS_INDEX_END);
+    if (startCount === 0 && endCount === 0) return null;
+    if (startCount !== 1 || endCount !== 1) {
+      return `AGENTS.md has invalid ${REPO_SKILLS_INDEX_START}/${REPO_SKILLS_INDEX_END} markers; left unchanged.`;
+    }
+    const startIndex = existing.indexOf(REPO_SKILLS_INDEX_START);
+    const endIndex = existing.indexOf(REPO_SKILLS_INDEX_END);
+    if (endIndex < startIndex) {
+      return `AGENTS.md has out-of-order ${REPO_SKILLS_INDEX_START}/${REPO_SKILLS_INDEX_END} markers; left unchanged.`;
+    }
+    const collected = collectLocalRepoSkillEntries(projectDir);
+    if (collected.symlinkRefused) return `Refused to refresh AGENTS.md repo-skills index through symlinked .agents/skills: ${agentsPath}`;
+    const next = existing.slice(0, startIndex) +
+      renderLocalRepoSkillsBlock(collected.entries) +
+      existing.slice(endIndex + REPO_SKILLS_INDEX_END.length);
+    if (next !== existing) writeFileAtomic(agentsPath, next);
+    return null;
+  } catch (error) {
+    return `Failed to refresh AGENTS.md repo-skills index: ${error instanceof Error ? error.message : String(error)}`;
+  }
 }
 
 /** Scaffold a hermetic project-local verify-<app> skill directory without overwriting existing files unless force is true. */
@@ -176,6 +292,9 @@ export function bootstrapVerification(input: BootstrapVerificationInput): Bootst
     writeFileAtomic(file.path, file.content);
     created.push(file.path);
   }
+
+  const agentsRefreshWarning = refreshLocalAgentsRepoSkillsIndex(projectDir);
+  if (agentsRefreshWarning !== null) warnings.push(agentsRefreshWarning);
 
   return {
     app,
@@ -218,6 +337,28 @@ export type DoctorVerificationResult = {
   next: string[][];
 };
 
+function mergeDuplicateCoveredPathBlocks(frontmatter: string): string {
+  const lines = frontmatter.split(/\r?\n/);
+  const kept: string[] = [];
+  const items: string[] = [];
+  let insertAt = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!/^covered_paths:\s*$/.test(lines[i]!)) {
+      kept.push(lines[i]!);
+      continue;
+    }
+    if (insertAt === -1) insertAt = kept.length;
+    let j = i + 1;
+    while (j < lines.length && /^[ \t]+/.test(lines[j]!)) {
+      if (/^[ \t]+-\s+/.test(lines[j]!)) items.push(lines[j]!);
+      j += 1;
+    }
+    i = j - 1;
+  }
+  if (insertAt !== -1) kept.splice(insertAt, 0, "covered_paths:", ...items);
+  return kept.join("\n");
+}
+
 function parseCoveredPathsFromSkillMd(content: string, sourcePath: string): { paths: string[]; error: string | null } {
   const { frontmatter, fenced } = extractFrontmatterAndBody(content);
   if (!fenced || frontmatter.trim() === "") return { paths: [], error: null };
@@ -225,7 +366,14 @@ function parseCoveredPathsFromSkillMd(content: string, sourcePath: string): { pa
   try {
     parsed = parseDocumentFrontmatter(frontmatter, sourcePath);
   } catch (error) {
-    return { paths: [], error: error instanceof Error ? error.message : String(error) };
+    const message = error instanceof Error ? error.message : String(error);
+    if (!message.includes('duplicate key "covered_paths"')) return { paths: [], error: message };
+    // shortcut: older bootstrap SKILL.md files that appended a covered_paths block merge before parsing, upgrade: remove once those files are retired.
+    try {
+      parsed = parseDocumentFrontmatter(mergeDuplicateCoveredPathBlocks(frontmatter), sourcePath);
+    } catch (mergeError) {
+      return { paths: [], error: mergeError instanceof Error ? mergeError.message : String(mergeError) };
+    }
   }
   const raw = parsed.covered_paths;
   if (!Array.isArray(raw)) return { paths: [], error: null };
@@ -234,6 +382,14 @@ function parseCoveredPathsFromSkillMd(content: string, sourcePath: string): { pa
     .map(normalizeCoveredPath)
     .filter((entry) => entry !== "");
   return { paths, error: null };
+}
+
+function coveredPathExists(projectDir: string, coveredPath: string): boolean {
+  const normalized = normalizeCoveredPath(coveredPath);
+  if (normalized === "") return true;
+  const wildcardIndex = normalized.search(/[*?\[]/);
+  const prefix = (wildcardIndex >= 0 ? normalized.slice(0, wildcardIndex) : normalized).replace(/\/+$/, "");
+  return existsSync(prefix === "" ? projectDir : join(projectDir, prefix));
 }
 
 function unionCoveredPaths(groups: readonly (readonly string[])[]): string[] {
@@ -370,13 +526,32 @@ export function doctorVerification(input: DoctorVerificationInput): DoctorVerifi
       });
       warnings.push("SKILL.md frontmatter could not be parsed; covered_paths from SKILL.md were ignored. Fix the frontmatter and rerun mstar verify doctor.");
     }
+    const declaredCovered = unionCoveredPaths([
+      skillCovered.paths,
+      parseCoveredPathsFromFeaturesReadme(featuresReadmePath),
+    ]);
     const scope =
       input.coveredPaths !== undefined
         ? input.coveredPaths.map(normalizeCoveredPath).filter((p) => p !== "")
-        : unionCoveredPaths([
-            skillCovered.paths,
-            parseCoveredPathsFromFeaturesReadme(featuresReadmePath),
-          ]);
+        : declaredCovered;
+    const missingCovered = declaredCovered.filter((entry) => !coveredPathExists(projectDir, entry));
+    if (missingCovered.length > 0) {
+      checks.push({
+        id: "covered-paths-missing",
+        ok: false,
+        detail: `Covered path(s) missing on disk: ${missingCovered.join(", ")}`,
+      });
+      warnings.push(
+        `Covered path(s) missing on disk: ${missingCovered.join(", ")}. Update SKILL.md covered_paths or features/README.md, or rerun ${bootstrapCmd.join(" ")} --force.`,
+      );
+      next.push([...bootstrapCmd, "--force"]);
+    } else {
+      checks.push({
+        id: "covered-paths",
+        ok: true,
+        detail: `All ${declaredCovered.length} declared covered path(s) exist`,
+      });
+    }
     const drift = resolveSyncCommitDrift(projectDir, syncCommit, scope, headSha);
     if (drift.status === "missing") {
       checks.push({ id: "sync-commit", ok: false, detail: drift.detail });
