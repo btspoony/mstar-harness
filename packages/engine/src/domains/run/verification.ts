@@ -981,6 +981,7 @@ function activeOwnerWaiverReceiptForMemo(args: {
   receiptQuery: string | null;
   bundleCandidates: ReadonlySet<string>;
   prototypeRevision: string | null;
+  goalContractRevision: string | null;
 }): OwnerDecisionReceipt | null {
   const records = args.files.flatMap((file) => {
     try {
@@ -1004,7 +1005,16 @@ function activeOwnerWaiverReceiptForMemo(args: {
     if (args.prototypeRevision !== null && args.prototypeRevision !== "" && target !== "" && target !== "N/A") {
       const segments = target.split("+").map((segment) => segment.trim()).filter(Boolean);
       const prototypeSegment = segments.length > 0 ? segments[segments.length - 1] : "";
-      if (target !== args.prototypeRevision && prototypeSegment !== args.prototypeRevision) continue;
+      const goalSegment = segments.length >= 2 ? segments[0]! : "";
+      if (prototypeSegment !== args.prototypeRevision) continue;
+      if (
+        args.goalContractRevision !== null &&
+        args.goalContractRevision !== "" &&
+        args.goalContractRevision !== "N/A" &&
+        args.goalContractRevision !== "ad-hoc" &&
+        segments.length >= 2 &&
+        goalSegment !== args.goalContractRevision
+      ) continue;
     }
     const bundle = record.bundleId.trim();
     if (bundle === "") continue;
@@ -1022,6 +1032,7 @@ function assertOwnerWaivedAttested(args: {
   ownerWaiverReceipt: string | null;
   ownerDecisionFile: string | null;
   prototypeRevision: string | null;
+  goalContractRevision: string | null;
   bundleIds: readonly (string | null | undefined)[];
 }): void {
   const ownerRecovery =
@@ -1053,6 +1064,7 @@ function assertOwnerWaivedAttested(args: {
     receiptQuery: args.ownerWaiverReceipt,
     bundleCandidates,
     prototypeRevision: args.prototypeRevision,
+    goalContractRevision: args.goalContractRevision,
   });
   if (receipt === null) {
     throw new VerificationError(
@@ -3705,6 +3717,7 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
           ownerWaiverReceipt: requestedOwnerWaiverReceipt,
           ownerDecisionFile,
           prototypeRevision: null,
+          goalContractRevision: null,
           bundleIds: [input.planId, input.runId],
         });
       } else if (requestedReason === null) {
@@ -3886,6 +3899,7 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
           manifest.prototype_revision.trim() === "" || manifest.prototype_revision.trim() === "N/A"
             ? null
             : manifest.prototype_revision.trim(),
+        goalContractRevision: manifest.goal_contract_revision,
         bundleIds: [input.planId, manifest.plan_id, manifest.run_id, input.runId],
       });
     } else if (requestedReason === null) {

@@ -369,4 +369,61 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     const later = inspectVerification({ harnessRoot: harness, runId: "run-rev", planId: "p-rev", planFilePath: planPath });
     expect(later.gate?.missing_checkpoints ?? []).toContain("CP1");
   });
+
+  test("owner-waive receipt approved at an older goal revision is refused after a goal advance", () => {
+    const harness = makeTempDir("waiver-goal-revision");
+    const planPath = writeText(
+      join(harness, "plans", "p-goal.md"),
+      "---\nplan_id: p-goal\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r1\nprototype_revision: p1\n---\n\n## Goal Contract\n- G1: Goal\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
+    );
+    initVerification({ harnessRoot: harness, runId: "run-goal", planId: "p-goal", planFilePath: planPath, cwd: harness });
+    const manifestPath = join(harness, "evidence", "run-goal", "p-goal", "manifest.json");
+    const manifest = readManifestFile(manifestPath);
+    manifest.goal_contract_revision = "r2";
+    manifest.memos = [
+      {
+        memo_id: "memo-001",
+        status: "open",
+        cp: "CP1",
+        cp_sha: "sha-1",
+        attempt_id: "att-001",
+        verdict: "impl-drift",
+        memo_path: writeText(join(harness, "evidence", "run-goal", "p-goal", "steering", "memo-001.md"), "---\nmemo_id: memo-001\nstatus: open\n---\n"),
+        counterexample: null,
+        disposition: null,
+        recovery_cp_sha: null,
+        recovery_attempt_id: null,
+        recovery_note: null,
+        goal_contract_revision: "r1",
+        prototype_revision: "p1",
+        created_at: "2026-01-01T00:00:00.000Z",
+        resolved_at: null,
+      },
+    ];
+    writeText(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    writeText(
+      planPath,
+      "---\nplan_id: p-goal\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r2\nprototype_revision: p1\n---\n\n## Goal Contract\n- G1: Goal\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
+    );
+    const decisionsPath = join(harness, "evidence", "run-goal", "p-goal", "owner-decisions.md");
+    writeText(
+      decisionsPath,
+      "# Owner Decisions\n\n## Owner decision\n\n```yaml\ndecision_id: \"dec-1\"\nreceipt_id: \"OD-001\"\naction: \"owner-waive\"\ndecision_key: \"steering:memo-001\"\ntarget_revision: \"r1+p1\"\nbundle_id: \"evidence:run-goal/p-goal\"\ndecided_at: \"2026-01-01T00:00:00.000Z\"\n```\n\n",
+    );
+    let caught: unknown = null;
+    try {
+      resolveSteeringMemo({
+        harnessRoot: harness,
+        runId: "run-goal",
+        planId: "p-goal",
+        memoId: "memo-001",
+        disposition: "owner-waived",
+        reason: "stale approval",
+        ownerWaiverReceipt: "OD-001",
+        ownerDecisionFile: decisionsPath,
+      });
+    } catch (error) { caught = error; }
+    expect(caught).toBeInstanceOf(VerificationError);
+    expect((caught as VerificationError).code).toBe("verify.recovery-invalid");
+  });
 });
