@@ -26,12 +26,16 @@ export async function scaffoldHarness(root: string, options: ScaffoldOptions = {
   const knowledgeDir = mstarcDirOverride(harness, "knowledgeDir") ?? join(repoRoot, ".agents", "knowledge");
   const specsDir = mstarcDirOverride(harness, "specsDir") ?? join(repoRoot, ".agents", "specs");
   const adrDir = mstarcDirOverride(harness, "adrDir") ?? join(repoRoot, ".agents", "adr");
+  const corpusSymlinkCode = options.compass === true
+    ? "compass.init-skill.symlink-refused"
+    : "harness.init-skill.symlink-refused";
+  assertNoRepoSkillSymlinks(repoRoot, "corpus-discovery", corpusSymlinkCode);
   writeBootstrapMstarc(repoRoot, { knowledge: knowledgeDir, specs: specsDir, adr: adrDir });
   for (const dir of SCAFFOLD_DIRS) mkdirSync(join(harness, dir), { recursive: true });
   mkdirSync(notesDir, { recursive: true });
   for (const dir of [knowledgeDir, specsDir, adrDir]) mkdirSync(dir, { recursive: true });
   seedAdrTree(adrDir);
-  seedCorpusDiscoverySkill(repoRoot);
+  seedCorpusDiscoverySkill(repoRoot, corpusSymlinkCode);
   if (hasDesignSystemSurface(repoRoot)) {
     seedDesignSystemSkill(repoRoot);
   }
@@ -132,13 +136,11 @@ function pinOpeningFrontmatterSyncCommit(text: string, syncCommit: string): stri
   return text.slice(0, fm[0].indexOf(body)) + updated + text.slice(fm[0].indexOf(body) + body.length);
 }
 
-function seedRepoSkillFile(
+function assertNoRepoSkillSymlinks(
   repoRoot: string,
   slug: string,
-  render: (syncCommit: string) => string,
   symlinkRefusalCode: string,
-  options: { force?: boolean; syncCommit?: string; pinUnpinned?: boolean } = {},
-): SeedRepoSkillResult {
+): { dir: string; target: string } {
   const agentsRoot = join(repoRoot, ".agents");
   const skillsRoot = join(agentsRoot, "skills");
   const dir = join(skillsRoot, slug);
@@ -153,6 +155,17 @@ function seedRepoSkillFile(
       throw error;
     }
   }
+  return { dir, target };
+}
+
+function seedRepoSkillFile(
+  repoRoot: string,
+  slug: string,
+  render: (syncCommit: string) => string,
+  symlinkRefusalCode: string,
+  options: { force?: boolean; syncCommit?: string; pinUnpinned?: boolean } = {},
+): SeedRepoSkillResult {
+  const { dir, target } = assertNoRepoSkillSymlinks(repoRoot, slug, symlinkRefusalCode);
   const existed = existsSync(target);
   const syncCommit = options.syncCommit ?? resolveSyncCommit(repoRoot);
   if (existed && options.force !== true) {
@@ -604,10 +617,13 @@ function writeIfAbsent(file: string, content: string): void {
   writeFileSync(file, content, "utf8");
 }
 
-function seedCorpusDiscoverySkill(repoRoot: string): void {
-  const dir = join(repoRoot, ".agents", "skills", "corpus-discovery");
+function seedCorpusDiscoverySkill(
+  repoRoot: string,
+  symlinkRefusalCode: string = "harness.init-skill.symlink-refused",
+): void {
+  const { dir, target } = assertNoRepoSkillSymlinks(repoRoot, "corpus-discovery", symlinkRefusalCode);
   mkdirSync(dir, { recursive: true });
-  writeIfAbsent(join(dir, "SKILL.md"), CORPUS_DISCOVERY_SKILL);
+  writeIfAbsent(target, CORPUS_DISCOVERY_SKILL);
 }
 
 const CORPUS_DISCOVERY_SKILL = `---

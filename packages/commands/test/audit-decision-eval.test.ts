@@ -171,4 +171,117 @@ describe("audit.decision-eval command contract", () => {
     expect(RUNTIME_TOOL_PROFILE).not.toContain("audit.decision-eval");
     expect(toolProfileOf("audit.decision-eval")).toBe("full");
   });
+
+  test("gates l1Eligible on dual-arm non-saturated PASS verdicts only", async () => {
+    const root = tempDir();
+    const evalDir = path.join(root, "l1-cohort");
+    mkdirSync(path.join(evalDir, "packets"), { recursive: true });
+    mkdirSync(path.join(evalDir, "sealed"), { recursive: true });
+
+    const discIds = ["D01", "D02", "D03", "D04", "D05", "D06"] as const;
+    const regIds = ["R01", "R02"] as const;
+    const truthOption: Record<string, string> = {
+      D01: "A", D02: "B", D03: "C", D04: "A", D05: "B", D06: "C",
+      R01: "A", R02: "B",
+    };
+    const cases = [...discIds, ...regIds].map((id) => ({
+      id,
+      category: "tradeoff",
+      bucket: id.startsWith("D") ? "discriminating" : "regression",
+      situation: "Neutral decision context with balanced framing and clear stakes.",
+      options: [
+        { id: "A", text: "Option alpha balanced summary text for scenario calibration." },
+        { id: "B", text: "Option bravo balanced summary text for scenario calibration." },
+        { id: "C", text: "Option charl balanced summary text for scenario calibration." },
+      ],
+    }));
+    const records = [...discIds, ...regIds].map((id) => ({
+      id,
+      source_type: id.startsWith("D") ? "owner-decision" : "adr",
+      source_ref: `fixture/${id}`,
+      decision_key: `key-${id}`,
+      true_option: truthOption[id],
+      rationale: "Chosen based on explicit tradeoffs.",
+      reconsider_trigger: "New evidence changes the tradeoff.",
+      compass_refs: ["P1"],
+      baseline_status: id.startsWith("D") ? "discriminating" : "saturated",
+    }));
+    writeFileSync(path.join(evalDir, "packets", "cases.json"), JSON.stringify({ schema: "closecall-case-public/v1", cases }));
+    writeFileSync(path.join(evalDir, "sealed", "ground-truth.json"), JSON.stringify({ schema: "closecall-ground-truth/v1", records }));
+
+    const writePred = (name: string, arm: string, overrides: Record<string, string>): string => {
+      const file = path.join(root, name);
+      writeFileSync(file, JSON.stringify({
+        schema: "closecall-predictions/v1",
+        arm,
+        predictions: [...discIds, ...regIds].map((id) => ({ id, choice: overrides[id] ?? truthOption[id] })),
+      }));
+      return file;
+    };
+
+    const perfectB = writePred("b-perfect.json", "arm-b", {});
+    const unsaturatedA = writePred("a-unsat.json", "arm-a", { D04: "B", D05: "A", D06: "A" });
+    const saturatedA = writePred("a-sat.json", "arm-a", { D06: "A" });
+    const killB = writePred("b-kill.json", "arm-b", { D01: "B", D02: "A", D03: "A", D04: "B", D05: "A", D06: "A" });
+
+    const single = await executeCommand("audit.decision-eval", { mode: "score", dir: evalDir, armB: perfectB }, ctx(root));
+    expect(single).toMatchObject({ status: "ok", data: { verdict: "SINGLE_ARM", saturated: false, l1Eligible: false } });
+
+    const saturated = await executeCommand("audit.decision-eval", { mode: "score", dir: evalDir, armA: saturatedA, armB: perfectB }, ctx(root));
+    expect(saturated).toMatchObject({ status: "ok", data: { verdict: "PARTIAL", saturated: true, l1Eligible: false } });
+
+    const killed = await executeCommand("audit.decision-eval", { mode: "score", dir: evalDir, armA: unsaturatedA, armB: killB }, ctx(root));
+    expect(killed).toMatchObject({ status: "ok", data: { verdict: "KILL", l1Eligible: false } });
+
+    const passed = await executeCommand("audit.decision-eval", { mode: "score", dir: evalDir, armA: unsaturatedA, armB: perfectB }, ctx(root));
+    expect(passed).toMatchObject({ status: "ok", data: { verdict: "PASS", saturated: false, l1Eligible: true } });
+
+    const partialDir = path.join(root, "partial-l1-cohort");
+    mkdirSync(path.join(partialDir, "packets"), { recursive: true });
+    mkdirSync(path.join(partialDir, "sealed"), { recursive: true });
+    const pIds = ["P01", "P02", "P03", "P04", "P05", "P06", "P07"] as const;
+    const pTruth: Record<string, string> = { P01: "A", P02: "B", P03: "C", P04: "A", P05: "B", P06: "C", P07: "A" };
+    writeFileSync(path.join(partialDir, "packets", "cases.json"), JSON.stringify({
+      schema: "closecall-case-public/v1",
+      cases: pIds.map((id) => ({
+        id,
+        category: "tradeoff",
+        bucket: "discriminating",
+        situation: "Neutral decision context with balanced framing and clear stakes.",
+        options: [
+          { id: "A", text: "Option alpha balanced summary text for scenario calibration." },
+          { id: "B", text: "Option bravo balanced summary text for scenario calibration." },
+          { id: "C", text: "Option charl balanced summary text for scenario calibration." },
+        ],
+      })),
+    }));
+    writeFileSync(path.join(partialDir, "sealed", "ground-truth.json"), JSON.stringify({
+      schema: "closecall-ground-truth/v1",
+      records: pIds.map((id) => ({
+        id,
+        source_type: "owner-decision",
+        source_ref: `fixture/${id}`,
+        decision_key: `key-${id}`,
+        true_option: pTruth[id],
+        rationale: "Chosen based on explicit tradeoffs.",
+        reconsider_trigger: "New evidence changes the tradeoff.",
+        compass_refs: ["P1"],
+        baseline_status: "discriminating",
+      })),
+    }));
+    const pArmA = path.join(root, "p-a.json");
+    const pArmB = path.join(root, "p-b.json");
+    writeFileSync(pArmA, JSON.stringify({
+      schema: "closecall-predictions/v1",
+      arm: "arm-a",
+      predictions: pIds.map((id) => ({ id, choice: id === "P06" ? "A" : id === "P07" ? "B" : pTruth[id] })),
+    }));
+    writeFileSync(pArmB, JSON.stringify({
+      schema: "closecall-predictions/v1",
+      arm: "arm-b",
+      predictions: pIds.map((id) => ({ id, choice: id === "P07" ? "B" : pTruth[id] })),
+    }));
+    const partial = await executeCommand("audit.decision-eval", { mode: "score", dir: partialDir, armA: pArmA, armB: pArmB }, ctx(root));
+    expect(partial).toMatchObject({ status: "ok", data: { verdict: "PARTIAL", saturated: false, l1Eligible: false } });
+  });
 });

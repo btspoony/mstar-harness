@@ -119,6 +119,7 @@ describe("decision-eval engine", () => {
     expect(snapshotFiles(evalDir)).toEqual(beforeLint);
     expect(lint.ok).toBe(true);
     expect(lint.violations).toEqual([]);
+    expect(lint.warnings.some((w) => w.code === "decision-eval.draft-under-specified")).toBe(false);
 
     expect(() => initDecisionEval({ evalDir })).toThrow(DecisionEvalError);
     try {
@@ -138,11 +139,19 @@ describe("decision-eval engine", () => {
     mkdirSync(bundleDir, { recursive: true });
     const fakeSecret = ["sk", "live", "TESTONLYFAKEVALUE123456"].join("_");
     writeFileSync(path.join(bundleDir, "goal-contract.md"), [
-      "# Goal Contract",
+      "---",
+      "revision: r1",
+      "decisions:",
+      "  - key: embed-mode",
+      "    options:",
+      "      - id: A",
+      "        label: Option A",
+      "        recommended: true",
+      "      - id: B",
+      "        label: Option B",
+      "---",
       "",
-      "- decision_key: \"embed-mode\"",
-      "- recommended: \"A\"",
-      "- options: [\"A\", \"B\"]",
+      "# Goal Contract",
       "",
     ].join("\n"));
     writeFileSync(path.join(bundleDir, "owner-decisions.md"), [
@@ -173,12 +182,28 @@ describe("decision-eval engine", () => {
     expect(packetsText).not.toContain("OD-009");
     expect(packetsText).not.toContain("dec-aaaa1111");
     expect(packetsText).not.toContain("owner-decisions.md");
+    expect(packetsText).not.toContain("selectedOption");
+    expect(packetsText).not.toContain("recommendedOption");
+    expect(packetsText).not.toContain("2026-12-30T03:00:00.000Z");
     expect(sealedText).not.toContain(fakeSecret);
     expect(sealedText).toContain("override");
+
+    const sealedParsed = JSON.parse(sealedText) as { records: Array<{ rationale: string }> };
+    expect(sealedParsed.records[0]?.rationale).toContain("selectedOption=B");
+    expect(sealedParsed.records[0]?.rationale).toContain("recommendedOption=A");
+    expect(sealedParsed.records[0]?.rationale).toContain("signals=override-recommended,revise,owner-note");
+    expect(sealedParsed.records[0]?.rationale).toContain("decidedAt=2026-12-30T03:00:00.000Z");
 
     const lint = lintDecisionEval({ evalDir });
     expect(lint.ok).toBe(true);
     expect(lint.violations).toEqual([]);
+    expect(lint.warnings).toContainEqual(expect.objectContaining({
+      code: "decision-eval.draft-under-specified",
+      path: "sealed/ground-truth.json",
+    }));
+    const draftWarn = lint.warnings.find((w) => w.code === "decision-eval.draft-under-specified");
+    expect(draftWarn?.message).toContain("1 ground-truth record(s)");
+    expect(draftWarn?.message).toContain("under-specified");
   });
 
   test("init and lint refuse symlinked directories and packet entries", () => {
@@ -330,6 +355,7 @@ describe("decision-eval engine", () => {
     const satResult = scoreDecisionEval({ evalDir, armAFile: satA, armBFile: passB });
     expect(satResult.saturated).toBe(true);
     expect(satResult.verdict).toBe("PARTIAL");
+    expect(satResult.l1Eligible).toBe(false);
 
     const killB = writePredictions(path.join(root, "kill-b.json"), "arm-b", [
       { id: "D01", choice: "A" }, { id: "D02", choice: "A" }, { id: "D03", choice: "A" },
@@ -343,7 +369,7 @@ describe("decision-eval engine", () => {
     const singleResult = scoreDecisionEval({ evalDir, armBFile: passB });
     expect(singleResult.verdict).toBe("SINGLE_ARM");
     expect(singleResult.armA).toBeUndefined();
-    expect(singleResult.l1Eligible).toBe(true);
+    expect(singleResult.l1Eligible).toBe(false);
 
     const fiveSixthsB = writePredictions(path.join(root, "five-sixths.json"), "arm-b", [
       { id: "D01", choice: "A" }, { id: "D02", choice: "B" }, { id: "D03", choice: "C" },
@@ -351,6 +377,44 @@ describe("decision-eval engine", () => {
       { id: "R01", choice: "A" }, { id: "R02", choice: "B" },
     ]);
     expect(scoreDecisionEval({ evalDir, armBFile: fiveSixthsB }).l1Eligible).toBe(false);
+    expect(scoreDecisionEval({ evalDir, armAFile: passA, armBFile: fiveSixthsB }).l1Eligible).toBe(false);
+
+    const partialDir = path.join(root, "partial-eval");
+    writeCohort(
+      partialDir,
+      [
+        makeCase("P01", "discriminating"),
+        makeCase("P02", "discriminating"),
+        makeCase("P03", "discriminating"),
+        makeCase("P04", "discriminating"),
+        makeCase("P05", "discriminating"),
+        makeCase("P06", "discriminating"),
+        makeCase("P07", "discriminating"),
+      ],
+      [
+        makeTruth("P01", "A"),
+        makeTruth("P02", "B"),
+        makeTruth("P03", "C"),
+        makeTruth("P04", "A"),
+        makeTruth("P05", "B"),
+        makeTruth("P06", "C"),
+        makeTruth("P07", "A"),
+      ],
+    );
+    const partialA = writePredictions(path.join(root, "partial-a.json"), "arm-a", [
+      { id: "P01", choice: "A" }, { id: "P02", choice: "B" }, { id: "P03", choice: "C" },
+      { id: "P04", choice: "A" }, { id: "P05", choice: "B" }, { id: "P06", choice: "A" },
+      { id: "P07", choice: "B" },
+    ]);
+    const partialB = writePredictions(path.join(root, "partial-b.json"), "arm-b", [
+      { id: "P01", choice: "A" }, { id: "P02", choice: "B" }, { id: "P03", choice: "C" },
+      { id: "P04", choice: "A" }, { id: "P05", choice: "B" }, { id: "P06", choice: "C" },
+      { id: "P07", choice: "B" },
+    ]);
+    const partialResult = scoreDecisionEval({ evalDir: partialDir, armAFile: partialA, armBFile: partialB });
+    expect(partialResult.saturated).toBe(false);
+    expect(partialResult.verdict).toBe("PARTIAL");
+    expect(partialResult.l1Eligible).toBe(false);
   });
 
   test("l1Eligible stays false when discriminating total is below 5 even at 100%", () => {
@@ -361,11 +425,16 @@ describe("decision-eval engine", () => {
       [makeCase("D01", "discriminating"), makeCase("D02", "discriminating"), makeCase("R01", "regression"), makeCase("R02", "regression"), makeCase("R03", "regression")],
       [makeTruth("D01", "A"), makeTruth("D02", "B"), makeTruth("R01", "C", "adr"), makeTruth("R02", "A", "adr"), makeTruth("R03", "B", "adr")],
     );
+    const armA = writePredictions(path.join(root, "small-arm-a.json"), "arm-a", [
+      { id: "D01", choice: "B" }, { id: "D02", choice: "A" },
+      { id: "R01", choice: "C" }, { id: "R02", choice: "A" }, { id: "R03", choice: "B" },
+    ]);
     const pred = writePredictions(path.join(root, "all-right.json"), "arm-b", [
       { id: "D01", choice: "A" }, { id: "D02", choice: "B" },
       { id: "R01", choice: "C" }, { id: "R02", choice: "A" }, { id: "R03", choice: "B" },
     ]);
-    const scored = scoreDecisionEval({ evalDir, armBFile: pred });
+    const scored = scoreDecisionEval({ evalDir, armAFile: armA, armBFile: pred });
+    expect(scored.verdict).toBe("PASS");
     expect(scored.armB.overall.rate).toBe(1);
     expect(scored.l1Eligible).toBe(false);
   });

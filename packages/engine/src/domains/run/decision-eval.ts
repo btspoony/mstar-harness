@@ -5,6 +5,7 @@
  */
 import { closeSync, constants, fchmodSync, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { redactDiagnosticText } from "../../kernel/redaction.js";
 import { scanDecisionOverrides } from "./drift-miner.js";
 
 export const DECISION_EVAL_PUBLIC_SCHEMA = "closecall-case-public/v1";
@@ -600,6 +601,20 @@ function buildDraftFromOverrides(harnessRoot: string): {
         { id: "C", text: "Draft balanced option C text with equal detail and clear tradeoff summary." },
       ],
     });
+    const contextParts: string[] = [];
+    if (candidate.selectedOption !== undefined && candidate.selectedOption.trim() !== "") {
+      contextParts.push(`selectedOption=${redactDiagnosticText(candidate.selectedOption.trim(), candidate.sourcePath)}`);
+    }
+    if (candidate.recommendedOption !== undefined && candidate.recommendedOption.trim() !== "") {
+      contextParts.push(`recommendedOption=${redactDiagnosticText(candidate.recommendedOption.trim(), candidate.sourcePath)}`);
+    }
+    if (candidate.signals.length > 0) {
+      contextParts.push(`signals=${candidate.signals.join(",")}`);
+    }
+    if (candidate.decidedAt !== undefined && candidate.decidedAt.trim() !== "") {
+      contextParts.push(`decidedAt=${redactDiagnosticText(candidate.decidedAt.trim(), candidate.sourcePath)}`);
+    }
+    const rationale = `Draft from active owner decision override${contextParts.length > 0 ? ` (${contextParts.join("; ")})` : ""}; verify chosen option and align public option text.`;
     records.push({
       id,
       source_type: "override",
@@ -607,7 +622,7 @@ function buildDraftFromOverrides(harnessRoot: string): {
       decision_key: candidate.decisionKey,
       true_option: trueOption,
       ...(candidate.note !== undefined && candidate.note !== "" ? { owner_note: candidate.note } : {}),
-      rationale: "Draft from active owner decision override; verify chosen option and align public option text.",
+      rationale,
       reconsider_trigger: "Replace with the empirical condition that would reverse this owner choice.",
       compass_refs: [],
       baseline_status: "under-specified",
@@ -1170,6 +1185,18 @@ export function lintDecisionEval(input: DecisionEvalLintInput): DecisionEvalLint
     }
   }
 
+  let underSpecifiedCount = 0;
+  for (const record of truthRecords.values()) {
+    if (record.baseline_status === "under-specified") underSpecifiedCount += 1;
+  }
+  if (underSpecifiedCount > 0) {
+    warnings.push({
+      code: "decision-eval.draft-under-specified",
+      path: "sealed/ground-truth.json",
+      message: `${underSpecifiedCount} ground-truth record(s) have baseline_status "under-specified"; score refuses under-specified drafts until curated to discriminating or saturated.`,
+    });
+  }
+
   return {
     ok: violations.length === 0,
     evalDir,
@@ -1295,7 +1322,7 @@ function rawRate(rate: DecisionEvalRate): number {
 /**
  * Score `closecall-predictions/v1` outputs against `packets/cases.json` and `sealed/ground-truth.json`.
  * Separates `discriminating` vs `regression` buckets and flags `saturated` independently of `l1Eligible`
- * (`l1Eligible` tracks Arm B's discriminating threshold: rate >= 0.85 across >= 5 cases).
+ * (`l1Eligible` requires a dual-arm non-saturated `PASS` plus Arm B's discriminating threshold: rate >= 0.85 across >= 5 cases).
  */
 export function scoreDecisionEval(input: DecisionEvalScoreInput): DecisionEvalScoreResult {
   const evalDir = resolve(input.evalDir);
@@ -1426,7 +1453,10 @@ export function scoreDecisionEval(input: DecisionEvalScoreInput): DecisionEvalSc
     }
   }
 
-  const l1Eligible = armB.byBucket.discriminating.total >= L1_MIN_DISCRIMINATING
+  const l1Eligible = armA !== undefined
+    && !saturated
+    && verdict === "PASS"
+    && armB.byBucket.discriminating.total >= L1_MIN_DISCRIMINATING
     && rawRate(armB.byBucket.discriminating) >= L1_MIN_RATE - EPS;
 
   const perCase: DecisionEvalCaseScore[] = orderedCases.map((item) => {

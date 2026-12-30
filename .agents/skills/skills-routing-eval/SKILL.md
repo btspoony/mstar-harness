@@ -1,6 +1,11 @@
 ---
 name: skills-routing-eval
 description: "Maintainer regression card for entry routing and gates. Use when changing routing, gates, roles, skills or eval corpus; not a runtime pack."
+sync_commit: "ae416323d0d21e8ecfa79b7454044a096df16f9c"
+covered_paths:
+  - ".agents/skills/skills-routing-eval/assets/**"
+  - "skills/mstar-harness-core/references/entry-inventory.md"
+  - "docs/specs/architecture/task-pack-loading.md"
 ---
 
 # skills-routing-eval
@@ -20,9 +25,11 @@ Handoffs: `drt` stops at plan/hotfix (`pm`), iteration (`pm-iteration`), Done or
 
 ## Corpus and scoring
 
-`assets/routing-evals.json` is the maintainer seed. Cases have `id`, `prompt`, `expected_route`, `must_have_artifacts`, `hard_fail_if`; `expected_route` names entry tokens or roles. Select by prefix: `entry-*` entry/pack routing, `pm-iteration` mode cases, `strict-review-once-*` review policy, `direct-contract-*` and `coordination-ledger-*` delivery contracts; whole corpus for cross-cutting changes; whole corpus for cross-cutting changes.
+`assets/routing-evals.json` is the maintainer seed. Cases have `id`, `prompt`, `expected_route`, `must_have_artifacts`, `hard_fail_if`; `expected_route` names entry tokens or roles. Select by prefix: `entry-*` entry/pack routing, `pm-iteration` mode cases, `strict-review-once-*` review policy, `direct-contract-*` and `coordination-ledger-*` delivery contracts; whole corpus for cross-cutting changes.
 
-Score `Pass` (route/artifacts match, no hard failure) / `Borderline` (minor drift, gates preserved) / `Fail` (hard failure or skipped gate). Direct Contract is the single-PR/single-write-track default with zero mandatory store/plan/SDD-workspace/acceptance-file ceremony. Coordination Ledger activates only for `N >= 2` writers, stacked iterations, or cross-session recovery. Strict Review-Once gives PR-bot repositories zero local static seats after writing and prohibits local static re-review of bot-fix deltas after PR open; without a PR bot/offline, one unified `code-reviewer` round is optional.
+Score `Pass` (route/artifacts match, no hard failure) / `Borderline` (minor drift, gates preserved) / `Fail` (hard failure or skipped gate). Direct Contract is the single-PR/single-write-track default with zero mandatory store/plan/SDD-workspace/acceptance-file ceremony. Coordination Ledger activates only for `N >= 2` writers, stacked iterations, or cross-session recovery.
+
+Strict Review-Once gives PR-bot repositories zero local static seats after writing and prohibits local static re-review of bot-fix deltas after PR open; without a PR bot/offline, one unified `code-reviewer` round is optional.
 
 ## Split with scripts/skill-eval
 
