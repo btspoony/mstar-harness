@@ -366,6 +366,19 @@ function packetsForRoot(roots: ViewRoots, root: ViewRoot): IndexedPacket[] {
         addStandalone(date, entry.name);
       }
     }
+  } else if (root === "evidence") {
+    for (const run of childDirs(rootDir)) {
+      const runDir = join(rootDir, run);
+      const plans: string[] = [];
+      for (const plan of childDirs(runDir)) {
+        const planDir = realOrSelf(join(runDir, plan));
+        if (!isContainedPath(realOrSelf(runDir), planDir)) continue;
+        if (!isRegularContainedFile(planDir, join(planDir, "manifest.json"))) continue;
+        plans.push(plan);
+      }
+      if (plans.length === 0 || isRegularContainedFile(runDir, join(runDir, "manifest.json"))) add(run);
+      for (const plan of plans) add(`${run}/${plan}`);
+    }
   } else {
     for (const bundle of childDirs(rootDir)) add(bundle);
   }

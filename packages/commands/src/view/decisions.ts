@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { resolveSteeringMemo, type MemoDisposition } from "@mstar-harness/engine/run";
 import {
   appendOwnerDecision,
   buildPacketIndex,
@@ -110,6 +111,11 @@ const CHANGES_REQUESTED_OUTCOMES = new Set([
   "keep-as-knowledge",
   "dismiss",
 ]);
+const STEERING_DISPOSITIONS: Record<string, MemoDisposition> = {
+  "fix-reverify": "fixed-and-reverified",
+  "owner-waive": "owner-waived",
+  "reopen-plan": "plan-reopened",
+};
 const DECISION_ID_SEPARATOR = "::";
 const ACTION_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const ALLOWED_KEYS = new Set([
@@ -761,6 +767,21 @@ export function appendDecision(
       "reload the workbench and choose an offered decision option",
     );
   }
+  const steeringAction =
+    decision.kind === "steering"
+      ? input.action === "select"
+        ? (input.selectedOption ?? input.action)
+        : input.action
+      : undefined;
+  const steeringDisposition = steeringAction === undefined ? undefined : STEERING_DISPOSITIONS[steeringAction];
+  if (steeringDisposition === "owner-waived" && (input.note ?? "").trim() === "") {
+    return refuse(
+      "view.invalid-action",
+      `${input.bundleId}/${input.decisionKey}`,
+      `owner-waive requires a non-empty --note reason. Rerun mstar view decide --bundle ${input.bundleId} --key ${input.decisionKey} --revision ${input.targetRevision} --action owner-waive --note "<why>".`,
+      `Rerun mstar view decide --bundle ${input.bundleId} --key ${input.decisionKey} --revision ${input.targetRevision} --action owner-waive --note "<why>".`,
+    );
+  }
   if (input.supersedesDecisionId !== undefined) {
     const target = activeSameKey.find((record) => record.decisionId === input.supersedesDecisionId);
     const latest = activeSameKey.at(-1);
@@ -795,6 +816,36 @@ export function appendDecision(
       error instanceof Error ? error.message : "decision append failed",
       "inspect the bundle owner-decisions.md target and retry from the owner workbench",
     );
+  }
+  if (steeringDisposition !== undefined && packet.root === "evidence") {
+    const segments = packet.relPath.split("/");
+    const runId = segments[0] ?? "";
+    const planId = segments.length === 2 ? segments[1] : undefined;
+    if (runId !== "" && segments.length <= 2) {
+      const memoId = input.decisionKey.startsWith("steering:")
+        ? input.decisionKey.slice("steering:".length)
+        : input.decisionKey;
+      try {
+        resolveSteeringMemo({
+          harnessRoot: dirname(roots.evidence),
+          runId,
+          ...(planId !== undefined && planId !== "" ? { planId } : {}),
+          memoId,
+          disposition: steeringDisposition,
+          ...(input.note !== undefined && input.note.trim() !== "" ? { reason: input.note } : {}),
+          ...(steeringDisposition === "owner-waived"
+            ? { ownerWaiverReceipt: receipt.receiptId, ownerDecisionFile: join(packet.bundleDir, "owner-decisions.md") }
+            : {}),
+        });
+      } catch (error) {
+        return refuse(
+          "view.decision-write-refused",
+          `${input.bundleId}/${input.decisionKey}`,
+          error instanceof Error ? error.message : "steering memo resolution failed",
+          "Inspect verification state with mstar verify status --run <id> --plan <plan-id>, then rerun mstar view decide --bundle <id> --key steering:<memo-id> --revision <targetRevision> --action <action>.",
+        );
+      }
+    }
   }
   return { ok: true, receipt, records: readDecisionRecords(roots) };
 }

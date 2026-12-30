@@ -351,7 +351,7 @@ function failed(
               : error.code === "verify.fixture-not-tracked"
                 ? "Store the derived fixture as a tracked repository file (not under {HARNESS_DIR} or .mstar/) and retry with --fixture-file <tracked-path> on verify init/packet/record."
                 : error.code === "verify.prototype-waiver-unattested"
-                  ? "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --owner-waiver-receipt <OD-NNN|dec-...> [--owner-decision-file <abs-path>], or remove the waiver claim from --in-slice."
+                  ? "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --owner-waiver-receipt <OD-NNN|dec-...> [--owner-decision-file <abs-path>], or remove the waiver claim from --in-slice / --deferred."
                   : error.code === "verify.design-metrics-failed"
                     ? "Fix the reported overflow, missing card border, or control height delta (> +/-2px), recapture design-metrics.json per mstar-verification/references/execution/browser.md, then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --surface visual."
                     : error.code === "verify.attempt-duplicate"
