@@ -2,6 +2,7 @@
 ; Values mirror the resolved layout so later candidate-chain drift cannot move them.
 [config]
 adr_dir=docs/adr
+decisions_dir=docs/decisions
 knowledge_dir=docs/knowledge
 specs_dir=docs/specs
 

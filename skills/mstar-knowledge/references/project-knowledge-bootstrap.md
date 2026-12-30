@@ -1,8 +1,8 @@
 # Bootstrap Project Knowledge
 
-Distill a coherent knowledge baseline from the current project — useful when the project has no `.agents/skills/{design-principles,project-goals}/SKILL.md` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`, has partial or outdated ones, or has accumulated documentation debt.
+Distill a coherent knowledge baseline — useful when the project has no `{DECISIONS_DIR}` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`, has partial/outdated ones, or documentation debt.
 
-**Goal**: produce a minimal, accurate, opinionated knowledge foundation that future iteration and plan work can ground in.
+**Goal**: produce a minimal, accurate knowledge foundation that future iteration and plan work can ground in.
 
 ## Load order (bootstrap)
 
@@ -29,8 +29,7 @@ Check what already exists and note its condition:
 
 | Artifact | Check | Condition |
 |----------|-------|-----------|
-| `.agents/skills/design-principles/SKILL.md` | Exists? <= 1 page tie-breakers + counter-examples? | `absent` / `stale` / `partial` / `current` |
-| `.agents/skills/project-goals/SKILL.md` | Exists? <= 1 page mission + subsystem guardrails? | `absent` / `stale` / `partial` / `current` |
+| `{DECISIONS_DIR}/{principles.md,goals.md,autonomy.md}` | Exist? Tie-breakers, mission + guardrails, L0/L1 revocation? | `absent` / `stale` / `partial` / `current` |
 | `CONCEPTS.md` | Exists? Covers core domain nouns? | `absent` / `stale` / `partial` / `current` |
 | `{KNOWLEDGE_DIR}/README.md` | Prose navigation only; discovery reads paths + frontmatter (`listDocuments`). | `absent` / `empty` / `partial` / `current` |
 | `{KNOWLEDGE_DIR}/**/*.md` | Any knowledge docs? Are they still accurate? | `none` / `few` / `some` / `many` |
@@ -38,7 +37,7 @@ Check what already exists and note its condition:
 | `{SPECS_DIR}/` or `designs/` | Any specs or ADRs? | `absent` / `present` |
 | `docs/` | Any architecture docs, design notes? | Count and note relevance |
 | File-native run ledger (after `mstar run init --id <id>`) | Read `{RUNS_DIR}/<run-id>/ledger.{json,md}`; `mstar status snapshot` summarizes it. | `absent` / `present` |
-| `collaboration.db` (after `mstar store upgrade --operator <name>`) | Query `mstar issue list` / `mstar milestone list`; it owns structured collaboration, not run execution. | `absent` / `present` |
+| `collaboration.db` (after `mstar store upgrade --operator <name>`) | Query `mstar issue list` / `mstar milestone list`; owns structured collaboration. | `absent` / `present` |
 
 Report findings to the user: what exists, what's missing, what's stale.
 
@@ -53,18 +52,20 @@ For each primary module / package identified in 1.1:
 
 **Output**: a mental model of the project's domain, architecture patterns, conventions, and tech choices.
 
-## Phase 2: Distill `design-principles` and `project-goals` skills
+## Phase 2: Distill the `{DECISIONS_DIR}` decisions corpus
 
-Author two `<= 80`-line, zero-CLI skills under `.agents/skills/` (standalone; `mstar harness init --compass` opt-in in Phase 6; replace placeholders):
+Author four files under `{DECISIONS_DIR}` (default `.agents/decisions/`; `.mstarc` `decisions_dir` authoritative; replace placeholders; never embed rules in `.agents/skills/`). `mstar harness init --decisions` is itself the opt-in that seeds the four files and the static router:
 
-- **`design-principles/SKILL.md`** (`kind: "design-principles"`): tie-breakers (**scope**, **tradeoff order**, **counter-example**) + `## Autonomy Tiers & Revocation (L0 / L1)` (`L0` stops, opt-in `L1` + Decision Log, single-override revocation).
-- **`project-goals/SKILL.md`** (`kind: "project-goals"`): mission, subsystem table with `Status` (`baseline|tracking|healthy|drifting`) / `Baseline -> Target`, guardrails, eval pointers, north stars.
+- **`principles.md`** (`kind: "principles"`, `<= 80` lines): tie-breakers (**scope**, **tradeoff order**, **counter-example**).
+- **`goals.md`** (`kind: "goals"`, `<= 80` lines): mission, subsystem table (`Status` `baseline|tracking|healthy|drifting`, `Baseline -> Target`), guardrails, eval pointers, north stars.
+- **`autonomy.md`** (`kind: "autonomy"`): `L0` stops, opt-in `L1` + Decision Log, single-override revocation ledger.
+- **`precedents/README.md`**: incremental filing rule; one active precedent per settled boundary ruling (`status`, `principles`, `subsystems`, `reconsider_trigger`, `source_type`).
 
-Frontmatter: `name`, `description`, `sync_commit`, `kind`, `covered_paths`. Check: `mstar lint --type repo-skills`, `mstar audit health`; cohort: `mstar audit decision-eval lint --dir <abs>`.
+Core frontmatter: `kind`, `sync_commit`, `covered_paths`. Check: `mstar lint --type decisions`, `mstar audit health`; cohort: `mstar audit decision-eval lint --dir <abs>`.
 
 ### Maintenance triggers
 
-Re-review after major architecture shifts, `covered_paths` drift past `sync_commit`, or quarterly. Replace superseded rules.
+Re-review after architecture shifts, `covered_paths` drift, or quarterly; replace superseded rules and add a precedent instead of growing core files.
 
 By state: **absent** → draft from survey + owner review; **stale/partial** → update drifted items and bump `sync_commit`; **current** → skip.
 
@@ -74,7 +75,7 @@ Use `references/concepts-vocabulary.md` (same skill) rules to produce `<repo-roo
 
 ### Identify core domain nouns
 
-From the codebase survey and the compass skills, extract terms that meet the qualifying bar:
+From the codebase survey and the `{DECISIONS_DIR}` corpus (`principles.md` / `goals.md`), extract terms that meet the qualifying bar:
 - Its meaning in this project is precise enough that a new engineer would need it defined
 - It is not general programming vocabulary
 
@@ -84,7 +85,7 @@ From the codebase survey and the compass skills, extract terms that meet the qua
 - API endpoint naming patterns
 - Entity relationship structure
 - README / architecture docs
-- `design-principles` / `project-goals` domain terms
+- `principles.md` / `goals.md` domain terms
 
 ### Write entries
 
@@ -115,31 +116,31 @@ Each doc follows the Knowledge track skeleton (`mstar-doc-corpus` `assets/knowle
 
 ### What NOT to generate
 
-- Do not guess implementation details you haven't verified from code
-- Do not document general framework knowledge (e.g., "how to use React")
-- Do not create docs for areas the user explicitly excludes
+- Do not guess unverified implementation details
+- Do not document general framework knowledge
+- Do not create docs for user-excluded areas
 
 ### If knowledge docs already exist
 
-Apply `## Workflow — Maintain` logic: keep accurate docs, update stale references, consolidate overlapping docs, delete docs for code that no longer exists, add new docs only for genuinely undocumented patterns.
+Apply `## Workflow — Maintain` logic: keep accurate docs, update stale references, consolidate overlaps, delete docs for removed code, add docs only for undocumented patterns.
 
 ## Phase 5: Indexing & discoverability
 
-1. Knowledge documents are discovered from their tracked paths and frontmatter (`listDocuments` / `getDocument`); there is no registration step, with or without a run ledger. README is prose, with no registration-row obligation
+1. Knowledge documents are discovered from tracked paths and frontmatter (`listDocuments` / `getDocument`); no registration step; README is prose
 2. Create or update `{ITERATION_DIR}/README.md` index table (if iteration artifacts exist)
 3. Check AGENTS.md references all knowledge artifacts:
    - If missing `{KNOWLEDGE_DIR}/` → propose adding
-   - If missing `design-principles` / `project-goals` → run `mstar harness sync-agents --apply` after owner consent (updates root `AGENTS.md` marker block only)
+   - If missing the `project-decision` router → author repo-root `.agents/skills/project-decision/SKILL.md` per the fixed-router contract in `mstar-doc-corpus/references/decisions.md` (standalone), or run `mstar harness init --decisions` when opting into a harness (it seeds the router and corpus); once opted in, `mstar harness sync-agents --apply` (owner consent) indexes it in the root `AGENTS.md` marker block
    - If missing `CONCEPTS.md` → propose adding
 4. Ask for consent before editing AGENTS.md
 
 ## Phase 6: Initialize harness — opt-in only
 
-Opt in only when the project wants lifecycle tracking (runs, iterations, issue capture); the default standalone outcome needs none of it, the Phase 2–5 artifacts being a complete bootstrap committed with no `{HARNESS_DIR}`.
+Opt in only when the project wants lifecycle tracking (runs, iterations, issue capture); standalone needs none of it; the Phase 2–5 artifacts are a complete bootstrap with no `{HARNESS_DIR}`.
 
-Scaffold per **`mstar-conventions`**（`.mstar/` + subdirectories via `mstar harness init`）. Create run ledgers only for actual work via `mstar run init --id <id>`; upgrade the structured collaboration database via `mstar store upgrade --operator <name>` when issue/milestone tracking is needed. Existing ledgers or databases need no reinitialization.
+Scaffold per **`mstar-conventions`**（`.mstar/` via `mstar harness init`）. Create run ledgers only for actual work (`mstar run init --id <id>`); upgrade collaboration via `mstar store upgrade --operator <name>` when needed; existing ledgers/databases need no reinitialization.
 
-Either way, before Phase 7, make sure every bootstrap artifact sits where discovery reads it: `.agents/skills/{design-principles,project-goals}/SKILL.md`, `CONCEPTS.md` at the repository root, and knowledge docs under the resolved `{KNOWLEDGE_DIR}`. There is no registration step; `listDocuments` / `getDocument` see these files directly.
+Before Phase 7, every artifact sits where consumers read it: `{DECISIONS_DIR}/**` with the static `.agents/skills/project-decision/SKILL.md` router, `CONCEPTS.md`, and `{KNOWLEDGE_DIR}/**`. No registration step.
 
 ## Phase 7: Commit
 
@@ -147,12 +148,13 @@ All bootstrap artifacts must be committed; add `{HARNESS_DIR}/` only when Phase 
 Bootstrap commits use the configured identity; missing/failing identity is Blocked, never fabricate or use `-c` identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
 
 ```bash
-git add .agents/skills/design-principles/ .agents/skills/project-goals/ CONCEPTS.md AGENTS.md {KNOWLEDGE_DIR}/
-git commit -m "chore: bootstrap project knowledge — compass skills, CONCEPTS.md, baseline knowledge docs"
+# router: repo-root .agents/skills/project-decision/ (any decisions_dir)
+git add {DECISIONS_DIR}/ .agents/skills/project-decision/ CONCEPTS.md AGENTS.md {KNOWLEDGE_DIR}/
+git commit -m "chore: bootstrap project knowledge — decision rules, CONCEPTS.md, baseline knowledge docs"
 ```
 
 Report a summary:
-- Compass skills (`design-principles`, `project-goals`): created / updated / skipped
+- Decision corpus (`principles.md`, `goals.md`, `autonomy.md`, `precedents/`): created / updated / skipped
 - CONCEPTS.md: created / updated（<N> entries）/ skipped
 - Knowledge docs: <N> created, <N> updated, <N> deleted, <N> kept
 - Harness: initialized / already existed / not initialized (standalone default)

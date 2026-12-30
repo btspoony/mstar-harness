@@ -2,7 +2,7 @@
 
 ## Scope
 
-This page describes the tracked document corpora the harness maintains, what each one owns, how their directories resolve, and how documents are discovered. Path symbols (`{HARNESS_DIR}`, `{SPECS_DIR}`, `{KNOWLEDGE_DIR}`, `{ADR_DIR}`, `{ITERATION_DIR}`, `{PLAN_DIR}`, `{RUNS_DIR}`, `{REVIEW_DIR}`, `{NOTES_DIR}`) are resolved by `packages/engine/src/kernel/path.ts` and summarized in `skills/mstar-conventions/SKILL.md`. File-native run state is described in [store-authority.md](store-authority.md); work items and repository milestones in [collaboration-authority.md](collaboration-authority.md).
+This page describes the tracked document corpora the harness maintains, what each one owns, how their directories resolve, and how documents are discovered. Path symbols (`{HARNESS_DIR}`, `{SPECS_DIR}`, `{KNOWLEDGE_DIR}`, `{ADR_DIR}`, `{DECISIONS_DIR}`, `{ITERATION_DIR}`, `{PLAN_DIR}`, `{RUNS_DIR}`, `{REVIEW_DIR}`, `{NOTES_DIR}`) are resolved by `packages/engine/src/kernel/path.ts` and summarized in `skills/mstar-conventions/SKILL.md`. File-native run state is described in [store-authority.md](store-authority.md); work items and repository milestones in [collaboration-authority.md](collaboration-authority.md).
 
 ## Current state
 
@@ -12,23 +12,30 @@ Four lanes hold authority — Git documents, collaboration work items, the short
 
 | Time horizon | Authority | Owns |
 | --- | --- | --- |
-| Long term | Git | Knowledge, specs, ADRs, source and their reviewable history |
+| Long term | Git | Knowledge, specs, ADRs, decisions, source and their reviewable history |
 | Long term | Collaboration store, or the bound provider under `remote` | Issues and repository milestones |
 | Short term | `{HARNESS_DIR}/planboard.md` | Issue pointers, ordering reasons and `review_after`; no status authority |
 | Run only | File-native run ledgers under `{RUNS_DIR}` and verification evidence under `{HARNESS_DIR}/evidence/` | Track ownership claims, landing proof, archive records, verification manifests and Steering Memos |
 | Derived | Any cache or projection | Rebuildable read acceleration; never authority |
 
-Routing between the tracked corpora: methodology → knowledge; "how it works today" → specs; "we chose X over Y and why" → an ADR. A spec may link an ADR for the rationale behind a stated behavior; it does not restate it.
+Routing between the tracked corpora: methodology → knowledge; "how it works today" → specs; "we chose X over Y and why" → an ADR; "which rule governs future choices" → decisions. A spec may link an ADR for the rationale behind a stated behavior; it does not restate it, and a decisions page never restates another layer's body.
 
-### The three tracked corpora
+### The four-question filing tree
+
+When a settled conclusion needs a durable home, ask in order: (1) does it describe what the system does now → `{SPECS_DIR}`; (2) does it record why X was chosen over Y and what it cost → `{ADR_DIR}`; (3) is it reusable craft, a pitfall or a how-to → `{KNOWLEDGE_DIR}`; (4) is it a normative tie-breaker, subsystem goal or guardrail, autonomy rule or boundary ruling for future choices → `{DECISIONS_DIR}`. A specific active precedent refines a generic principle, so apply the precedent's boundary rather than guessing from generic wording.
+
+`mstar skill-draft promote <draft> --to <precedent|knowledge|workflow-skill>` routes a promoted draft to the matching layer: `precedent` writes `{DECISIONS_DIR}/precedents/yyyy-mm-dd-<slug>.md`, `knowledge` writes `{KNOWLEDGE_DIR}/<category>/<slug>.md`, and `workflow-skill` writes `.agents/skills/<slug>/SKILL.md` only for an explicit multi-step workflow; `--target <dir>` stays explicit, and omitting both refuses `skill-draft.destination-required`.
+
+### The four tracked corpora
 
 | Corpus | Default (this repo) | Owns | Never holds |
 | --- | --- | --- | --- |
 | Knowledge `{KNOWLEDGE_DIR}` | `docs/knowledge/` (via `.mstarc`) | Reusable agent engineering experience and methodology: patterns, lessons, implementation SSOT crystallized at iteration-close | Current-state descriptions of the system |
 | Specs `{SPECS_DIR}` | `docs/specs/` (via `.mstarc`) | Accurate description of the present state: architecture, contracts, current paths/commands; updated in place | Experience writeups, decision rationale, per-iteration drafts |
 | ADR `{ADR_DIR}` | `docs/adr/` (via `.mstarc`) | Decision records among real alternatives: `proposed/`, `implemented/`, `rejected/`, `archived/` buckets; contract in `mstar-doc-corpus/references/adr.md`, this repo's tree and gate in `docs/adr/README.md` | Behavior descriptions without a decision |
+| Decisions `{DECISIONS_DIR}` | `docs/decisions/` (via `.mstarc`) | Normative future tie-breakers (`principles.md`), subsystem goals (`goals.md`), `L0`/`L1` autonomy (`autonomy.md`), and incremental boundary precedents (`precedents/YYYY-MM-DD-<slug>.md`); contract in `mstar-doc-corpus/references/decisions.md` | Current-state description, plan text, one-off decision rationale |
 
-The "Default" column shows this repository's declarations. With no `.mstarc`, each of the three resolves to `.agents/knowledge/`, `.agents/specs/`, `.agents/adr/` as its **preferred** default — never to a corpus inside the harness root. "Preferred" is exact: a non-empty `docs/specs/` or repo-root `specs/` still wins for `{SPECS_DIR}`, and a non-empty `docs/adr/` still wins for `{ADR_DIR}`, so an undeclared repository that already keeps a spec or ADR corpus where it is keeps resolving there; knowledge has no such secondary rung, so it lands in `.agents/knowledge/`.
+The "Default" column shows this repository's declarations. With no `.mstarc`, each of the four resolves to `.agents/knowledge/`, `.agents/specs/`, `.agents/adr/`, `.agents/decisions/` as its **preferred** default — never to a corpus inside the harness root. "Preferred" is exact: a non-empty `docs/specs/` or repo-root `specs/` still wins for `{SPECS_DIR}`, a non-empty `docs/adr/` still wins for `{ADR_DIR}`, and a non-empty `docs/decisions/` still wins for `{DECISIONS_DIR}`, so an undeclared repository that already keeps a corpus where it is keeps resolving there; knowledge has no such secondary rung, so it lands in `.agents/knowledge/`.
 
 ### Process-local artifacts (not tracked)
 
@@ -50,21 +57,22 @@ Resolved by `trackedDirCandidates` and the corpus resolvers. A `.mstarc` directo
 - `{SPECS_DIR}` (`resolveSpecsDir`): `.mstarc` `specs_dir` (authoritative, skips the chain) → `<repo-root>/.agents/specs/` → `docs/specs/` → repo-root `specs/`, then create `<repo-root>/.agents/specs/`.
 - `{KNOWLEDGE_DIR}` (`resolveKnowledgeDir`): `.mstarc` `knowledge_dir` → `<repo-root>/.agents/knowledge/`, then create that directory.
 - `{ADR_DIR}` (`resolveAdrDir`): `.mstarc` `adr_dir` → `<repo-root>/.agents/adr/` → `docs/adr/`, then create `<repo-root>/.agents/adr/`.
+- `{DECISIONS_DIR}` (`resolveDecisionsDir`): `.mstarc` `decisions_dir` (authoritative, skips the chain) → `<repo-root>/.agents/decisions/` → `docs/decisions/`, then create `<repo-root>/.agents/decisions/`.
 - `{NOTES_DIR}` (`resolveNotesDir`): `.mstarc` `notes_dir`, else `{HARNESS_DIR}/notes/`; resolution does not create it. `mstar harness init` creates the resolved directory. `mstar harness paths --check` refuses a notes directory that is not Git-ignored and names the `.gitignore`/`notes_dir` recovery.
 - `{RUNS_DIR}` (`resolveRunsDir`), `{PLAN_DIR}` (`resolvePlanDir`), `{ITERATION_DIR}` (`resolveIterationDir`), `{REVIEW_DIR}` (`resolveReviewDir`): `.mstarc` `[config]` overrides (`runs_dir`, `plan_dir`, `iteration_dir`, `review_dir`) else the defaults above under `{HARNESS_DIR}`.
 - `{HARNESS_DIR}` itself: fixed `<git main worktree>/.mstar/`; `harness_dir` and `MSTAR_HARNESS_DIR` are retired and ignored, and the legacy `.agents/` / `plans/` candidates are never probed — a checkout without `.mstar` resolves no harness root rather than an error.
 
-Without a `.mstarc`, all three corpora therefore prefer `.agents/<kind>/`, outside the harness root: the tracked corpus survives a fully gitignored `.mstar/`. `<repo-root>` in those chains is the checkout the `.agents/` default belongs to: callers that know it pass `opts.repoRoot` (the CLI uses the start directory's Git top level, the scaffold uses its scaffold root, document discovery uses its caller's checkout); only when it is unknown does the harness directory's parent stand in. This repository's `.mstarc` declares all three keys — `specs_dir=docs/specs`, `knowledge_dir=docs/knowledge`, `adr_dir=docs/adr` — so each resolution takes the declared value and skips its chain. `mstar harness paths` prints the resolved paths and their sources.
+Without a `.mstarc`, all four corpora therefore prefer `.agents/<kind>/`, outside the harness root: the tracked corpus survives a fully gitignored `.mstar/`. `<repo-root>` in those chains is the checkout the `.agents/` default belongs to: callers that know it pass `opts.repoRoot` (the CLI uses the start directory's Git top level, the scaffold uses its scaffold root, document discovery uses its caller's checkout); only when it is unknown does the harness directory's parent stand in. This repository's `.mstarc` declares all four keys — `specs_dir=docs/specs`, `knowledge_dir=docs/knowledge`, `adr_dir=docs/adr`, `decisions_dir=docs/decisions` — so each resolution takes the declared value and skips its chain. `mstar harness paths` prints the resolved paths and their sources.
 
 ### Git tracking policy
 
-Principle: process stays local; results are shared. Under the default layout, tracked results are `.agents/AGENTS.md`, `{KNOWLEDGE_DIR}/**`, `{SPECS_DIR}/**`, and `{ADR_DIR}/**` — the first lives in `.agents/` and the last three default to `.agents/<kind>/`, all outside `{HARNESS_DIR}`; everything under `{HARNESS_DIR}` (plans, iterations, runs, evidence, notes, reviews, planboard, binding files) is gitignored. Cross-clone handoff is therefore knowledge + specs + ADR + AGENTS layering or the collaboration records; a finding that must cross clones is promoted into a tracked corpus or captured as a collaboration issue. In this repository the corpora resolve outside `{HARNESS_DIR}` (to `docs/`), so they follow normal branch tracking directly.
+Principle: process stays local; results are shared. Under the default layout, tracked results are `.agents/AGENTS.md`, `{KNOWLEDGE_DIR}/**`, `{SPECS_DIR}/**`, `{ADR_DIR}/**`, and `{DECISIONS_DIR}/**` — the first lives in `.agents/` and the last four default to `.agents/<kind>/`, all outside `{HARNESS_DIR}`; everything under `{HARNESS_DIR}` (plans, iterations, runs, evidence, notes, reviews, planboard, binding files) is gitignored. Cross-clone handoff is therefore knowledge + specs + ADR + decisions + AGENTS layering or the collaboration records; a finding that must cross clones is promoted into a tracked corpus or captured as a collaboration issue. In this repository the corpora resolve outside `{HARNESS_DIR}` (to `docs/`), so they follow normal branch tracking directly.
 
 ### Document discovery
 
 Documents are read directly from Git-tracked roots. There is no registration step: adding, editing, moving or deleting a document changes discovery results immediately.
 
-`listDocuments` and `getDocument` in `packages/engine/src/kernel/documents.ts` walk the resolved knowledge, specs, ADR, plan and iteration roots without opening a database. A document's identity is its `rootKind` plus its repository-relative POSIX `path` (absolute only when no repository owns the root). A summary carries the working-tree `sha256`, the title (frontmatter `title`, else the first H1 outside a fence, else the file name), optional `description`, a derived `documentKind` (frontmatter `document_kind` when valid, else the root's kind, `compass` for `delivery-compass.md`, `other` for ADR and other iteration documents), and an optional frontmatter `lifecycle` (`active` / `archived` / `superseded`).
+`listDocuments` and `getDocument` in `packages/engine/src/kernel/documents.ts` walk the resolved knowledge, specs, ADR, plan and iteration roots without opening a database. The decisions corpus is validated by `mstar lint --type decisions` and `mstar audit health` rather than by `listDocuments`; it has no discovery root kind. A document's identity is its `rootKind` plus its repository-relative POSIX `path` (absolute only when no repository owns the root). A summary carries the working-tree `sha256`, the title (frontmatter `title`, else the first H1 outside a fence, else the file name), optional `description`, a derived `documentKind` (frontmatter `document_kind` when valid, else the root's kind, `compass` for `delivery-compass.md`, `other` for ADR and other iteration documents), and an optional frontmatter `lifecycle` (`active` / `archived` / `superseded`).
 
 Discovery reads working-tree bytes, so uncommitted edits are visible. `commit` is HEAD only while the file is tracked at HEAD and clean; it is `null` for dirty, untracked, process-root and non-Git files. Ordering is fixed by root (knowledge, specs, adr, plans, iterations) and then by byte order of `path`. `README.md`, `INSTALL.md` and `index.md` are navigation, not documents. Symlinks are never followed: listings skip them and a detail read refuses `document.symlink-refused`; paths outside the requested root refuse `document.path-refused`.
 
@@ -82,6 +90,10 @@ Host support is stated only as strongly as the evidence: Codex project `.agents/
 
 This repository commits the seed it generates, `.agents/skills/corpus-discovery/SKILL.md`, as an ordinary Git file outside `{HARNESS_DIR}`: the read-side contract travels with the checkout, and because `writeIfAbsent` never overwrites, that committed copy is author-owned and survives re-scaffolding.
 
+### The fixed static decision router
+
+`.agents/skills/project-decision/SKILL.md` is the fixed read-side router for `{DECISIONS_DIR}`: zero CLI, never embeds mutable rules, and is never edited when rules grow. `seedProjectDecisionSkill` and `renderProjectDecisionSkill` in `packages/engine/src/application/scaffold.ts` write the static body (`mstar harness init --decisions` or `scaffoldHarness({ decisions: true })`); like the corpus-discovery seed it uses `writeIfAbsent`, so an existing file is never overwritten. The body resolves `{DECISIONS_DIR}` (`.mstarc` `decisions_dir` → `.agents/decisions/` → `docs/decisions/`), requires reading `principles.md`, `goals.md` and `autonomy.md` in order before choosing options, checks active `precedents/` matching the decision, and requires exact file-and-rule citations. `mstar lint --type repo-skills` treats `corpus-discovery` and `project-decision` as static built-in skills exempt from `sync_commit` while keeping structure, budget, link and AGENTS-index checks; `mstar audit health` advises `decisions.router-missing` when the router file is absent.
+
 ### README files are navigation
 
 README files in any corpus (including this one) are prose navigation only — no table in them is a registry, and no document owes a README row.
@@ -90,7 +102,8 @@ README files in any corpus (including this one) are prose navigation only — no
 
 - **Git is the only document authority.** Document bodies and their derivable metadata (path, title, kind, content hash) come from tracked files; no store row copies them.
 - **No document registry.** Discovery is a direct scan of the configured roots; there is no registration step, no catalog row, and no README row obligation.
-- **Disjoint ownership.** Methodology lives in knowledge, current state in specs, decision rationale in an ADR, and work-item state in collaboration. A page never assumes another layer's job.
+- **Disjoint ownership.** Methodology lives in knowledge, current state in specs, one-off decision rationale in an ADR, normative future rules in decisions, and work-item state in collaboration. A page never assumes another layer's job.
+- **Fixed static router.** The decision router skill retrieves `{DECISIONS_DIR}` and never embeds mutable rules; growing rules land in `{DECISIONS_DIR}/precedents/` or the core files, not in `.agents/skills/`.
 - **Latest-only specs.** A spec describes the present; no version suffix, date prefix, or history directory is created for it.
 - **One version authority.** Governed prose names the manifest that owns a version (`package.json#engines`, `bun.lock`, `Cargo.toml#rust-version`) instead of copying the value; the version-pin rule rejects a copy on all three surfaces, and only archived ADR history and an explicitly marked observed-environment record are exempt.
 - **Process local, results shared.** Tracked corpora and collaboration records are the cross-clone handoff; runs, evidence, plans, iterations and review trees stay local.
@@ -108,6 +121,7 @@ README files in any corpus (including this one) are prose navigation only — no
 - Document discovery: `listDocuments` / `getDocument` in `packages/engine/src/kernel/documents.ts`.
 - Seeded retrieval skill: `seedCorpusDiscoverySkill` and `CORPUS_DISCOVERY_SKILL` in `packages/engine/src/application/scaffold.ts`; its bounds, chain parity, rerun preservation and discovery exclusion are asserted in `packages/engine/test/path.test.ts`.
 - Repo-skills lint and root `AGENTS.md` index sync: `lintRepoSkills` (`mstar lint --type repo-skills`) in `packages/engine/src/domains/lint/repo-skills.ts` and `syncAgentsRepoSkillsIndex` (`mstar harness sync-agents [--project-dir <abs>] [--apply]`) in `packages/engine/src/application/scaffold.ts`.
+- Decisions corpus and fixed router: `resolveDecisionsDir` in `packages/engine/src/kernel/path.ts`; `lintDecisionsCorpus` (`mstar lint --type decisions`) in `packages/engine/src/domains/lint/decisions.ts`; `checkCompassHealth` (`mstar audit health`) in `packages/engine/src/domains/run/compass-health.ts`; `renderProjectDecisionSkill` / `seedProjectDecisionSkill` / `seedDecisionsCorpus` in `packages/engine/src/application/scaffold.ts`; `skill-draft promote --to` in `packages/engine/src/domains/skill-draft/promote.ts`; this repository's corpus is `docs/decisions/` (declared by `.mstarc` `decisions_dir=docs/decisions`).
 - Run ledgers and evidence: `{RUNS_DIR}/<run-id>/` and `{HARNESS_DIR}/evidence/` (see [store-authority.md](store-authority.md)).
 - Work items, repository milestones and the optional GitHub/Linear provider binding: the collaboration lane (see [collaboration-authority.md](collaboration-authority.md)).
 - ADR contract: `mstar-doc-corpus/references/adr.md`; this repository's tree and gate: `docs/adr/README.md`, with records filed under `docs/adr/{bucket}/{class}/`.
@@ -122,4 +136,6 @@ README files in any corpus (including this one) are prose navigation only — no
 - **Change to the one-scan rule or the `documentToken`** → update "Document discovery" here and `withStoreRead` in `packages/engine/src/application/collaboration-read.ts` in the same change.
 - **Change to the ADR bucket set or record contract** → update this table, `mstar-doc-corpus/references/adr.md` (the contract), `docs/adr/README.md` (this repository's tree and gate) and the seeded consumer copy `ADR_README` in `packages/engine/src/kernel/path.ts` together.
 - **Change to the version-pin rule, its exemption classes or the migration baseline** → update `mstar-doc-corpus/SKILL.md` and its `references/specs.md` / `references/adr.md`, the rule-profile table in `mstar-use-cli/references/checks-and-lints.md`, and the consumer contract in `docs/reusable-lint-workflow.md` together. `lint.specs.version-pin`, `lint.adr.version-pin` and `lint.markdown.version-pin` run inside the existing specs/ADR/markdown walks (`lintSpecsDoc`, `checkAdrRecord`, the `--type markdown` arm); `archived-adr` and `observed-environment` are the only exemption classes, and `scripts/version-pin-baseline.json` is the explicit legacy set, reported as `version-pin-migration` and never as a silent pass.
+- **Change to the decisions corpus, its filing tree or the fixed router** → update `{DECISIONS_DIR}` layout and resolution here, `mstar-doc-corpus/references/decisions.md`, `skills/mstar-conventions` path resolution and `docs/decisions/` in the same change.
+- **Change to `skill-draft promote` destinations** → update the filing tree here, `mstar-doc-corpus/references/decisions.md`, `mstar-use-cli/references/checks-and-lints.md` and `docs/runtime-reference.md` together.
 - **Change to the seeded retrieval skill's path, body, or taught fallback chains** → update "The seeded read-side retrieval skill", the seed in `packages/engine/src/application/scaffold.ts`, its tests, and the Discoverability step of `skills/mstar-knowledge` together.

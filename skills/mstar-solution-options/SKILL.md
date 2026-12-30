@@ -11,7 +11,7 @@ Lifecycle-independent (Layer 3 pure domain method). Standalone, task-selected: o
 
 ## Workflow
 
-1. State the problem once, then write the tiers it actually has (1–3, subject to Honest bounds) before asking. With `.agents/skills/{design-principles,project-goals}/SKILL.md`, attach the 4-field card (`P#`, `project-goals`, live probe vs assumption, flip condition) & `L0/L1` check (`mstar-prepare/references/empirical-research.md`).
+1. State the problem once, then write the tiers it actually has (1–3, subject to Honest bounds) before asking. With `project-decision` and `{DECISIONS_DIR}`, attach the 4-field card (`P#`, `goals.md`, live probe vs assumption, flip condition) & `L0/L1` check (`mstar-prepare/references/empirical-research.md`).
 2. Fill every tier's five fields; an inapplicable field is written `N/A — <reason>`.
 3. Write the recommendation on its own line, apart from the choice.
 4. With two or three meaningful tiers, ask the owner to choose a direction, never to approve a preselected tier.

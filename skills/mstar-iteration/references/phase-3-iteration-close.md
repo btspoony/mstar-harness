@@ -23,7 +23,7 @@
 ## 3.3 Roadmap and planboard
 1. 更新 compass `## Roadmap Position` 的 next iteration 内容、触发条件与 owner。
 2. `mstar planboard show` 后编辑 `{HARNESS_DIR}/planboard.md`：清 stale/missing；overdue 先捕获 issue 或删除；候选转捕获时在 `## Captured` 记 id 与排序理由。
-3. `.agents/skills/{design-principles,project-goals}/SKILL.md` 存在时运行只读 `mstar audit health` 与 `mstar audit drift --include-decisions`，将可执行的健康度/覆盖建议按需经 `mstar planboard add "<text>" --evidence <token>` 提报；重大架构决策或子系统目标变化时更新对应文件并 bump `sync_commit`（`mstar lint --type repo-skills` 校验）。
+3. `{DECISIONS_DIR}` 存在时运行只读 `mstar audit health` 与 `mstar audit drift --include-decisions`，将可执行的健康度/覆盖建议按需经 `mstar planboard add "<text>" --evidence <token>` 提报；重大架构决策或子系统目标变化时更新对应文件并 bump `sync_commit`（`mstar lint --type decisions` 校验）。
 ## 3.4 标记迭代完成
 1. compass frontmatter 写 `status: completed` 与 `end_date: YYYY-MM-DD`。
 2. 填 `## Quality Gate Summary`：每个 plan 的验证结论、激活时的 PM Acceptance、residual issue id/severity/owner/blocker-defer；无则 `N/A — none open`。
@@ -35,7 +35,7 @@
 - [ ] §3.2 specs/ADR 提升与 compound disposition 已记录
 - [ ] roadmap/planboard 已更新
 - [ ] frontmatter `completed` + `end_date`，摘要与 residual 披露完整
-在 delivery checkout 用已配置 Git 身份提交；缺失即 Blocked。`git add` 只包含本迭代 package、README、specs/ADR 与实际更新的 compass skills（若有）。
+在 delivery checkout 用已配置 Git 身份提交；缺失即 Blocked。`git add` 只包含本迭代 package、README、specs/ADR 与实际更新的决策语料（若有）。
 - **有 tracked delta**：按 owner group 分组提交；每组按 `references/pr-stack.md`「Sizing」「Opening」量测、build/final-tree 检查并写 `PR stack`，再开 close-delta layer PR。首个 close PR 以 target 为 base，后续以 live predecessor 为 base；只允许 docs/specs/knowledge/ADR 等 close 产物，产品/测试变化即 STOP。
 - **无 tracked delta**：封存 checklist；不建 successor、不 push、不开 PR。
 - close-delta 仍须逐 PR 过 merge-ready、thread gate 与 merge authorization；merge 后执行 `mstar run land --run <id> --track <close-track>`。

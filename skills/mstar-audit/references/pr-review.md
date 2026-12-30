@@ -210,7 +210,7 @@ Anchored row-for-row by `packages/engine/test/prreview.test.ts` (includes histor
 
 ## Originating spec discovery
 
-- Check PR body / commit issue refs (`#123`, `Closes`, `Fixes`), caller-supplied spec path, `{SPECS_DIR}`, `docs/specs`, ADRs, `.agents/skills/{design-principles,project-goals}/SKILL.md` / `PRODUCT.md`, roadmap.
+- Check PR body / commit issue refs (`#123`, `Closes`, `Fixes`), caller-supplied spec path, `{SPECS_DIR}`, `docs/specs`, ADRs, `project-decision` / `{DECISIONS_DIR}` / `PRODUCT.md`, roadmap.
 - None → ask once; still none → note "no spec available", score nothing, never invent requirements.
 
 ## Linked-issue hygiene

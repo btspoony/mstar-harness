@@ -1,6 +1,6 @@
 ---
 name: mstar-conventions
-description: harness 路径约定：`{HARNESS_DIR}`/`{PLAN_DIR}`/`{SDD_DIR}`/`{ASSIGNMENT_DIR}`/`{ITERATION_DIR}`/`{RUNS_DIR}`/`{NOTES_DIR}`/`{KNOWLEDGE_DIR}`/`{SPECS_DIR}`/`{ADR_DIR}`/`{REVIEW_DIR}` 等符号的发现与初始化、三层记忆架构、docs 与 harness 子树边界、Spec 分支模型。读写 `.mstar/` 或开 plan 前必读。
+description: harness 路径约定：`{HARNESS_DIR}`/`{PLAN_DIR}`/`{SDD_DIR}`/`{ASSIGNMENT_DIR}`/`{ITERATION_DIR}`/`{RUNS_DIR}`/`{NOTES_DIR}`/`{KNOWLEDGE_DIR}`/`{SPECS_DIR}`/`{ADR_DIR}`/`{DECISIONS_DIR}`/`{REVIEW_DIR}` 等符号的发现与初始化、三层记忆架构、docs 与 harness 子树边界、Spec 分支模型。读写 `.mstar/` 或开 plan 前必读。
 ---
 
 ## Load order（必读顺序）
@@ -9,7 +9,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load for harness/corpus path
 
 ## Workflow
 
-解析路径符号（`mstar harness paths`）→ 需要初始化时运行 **`mstar harness init` + `mstar store upgrade --operator <name>`** → 按 gitignore / AGENTS 分层落盘 → 多 Plan 同 Spec 记录 run ledger branch anchors → 主 plan 写入 `{PLAN_DIR}`。协作库未初始化时 issue 写拒 `collaboration.not-initialized`：先建协作库再重试；run ledger 与验证/审查门禁照常。
+解析路径符号（`mstar harness paths`）→ 初始化 **`mstar harness init` + `mstar store upgrade --operator <name>`** → 按 gitignore / AGENTS 分层落盘 → 多 Plan 同 Spec 记录 run ledger branch anchors → 主 plan 写入 `{PLAN_DIR}`。协作库未初始化时 issue 写拒 `collaboration.not-initialized`：先建库再重试；run ledger 与验证/审查门禁照常。
 
 ## 路径符号（SSOT）
 
@@ -20,29 +20,30 @@ Lifecycle-independent (Layer 3 pure domain method). Load for harness/corpus path
 | `{HARNESS_DIR}` | `<git main worktree root>/.mstar/`（固定 Git 根 → `references/path-resolution.md`） |
 | `{PLAN_DIR}` | `{HARNESS_DIR}/plans/` |
 | `{SDD_DIR}` | `{HARNESS_DIR}/sdd/<plan-id>/` |
-| `{ASSIGNMENT_DIR}` | plan → `{SDD_DIR}/assignments/`；iteration → `{ITERATION_DIR}/<id>/assignments/`；run → `{RUNS_DIR}/<id>/assignments/`（precedence plan → iteration → run → `references/path-resolution.md`） |
+| `{ASSIGNMENT_DIR}` | plan → `{SDD_DIR}/assignments/`；iteration → `{ITERATION_DIR}/<id>/assignments/`；run → `{RUNS_DIR}/<id>/assignments/`（precedence → `references/path-resolution.md`） |
 | `{HARNESS_DIR}/assignments/` | read-only fourth Assignment source |
 | `{ITERATION_DIR}` | `{HARNESS_DIR}/iterations/` |
 | `{RUNS_DIR}` | `{HARNESS_DIR}/runs/`（`.mstarc` `runs_dir` 可覆盖；`<id>/` 下为 `ledger.json`、`ledger.md` 与短时 `merge.lock`） |
 | `{KNOWLEDGE_DIR}` | `.agents/knowledge/`（声明/候选链见下） |
 | `{SPECS_DIR}` | `.agents/specs/`（声明/候选链见下） |
 | `{ADR_DIR}` | `.agents/adr/`（声明/候选链见下） |
-| `{NOTES_DIR}` | `{HARNESS_DIR}/notes/`（`.mstarc` `notes_dir`；gitignored，无 DB/schema/gate） |
+| `{DECISIONS_DIR}` | `.agents/decisions/`（声明/候选链见下） |
+| `{NOTES_DIR}` | `{HARNESS_DIR}/notes/`（`.mstarc` `notes_dir`；gitignored） |
 | `{REVIEW_DIR}` | `{HARNESS_DIR}/reviews/` |
-| `{HARNESS_DIR}/evidence/` | 验证证据根（`mstar verify --run <id>` 写 `<run-id>/` 子目录；gitignored） |
-| `{HARNESS_DIR}/planboard.md` | 短期指针板；`mstar planboard show` 读取/检查，`add` / `done` / `prune` 维护；gitignored、无 gate |
+| `{HARNESS_DIR}/evidence/` | 验证证据根（`mstar verify --run <id>` 写 `<run-id>/`；gitignored） |
+| `{HARNESS_DIR}/planboard.md` | 短期指针板；`mstar planboard show|add|done|prune` 维护；gitignored、无 gate |
 
-> **Engine check:** `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveRunsDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveNotesDir` / `resolveReviewDir` / `mstar harness paths [path]`. On `fail`, fix & re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveRunsDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveDecisionsDir` / `resolveNotesDir` / `resolveReviewDir` / `mstar harness paths [path]`. On `fail`, fix & re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ### `{HARNESS_DIR}` / `.mstarc` / corpus 解析
 
-`{HARNESS_DIR}` 固定 Git 根、`harness_dir`（解析后忽略）、`MSTAR_HARNESS_DIR`、legacy 候选与 `.mstarc` 键（含 `runs_dir`）、`enforcement` → **`references/path-resolution.md`**（owners：`resolveHarnessDir`、`resolveFixedHarnessDir`、各 `resolve*Dir`、`resolveRepoEnforcement`）。`{SPECS_DIR}` 链：`.mstarc specs_dir` 权威 → `.agents/specs` → `docs/specs` → 根 `specs`（空目录视为不存在，全缺创建 `.agents/specs`）；`{KNOWLEDGE_DIR}` / `{ADR_DIR}` 声明权威与非空候选链同见该文。
+`{HARNESS_DIR}` 固定 Git 根、`harness_dir`（解析后忽略）、`MSTAR_HARNESS_DIR`、legacy 候选与 `.mstarc` 键（含 `runs_dir`）、`enforcement` → **`references/path-resolution.md`**（owners：`resolveHarnessDir`、`resolveFixedHarnessDir`、各 `resolve*Dir`、`resolveRepoEnforcement`）。`{SPECS_DIR}` 链：`.mstarc specs_dir` 权威 → `.agents/specs` → `docs/specs` → 根 `specs`（空目录视为不存在，全缺创建 `.agents/specs`）；`{KNOWLEDGE_DIR}` / `{ADR_DIR}` / `{DECISIONS_DIR}` 声明权威与非空候选链同见该文。
 
-> **Engine check:** `resolveSpecsDir` / `resolveKnowledgeDir` / `resolveAdrDir` / `mstar harness paths`. On `fail`, fix & re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** `resolveSpecsDir` / `resolveKnowledgeDir` / `resolveAdrDir` / `resolveDecisionsDir` / `mstar harness paths`. On `fail`, fix & re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## 内容边界（摘要）
 
-人类文档在 `docs/`；knowledge/specs/ADR 义务 → **`mstar-doc-corpus` § The three layers**；过程产物分界 → **`mstar-artifacts/references/knowledge-and-designs.md`**；落盘表 → **`references/artifact-storage-paths.md`**。README 与目录索引不是登记面：identity/kind/lifecycle 由路径与 frontmatter 派生，`listDocuments` / `getDocument` 直接发现。
+人类文档在 `docs/`；knowledge/specs/ADR/decisions 义务 → **`mstar-doc-corpus` § The four layers**；过程产物分界 → **`mstar-artifacts/references/knowledge-and-designs.md`**；落盘表 → **`references/artifact-storage-paths.md`**。README 与目录索引不是登记面：identity/kind/lifecycle 由路径与 frontmatter 派生，`listDocuments` / `getDocument` 直接发现。
 
 ### 三层记忆架构
 
@@ -50,17 +51,17 @@ Lifecycle-independent (Layer 3 pure domain method). Load for harness/corpus path
 2. **`{NOTES_DIR}/YYYY-MM-DD/<slug>.md`（长期按天笔记）**：按天归档的决策与上下文笔记；gitignored、create-only、无 DB/gate。
 3. **`collaboration.db`（结构化协作库）**：Issues / Milestones 与 GitHub/Linear binding 权威，支持 issue-sync；user-level `~/.mstar/repos/<host>/<owner>/<repo>/collaboration.db`（`local`/`mirror` 本地库，`remote` bound provider 为远端权威、本地仅 cache）。
 
-三层记忆均不随 `git clone` 迁移，也不替代 tracked 语料：跨 clone 须共享的结论写 `{KNOWLEDGE_DIR}` / `{SPECS_DIR}` / `{ADR_DIR}`；执行进度归 `{RUNS_DIR}` 的 run ledger，不属于三层记忆。
+三层记忆均不随 `git clone` 迁移，也不替代 tracked 语料：跨 clone 须共享的结论写 `{KNOWLEDGE_DIR}` / `{SPECS_DIR}` / `{ADR_DIR}` / `{DECISIONS_DIR}`；执行进度归 `{RUNS_DIR}` 的 run ledger，不属于三层记忆。
 
 ## 权威 lane 分界与跨 clone
 
-权威 lane：Git documents（knowledge/specs/ADR）、collaboration/provider work items（issues/milestones 与 GitHub/Linear binding）、三层记忆本地层、file-native run ledger（`{RUNS_DIR}/<id>/ledger.json`）。字段 → **`mstar-artifacts`**；`collaboration.not-initialized` bootstrap → **`mstar-use-cli/references/status-and-registers.md`**；issue 语义 → **`mstar-collaboration`**。tracked 正文随 Git 在新 clone 直接发现；run ledger、`planboard.md`、notes 与本地 `collaboration.db` 不随 clone 传递。
+权威 lane：Git documents（knowledge/specs/ADR/decisions）、collaboration/provider work items（issues/milestones 与 GitHub/Linear binding）、三层记忆本地层、file-native run ledger（`{RUNS_DIR}/<id>/ledger.json`）。字段 → **`mstar-artifacts`**；`collaboration.not-initialized` bootstrap → **`mstar-use-cli/references/status-and-registers.md`**；issue 语义 → **`mstar-collaboration`**。tracked 正文随 Git 在新 clone 直接发现；run ledger、`planboard.md`、notes 与本地 `collaboration.db` 不随 clone 传递。
 
 ## 初始化 Plan 目录
 
-1. **Bootstrap 唯一路径 = `mstar harness init` + `mstar store upgrade --operator <name>`**：`mstar harness init` 建目录、tracked 语料、`.mstarc` 与 `.agents/AGENTS.md`；`mstar store upgrade` 建立/推进 ACTIVE collaboration lane，不建执行态数据库。
+1. **Bootstrap 唯一路径 = `mstar harness init` + `mstar store upgrade --operator <name>`**：前者建目录、tracked 语料、`.mstarc` 与 `.agents/AGENTS.md`；后者建立/推进 ACTIVE collaboration lane，不建执行态数据库。
 2. `{SDD_DIR}` 由 `mstar-sdd` 流程直接创建；`{RUNS_DIR}/<id>/` 由 `mstar run init` 创建，`{HARNESS_DIR}/evidence/` 子树由 `mstar verify` 写入。
-3. gitignore / AGENTS 分层 → **`references/git-tracking-and-gitignore.md`** + **`references/harness-bootstrap-and-agents-layering.md`**；协作库缺失拒 `collaboration.not-initialized` 时先补齐再重试。
+3. gitignore / AGENTS 分层 → **`references/git-tracking-and-gitignore.md`** + **`references/harness-bootstrap-and-agents-layering.md`**；协作库缺失时先补齐再重试。
 
 初始化、幂等与 handoff → **`references/harness-bootstrap-and-agents-layering.md`**。
 
@@ -91,7 +92,7 @@ plan 行状态 `Todo` | `InProgress` | `InReview` | `Blocked` | `Done`（`Done` 
 
 ## 未启用 Plan 时
 
-无 harness 根时不建 plan 目录，进度走对话与 Completion Report；需持久 run 先 `mstar harness init`，需 issue 协作再 `mstar store upgrade --operator <name>`。验证/审查门禁照常适用。
+无 harness 根时不建 plan 目录，进度走对话与 Completion Report；需持久 run 先 `mstar harness init`，需 issue 协作再 `mstar store upgrade --operator <name>`。门禁照常。
 
 ## 实现角色最小阅读
 
@@ -99,7 +100,7 @@ plan 行状态 `Todo` | `InProgress` | `InReview` | `Blocked` | `Done`（`Done` 
 
 ## Evidence
 
-`mstar harness paths` 与符号表一致；`mstar status snapshot` 与 `mstar run status --run <id>` 返回文件原生 run ledger 摘要；plan 落 `{PLAN_DIR}`；tracked 正文经 `listDocuments`/`getDocument` 一致发现；gitignore/AGENTS 符合 references。
+`mstar harness paths` 与符号表一致；`mstar status snapshot` / `mstar run status --run <id>` 返回 run ledger 摘要；plan 落 `{PLAN_DIR}`；tracked 正文经 `listDocuments`/`getDocument` 发现；gitignore/AGENTS 符合 references。
 
 ## References
 

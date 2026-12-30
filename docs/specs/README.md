@@ -4,13 +4,14 @@
 
 This corpus describes the **present state** of the Morning Star harness monorepo: its architecture layers, boundaries, contracts, data flow, and current paths and commands. It answers "how does the system work today", never "why this option won among alternatives" (an ADR answers that) and never "what we learned doing it" (knowledge answers that). Every page states the code as it exists and is updated in place when the described surface changes.
 
-The repository separates long-lived writing into three layers by purpose:
+The repository separates long-lived writing into four layers by purpose:
 
 | Layer | Location | Holds |
 | --- | --- | --- |
 | Knowledge | `docs/knowledge/` | Agent engineering experience and methodology — reusable patterns, lessons, how-to. Not a description of current state. |
 | Specs | `docs/specs/` (this corpus) | Accurate description of the project's current state: architecture, boundaries, contracts, data flow, current paths and commands. Latest-only. |
 | Change history | `docs/adr/` | Architecture decision records — decisions made among real alternatives, their rationale and consequences. Filed by fate (`proposed/`, `implemented/`, `rejected/`, `archived/`) and domain class. |
+| Decisions | `docs/decisions/` | Normative future tie-breakers (`principles.md`), subsystem goals (`goals.md`), `L0`/`L1` autonomy (`autonomy.md`) and incremental boundary precedents (`precedents/`), read through the fixed `.agents/skills/project-decision/SKILL.md` router. |
 
 ## Current state
 
@@ -19,7 +20,7 @@ The corpus currently carries nine architecture pages and three tooling pages:
 - [`architecture/overview.md`](architecture/overview.md) — system layers and data flow: repo layout, engine, commands, CLI/MCP tool profiles, setup Git hooks, host plugins, skills/agents and skill tiers; where authority lives.
 - [`architecture/store-authority.md`](architecture/store-authority.md) — file-native run authority: `{RUNS_DIR}` ledgers, lock and ownership rules, landing proof, planboard and evidence homes, host write-gate authority route, and the retained collaboration store boundary.
 - [`architecture/collaboration-authority.md`](architecture/collaboration-authority.md) — the repository's user-level collaboration authority: identity and mode, staged/active lifecycle, binding and adoption, read completeness and gate evidence, the read-only remote observation cache and lightweight GitHub/Linear issue sync, the local issue batch, receipts, backup/restore.
-- [`architecture/document-corpus.md`](architecture/document-corpus.md) — the tracked document corpora and their boundaries: knowledge vs specs vs adr, process artifacts, path resolution chains, git tracking policy, and direct document discovery.
+- [`architecture/document-corpus.md`](architecture/document-corpus.md) — the tracked document corpora and their boundaries: knowledge, specs, adr and decisions, the four-question filing tree, the fixed static decision router, process artifacts, path resolution chains, git tracking policy, and direct document discovery.
 - [`architecture/agent-navigation.md`](architecture/agent-navigation.md) — the shared CLI/MCP command envelope: top-level `next[]`, failure facts, unexpected-error classification, operation replay, full-surface outcome classification, executable recovery, and the ceremony-free run/planboard shape.
 - [`architecture/refusal-recovery.md`](architecture/refusal-recovery.md) — the covered refusal recovery registry: discriminated producing contexts, cause markers, admissible lifecycle transitions, argv and typed terminal actions, the generated code-by-state matrix, and the fail-closed coverage gates.
 - [`architecture/command-risk-tiers.md`](architecture/command-risk-tiers.md) — operational-risk tiers for canonical commands: ceremony-free reads, reversible-local-write receipts, elevated gate metadata, `view.serve` service classification, selector proof obligations, and gate-registry checker behavior.
@@ -33,7 +34,7 @@ Every page follows the same sections in order — `Scope`, `Current state`, `Inv
 
 ## Invariants
 
-- **Disjoint layers.** An experience writeup belongs in `docs/knowledge/`, a snapshot of how the system currently works belongs here, and "we chose X over Y and why" belongs in `docs/adr/` (contract: `skills/mstar-doc-corpus/references/adr.md`; this repository's tree and gate: `docs/adr/README.md`).
+- **Disjoint layers.** An experience writeup belongs in `docs/knowledge/`, a snapshot of how the system currently works belongs here, "we chose X over Y and why" belongs in `docs/adr/` (contract: `skills/mstar-doc-corpus/references/adr.md`; this repository's tree and gate: `docs/adr/README.md`), and normative future tie-breakers, goals, autonomy and boundary precedents belong in `docs/decisions/` (contract: `skills/mstar-doc-corpus/references/decisions.md`, read through the fixed `project-decision` router).
 - **Updated in place, no version suffixes.** A spec describes the latest state. Its history lives in Git and, where a change encodes a decision, in an ADR — never in a sibling `-v2` file.
 - **Decisions outlive plans → ADR.** A decision whose rationale must survive the plan or PR that produced it goes to `docs/adr/`, not into these pages; a spec states the resulting current behavior and may link the ADR.
 - **No plan text.** These pages contain no acceptance criteria, local plan/iteration identifiers, merge references, or harness-internal process paths.

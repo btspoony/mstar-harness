@@ -31,6 +31,7 @@ runs_dir=process/runs
 knowledge_dir=knowledge
 specs_dir=specs/custom
 adr_dir=docs/adr
+decisions_dir=docs/decisions
 notes_dir=notes
 review_dir=process/reviews
 enforcement=hard
@@ -42,7 +43,7 @@ process=auto
 
 - `#`/`;` 注释；`[section]` 头；`key=value`（去空白）。读取 `[config]` 与 `[language]`，未知键忽略。
 - `[language]`：`tracked`（默认 `en`）约束 tracked 产物（代码、注释、commit、PR、`docs/`/`specs/`/`adr/`/`knowledge/`）；`process` 约束 `{HARNESS_DIR}/**`（`notes/`/`evidence/`/`plans/`/`iterations/`/`sdd/`/`reviews/`/`runs/`），优先级：CLI `--lang` > `MSTAR_PROCESS_LANG` > `{HARNESS_DIR}/config.ini` > `~/.mstar/config.ini` > `.mstarc [language].process` > `auto`（Owner 语言）。机器键、枚举、路径、命令保持 ASCII。
-- 目录键：`plan_dir`/`sdd_dir`（`<plan-id>` 仍追加）/`iteration_dir`/`runs_dir`（默认 `{HARNESS_DIR}/runs/`）/`knowledge_dir`（权威）/`specs_dir`（权威）/`adr_dir`（权威）/`notes_dir`（默认 `{HARNESS_DIR}/notes/`，须 Git-ignored，否则 `mstar harness paths --check` 拒）/`review_dir`。相对 `.mstarc` 或绝对路径，可未建。
+- 目录键：`plan_dir`/`sdd_dir`（`<plan-id>` 仍追加）/`iteration_dir`/`runs_dir`（默认 `{HARNESS_DIR}/runs/`）/`knowledge_dir`（权威）/`specs_dir`（权威）/`adr_dir`（权威）/`decisions_dir`（权威）/`notes_dir`（默认 `{HARNESS_DIR}/notes/`，须 Git-ignored，否则 `mstar harness paths --check` 拒）/`review_dir`。相对 `.mstarc` 或绝对路径，可未建。
 - `enforcement=hard|soft`：优先级：显式 Config > Assignment `enforcement: hard` > `.mstarc` > compass frontmatter > warn-only。
 - 解析器从 harness 目录与仓库根向上找最近配置：`.mstarc` 仅定子目录布局，不移根；`opts.harnessDir` / `--harness` 由 transport 对照 Git 根校验。
 
@@ -57,9 +58,10 @@ process=auto
 
 **创建默认**：全部缺失或皆空 → 创建并使用 `<repo-root>/.agents/specs/`（`create: false` 时只返回不创建）。**禁止**在 greenfield init 时创建裸仓库根 `specs/`。
 
-## Knowledge and ADR directories
+## Knowledge, ADR and decisions directories
 
 - `{KNOWLEDGE_DIR}`：`.mstarc` `knowledge_dir`（权威）→ `<repo-root>/.agents/knowledge/`（默认）→ 回退创建 `<repo-root>/.agents/knowledge/`（`resolveKnowledgeDir` 默认创建，`{ create: false }` 关闭）。
 - `{ADR_DIR}`：`.mstarc` `adr_dir`（权威）→ `<repo-root>/.agents/adr/`（默认）→ `<repo-root>/docs/adr/` → 回退创建 `<repo-root>/.agents/adr/`（`resolveAdrDir`）。
+- `{DECISIONS_DIR}`：`.mstarc` `decisions_dir`（权威）→ `<repo-root>/.agents/decisions/`（默认）→ `<repo-root>/docs/decisions/` → 回退创建 `<repo-root>/.agents/decisions/`（`resolveDecisionsDir`）。
 
-`{HARNESS_DIR}/<kind>/` 不是语料源；语料只落 `.agents/specs`（或声明键）、`.agents/knowledge` 与 `.agents/adr` 等解析目录。`.agents/` 默认在 `{HARNESS_DIR}` 外，`.mstar/` gitignored 时仍可 tracked。`<repo-root>` 取调用方 `opts.repoRoot`（未指定时取 harness 父目录）。
+`{HARNESS_DIR}/<kind>/` 不是语料源；语料只落 `.agents/specs`（或声明键）、`.agents/knowledge`、`.agents/adr` 与 `.agents/decisions` 等解析目录。`.agents/` 默认在 `{HARNESS_DIR}` 外，`.mstar/` gitignored 时仍可 tracked。`<repo-root>` 取调用方 `opts.repoRoot`（未指定时取 harness 父目录）。
