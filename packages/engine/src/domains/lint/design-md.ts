@@ -673,13 +673,34 @@ const SEMANTIC_TEXT_ROLES = ["text-primary", "text-secondary", "text-muted"] as 
 const SEMANTIC_STATUS_ROLES = ["success", "warning", "danger"] as const;
 
 export const CSS_DARK_SELECTOR_RE = /\[data-ms-theme\s*=\s*["']?dark["']?\]|\.dark(?![a-zA-Z0-9_-])/;
-export const CSS_ROOT_SELECTOR_RE = /^(?::root|html)$/;
+export const CSS_ROOT_SELECTOR_RE = /^(?::root|html|\*)$/;
 export const CSS_LIGHT_SELECTOR_RE = /^\[data-ms-theme\s*=\s*["']?light["']?\]$/;
 export const CSS_SHEET_BLOCK_RE = /([^{}]+)\{([^{}]*)\}/g;
 export const CSS_DECLARATION_RE = /(?:^|[;{\s"'`])(--[a-z0-9-]+)\s*:\s*([^;{}]*)/g;
 
 export type StylesheetThemeKind = "root" | "light" | "dark";
-export type StylesheetDeclaration = { name: string; value: string; kind: StylesheetThemeKind; order: number };
+export type StylesheetSpecificity = readonly [number, number, number];
+export type StylesheetDeclaration = { name: string; value: string; kind: StylesheetThemeKind; order: number; specificity: StylesheetSpecificity };
+
+function selectorSpecificity(selector: string): StylesheetSpecificity {
+  const ids = (selector.match(/#[\w-]+/g) ?? []).length;
+  const classes = (selector.match(/\.[\w-]+/g) ?? []).length +
+    (selector.match(/\[[^\]]+\]/g) ?? []).length +
+    (selector.match(/(?<!:):[a-z-]+(?!:)/gi) ?? []).length;
+  const stripped = selector
+    .replace(/\[[^\]]+\]/g, " ")
+    .replace(/#[\w-]+|\.[\w-]+/g, " ")
+    .replace(/::?[a-z-]+(?:\([^)]*\))?/gi, " ");
+  const types = (stripped.match(/\b[a-z][\w-]*\b/gi) ?? []).length;
+  return [ids, classes, types];
+}
+
+function compareSpecificity(a: StylesheetSpecificity, b: StylesheetSpecificity): number {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i]! !== b[i]!) return a[i]! - b[i]!;
+  }
+  return 0;
+}
 export type StylesheetThemeDeclarations = {
   root: Map<string, string>;
   light: Map<string, string>;
@@ -701,22 +722,22 @@ export function parseStylesheetThemeDeclarations(css: string): StylesheetThemeDe
     const prefix = block[1]!;
     const statementCut = prefix.lastIndexOf(";");
     const selector = (statementCut >= 0 ? prefix.slice(statementCut + 1) : prefix).trim();
-    const kinds: StylesheetThemeKind[] = [];
+    const selectors: { kind: StylesheetThemeKind; specificity: StylesheetSpecificity }[] = [];
     for (const part of selector.split(",")) {
       const trimmed = part.trim();
-      if (CSS_ROOT_SELECTOR_RE.test(trimmed)) kinds.push("root");
-      else if (CSS_LIGHT_SELECTOR_RE.test(trimmed)) kinds.push("light");
-      else if (CSS_DARK_SELECTOR_RE.test(trimmed)) kinds.push("dark");
+      if (CSS_ROOT_SELECTOR_RE.test(trimmed)) selectors.push({ kind: "root", specificity: selectorSpecificity(trimmed) });
+      else if (CSS_LIGHT_SELECTOR_RE.test(trimmed)) selectors.push({ kind: "light", specificity: selectorSpecificity(trimmed) });
+      else if (CSS_DARK_SELECTOR_RE.test(trimmed)) selectors.push({ kind: "dark", specificity: selectorSpecificity(trimmed) });
     }
-    if (kinds.length === 0) continue;
-    if (kinds.includes("dark")) hasDarkBlock = true;
+    if (selectors.length === 0) continue;
+    if (selectors.some((entry) => entry.kind === "dark")) hasDarkBlock = true;
     for (const decl of block[2]!.matchAll(CSS_DECLARATION_RE)) {
       const name = decl[1]!.slice(2);
       const value = decl[2]!.trim();
       if (value === "") continue;
       if (new RegExp(`var\\s*\\(\\s*--${name}(?=[\\s,)])`).test(value)) continue;
-      for (const kind of kinds) {
-        declarations.push({ name, value, kind, order: order++ });
+      for (const { kind, specificity } of selectors) {
+        declarations.push({ name, value, kind, order: order++, specificity });
         if (kind === "root") root.set(name, value);
         else if (kind === "light") light.set(name, value);
         else dark.set(name, value);
@@ -731,11 +752,15 @@ export function effectiveStylesheetValues(
   sheet: StylesheetThemeDeclarations,
   theme: "light" | "dark",
 ): Map<string, string> {
-  const out = new Map<string, string>();
+  const best = new Map<string, { value: string; specificity: StylesheetSpecificity }>();
   for (const decl of sheet.declarations) {
-    if (decl.kind === "root" || decl.kind === theme) out.set(decl.name, decl.value);
+    if (decl.kind !== "root" && decl.kind !== theme) continue;
+    const prior = best.get(decl.name);
+    if (prior === undefined || compareSpecificity(decl.specificity, prior.specificity) >= 0) {
+      best.set(decl.name, { value: decl.value, specificity: decl.specificity });
+    }
   }
-  return out;
+  return new Map([...best].map(([name, entry]) => [name, entry.value]));
 }
 
 /** see skills/mstar-design-md/SKILL.md - resolve a CSS custom property through `var(--alias)` chains with cycle protection. */

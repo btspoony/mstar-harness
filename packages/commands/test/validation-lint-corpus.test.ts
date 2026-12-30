@@ -1018,6 +1018,27 @@ describe("lint --type knowledge", () => {
       expect(lintCodes(changedCompound)).toContain("compound.reference-missing");
     });
   });
+
+  test("diff-base strict escalates repeated references when any occurrence is on a changed line", async () => {
+    const gitArgs = ["-c", "user.email=test@example.com", "-c", "user.name=Test", "-c", "commit.gpgsign=false"];
+    const baseDoc = KNOWLEDGE_DOC.replace("# Doc", "# Doc\n\nSeed `src/missing.ts`.");
+    await withRepo({
+      "src/present.ts": "export const present = true;\n",
+      "docs/knowledge/conventions/repeat.md": baseDoc,
+    }, async (dir) => {
+      writeFileSync(join(dir, "docs/knowledge/conventions/repeat.md"), `${baseDoc}\nRepeat \`src/missing.ts\`.\n`);
+      execFileSync("git", [...gitArgs, "add", "-A"], { cwd: dir, stdio: "ignore" });
+      execFileSync("git", [...gitArgs, "commit", "-q", "-m", "repeat stale path on changed line"], { cwd: dir, stdio: "ignore" });
+
+      const knowledge = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge", diffBase: "HEAD~1" });
+      expect(knowledge.status).toBe("refused");
+      expect(lintCodes(knowledge)).toContain("compound.reference-missing");
+
+      const compound = await runLintInRepo(dir, { target: "docs/knowledge/conventions/repeat.md", type: "compound", diffBase: "HEAD~1" });
+      expect(compound.status).toBe("refused");
+      expect(lintCodes(compound)).toContain("compound.reference-missing");
+    });
+  });
 });
 
 describe("lint on a connection that declared no workspace", () => {

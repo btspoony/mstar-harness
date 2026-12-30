@@ -388,7 +388,7 @@ export function validateSchemaFields(doc: Record<string, unknown>): ValidationRe
 // ---------------------------------------------------------------------------
 
 /** Result of `referenceExists`: gate verdict + number of refs verified. */
-export type ReferenceViolation = ValidationResult & { line?: number; ref?: string; explicitRepoPath?: boolean };
+export type ReferenceViolation = ValidationResult & { line?: number; lines?: number[]; ref?: string; explicitRepoPath?: boolean };
 export type ReferenceCheckResult = GateResult & { checked: number; violations: ReferenceViolation[] };
 
 /** see skills/mstar-knowledge/SKILL.md - Known source/doc/config file extensions — a backticked token ending in
@@ -437,12 +437,12 @@ const MAX_WALK_FILES = 5000;
 export function referenceExists(repoRoot: string, docText: string): ReferenceCheckResult {
   const violations: ReferenceViolation[] = [];
   let checked = 0;
-  const seen = new Set<string>();
+  const byRef = new Map<string, { ref: string; isSymbol: boolean; module?: string; lines: number[] }>();
 
  // see skills/mstar-knowledge/SKILL.md - Collect every distinct backticked ref first, then resolve the distinct
  // module names with ONE bounded walk (O(files) once, not per module).
   const moduleNames = new Set<string>();
-  const refs: { ref: string; isSymbol: boolean; module?: string; line: number }[] = [];
+  const refs: { ref: string; isSymbol: boolean; module?: string; lines: number[] }[] = [];
   let lineCursor = 0;
   let lineNumber = 1;
   const lineAt = (index: number): number => {
@@ -455,8 +455,12 @@ export function referenceExists(repoRoot: string, docText: string): ReferenceChe
   for (const match of docText.matchAll(/`([^`\n]+)`/g)) {
     const ref = match[1].trim();
     const line = lineAt(match.index ?? 0);
-    if (ref === "" || seen.has(ref)) continue;
-    seen.add(ref);
+    if (ref === "") continue;
+    const prior = byRef.get(ref);
+    if (prior !== undefined) {
+      prior.lines.push(line);
+      continue;
+    }
     if (
       SCHEME_RE.test(ref) ||
       ref.startsWith("{") ||
@@ -471,11 +475,15 @@ export function referenceExists(repoRoot: string, docText: string): ReferenceChe
     if (ref.includes("/") || REF_EXT_RE.test(ref)) {
  // see skills/mstar-knowledge/SKILL.md - Path-shaped refs first (`core.ts` is a file path, not a
  // `module.symbol` ref — same precedence as the pre-single-walk code).
-      refs.push({ ref, isSymbol: false, line });
+      const entry = { ref, isSymbol: false, lines: [line] };
+      byRef.set(ref, entry);
+      refs.push(entry);
     } else if (SYMBOL_REF_RE.test(ref)) {
       const module = ref.split(".")[0];
       moduleNames.add(module);
-      refs.push({ ref, isSymbol: true, module, line });
+      const entry = { ref, isSymbol: true, module, lines: [line] };
+      byRef.set(ref, entry);
+      refs.push(entry);
     }
   }
 
@@ -503,7 +511,7 @@ export function referenceExists(repoRoot: string, docText: string): ReferenceChe
     }
   }
 
-  for (const { ref, isSymbol, module, line } of refs) {
+  for (const { ref, isSymbol, module, lines } of refs) {
     if (!isSymbol || module === undefined) {
       const candidate = ref.replace(LINE_SUFFIX_RE, "").replace(ANCHOR_RE, "");
       if (existsSync(resolve(repoRoot, candidate))) {
@@ -516,7 +524,8 @@ export function referenceExists(repoRoot: string, docText: string): ReferenceChe
             `referenced path \`${ref}\` does not exist under ${repoRoot} (Maintain Phase 2: referenced code still exists?)`,
             "update the doc to reference an existing path, or delete the stale reference",
           ),
-          line,
+          line: lines[0]!,
+          lines,
           ref,
           explicitRepoPath: isExplicitRepoPath(ref),
         });
@@ -531,7 +540,8 @@ export function referenceExists(repoRoot: string, docText: string): ReferenceChe
           `symbol ref \`${ref}\` \u2014 heuristic: no ${module}.ts|tsx|js|jsx|mjs|cjs module file found under ${repoRoot} (Maintain Phase 2)`,
           "verify the module file exists, or update the reference",
         ),
-        line,
+        line: lines[0]!,
+        lines,
         ref,
         explicitRepoPath: false,
       });

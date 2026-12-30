@@ -787,5 +787,11 @@ describe("semantic role token completeness and contrast", () => {
     const rootThenDark = ':root { --ms-bg-surface: #ffffff; --ms-text-primary: #111111; }\n[data-ms-theme="dark"] { --ms-bg-surface: #000000; --ms-text-primary: #000000; }\n';
     const darkWins = checkDesignContrast(SEMANTIC_FM, undefined, undefined, rootThenDark);
     expect(darkWins.measurements.some((m) => m.theme === "dark" && m.foreground === "text-primary" && m.foregroundValue === "#000000" && m.backgroundValue === "#000000" && !m.ok)).toBe(true);
+
+    for (const lowSpecificity of ["html", "*"]) {
+      const darkThenLow = `[data-ms-theme="dark"] { --ms-bg-surface: #000000; --ms-text-primary: #000000; }\n${lowSpecificity} { --ms-bg-surface: #ffffff; --ms-text-primary: #000000; }\n`;
+      const lowLoses = checkDesignContrast(SEMANTIC_FM, undefined, undefined, darkThenLow);
+      expect(lowLoses.measurements.some((m) => m.theme === "dark" && m.foreground === "text-primary" && m.foregroundValue === "#000000" && m.backgroundValue === "#000000" && !m.ok)).toBe(true);
+    }
   });
 });

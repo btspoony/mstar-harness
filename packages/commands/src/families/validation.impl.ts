@@ -1064,8 +1064,9 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
       }
       const advisories = knowledgeReferenceAdvisories(cwd, rel, text);
       for (const warning of advisories) {
-        const line = warning.line ?? 1;
-        const inChangedRange = touched !== undefined && touched.some(([start, end]) => line >= start && line <= end);
+        const lines = warning.lines ?? [warning.line ?? 1];
+        const inChangedRange = touched !== undefined &&
+          lines.some((line) => touched.some(([start, end]) => line >= start && line <= end));
         if (warning.explicitRepoPath === true && inChangedRange) violations.push(warning);
         else markers.push(`${warning.code}: ${warning.message}`);
       }
@@ -1899,8 +1900,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             changedRanges = changed.ranges.get(relFromRoot) ?? [];
           }
           for (const warning of advisories) {
-            const line = warning.line ?? 1;
-            const inChangedRange = changedRanges.some(([start, end]) => line >= start && line <= end);
+            const lines = warning.lines ?? [warning.line ?? 1];
+            const inChangedRange = lines.some((line) => changedRanges.some(([start, end]) => line >= start && line <= end));
             if (warning.explicitRepoPath === true && inChangedRange) checked.violations.push(warning);
             else markers.push(`${warning.code}: ${warning.message}`);
           }
