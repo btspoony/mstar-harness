@@ -1,6 +1,6 @@
 # Bootstrap Project Knowledge
 
-Distill a coherent knowledge baseline — useful when the project has no `{DECISIONS_DIR}` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`, has partial/outdated ones, or has documentation debt.
+Distill a coherent knowledge baseline — useful when the project has no `{DECISIONS_DIR}` / `CONCEPTS.md` / `{KNOWLEDGE_DIR}`, has partial/outdated ones, or documentation debt.
 
 **Goal**: produce a minimal, accurate knowledge foundation that future iteration and plan work can ground in.
 
@@ -54,7 +54,7 @@ For each primary module / package identified in 1.1:
 
 ## Phase 2: Distill the `{DECISIONS_DIR}` decisions corpus
 
-Author four files under `{DECISIONS_DIR}` (default `.agents/decisions/`; `.mstarc` `decisions_dir` authoritative; `mstar harness init --decisions` seeds them plus the static `.agents/skills/project-decision/SKILL.md` router; replace placeholders; never embed rules in `.agents/skills/`):
+Author four files under `{DECISIONS_DIR}` (default `.agents/decisions/`; `.mstarc` `decisions_dir` authoritative; `mstar harness init --decisions` seeds them and the static router when the harness is opted in; replace placeholders; never embed rules in `.agents/skills/`):
 
 - **`principles.md`** (`kind: "principles"`, `<= 80` lines): tie-breakers (**scope**, **tradeoff order**, **counter-example**).
 - **`goals.md`** (`kind: "goals"`, `<= 80` lines): mission, subsystem table (`Status` `baseline|tracking|healthy|drifting`, `Baseline -> Target`), guardrails, eval pointers, north stars.
@@ -75,7 +75,7 @@ Use `references/concepts-vocabulary.md` (same skill) rules to produce `<repo-roo
 
 ### Identify core domain nouns
 
-From the codebase survey and the compass skills, extract terms that meet the qualifying bar:
+From the codebase survey and the `{DECISIONS_DIR}` corpus (`principles.md` / `goals.md`), extract terms that meet the qualifying bar:
 - Its meaning in this project is precise enough that a new engineer would need it defined
 - It is not general programming vocabulary
 
@@ -126,19 +126,19 @@ Apply `## Workflow — Maintain` logic: keep accurate docs, update stale referen
 
 ## Phase 5: Indexing & discoverability
 
-1. Knowledge documents are discovered from their tracked paths and frontmatter (`listDocuments` / `getDocument`); there is no registration step, with or without a run ledger. README is prose, with no registration-row obligation
+1. Knowledge documents are discovered from tracked paths and frontmatter (`listDocuments` / `getDocument`); no registration step; README is prose
 2. Create or update `{ITERATION_DIR}/README.md` index table (if iteration artifacts exist)
 3. Check AGENTS.md references all knowledge artifacts:
    - If missing `{KNOWLEDGE_DIR}/` → propose adding
-   - If missing the `project-decision` router → run `mstar harness init --decisions` to create it, then `mstar harness sync-agents --apply` (owner consent) to index it in the root `AGENTS.md` marker block
+   - If missing the `project-decision` router → author `.agents/skills/project-decision/SKILL.md` from the static router text (no harness) or run `mstar harness init --decisions` only when the harness is opted in; then `mstar harness sync-agents --apply` (owner consent) to index it in the root `AGENTS.md` marker block
    - If missing `CONCEPTS.md` → propose adding
 4. Ask for consent before editing AGENTS.md
 
 ## Phase 6: Initialize harness — opt-in only
 
-Opt in only when the project wants lifecycle tracking (runs, iterations, issue capture); the default standalone outcome needs none of it, the Phase 2–5 artifacts being a complete bootstrap committed with no `{HARNESS_DIR}`.
+Opt in only when the project wants lifecycle tracking (runs, iterations, issue capture); the default standalone outcome needs none of it; the Phase 2–5 artifacts are a complete bootstrap with no `{HARNESS_DIR}`.
 
-Scaffold per **`mstar-conventions`**（`.mstar/` + subdirectories via `mstar harness init`）. Create run ledgers only for actual work via `mstar run init --id <id>`; upgrade the structured collaboration database via `mstar store upgrade --operator <name>` when issue/milestone tracking is needed. Existing ledgers or databases need no reinitialization.
+Scaffold per **`mstar-conventions`**（`.mstar/` via `mstar harness init`）. Create run ledgers only for actual work (`mstar run init --id <id>`); upgrade collaboration via `mstar store upgrade --operator <name>` when issue/milestone tracking is needed; existing ledgers/databases need no reinitialization.
 
 Before Phase 7, every bootstrap artifact sits where consumers read it: `{DECISIONS_DIR}/**` with the static `.agents/skills/project-decision/SKILL.md` router, `CONCEPTS.md`, and knowledge docs under `{KNOWLEDGE_DIR}`. No registration step.
 
