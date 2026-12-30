@@ -14,7 +14,7 @@ SKILL.md owns the responsibility rows; each phase reference owns its checklist. 
 
 - `mstar run status --run <id>`：读 run/track/head/PR/landed；不推断 DB 执行状态。
 - `mstar worktree verify --run <id> --entry`：主 checkout 驻留、delivery checkout、branch metadata 与 merge-lock 边界。
-- `mstar verify --run <id>`：验证证据、checkpoint 与 Steering Memo；未处置 Steering Memo 硬停。
+- `mstar verify status --run <id>`：验证证据、checkpoint 与 Steering Memo；未处置 Steering Memo 硬停。
 - `mstar run land --run <id> --track <track-id>`：纯 Git `proveLandedDelivery`；ancestor 或等价树证明失败即拒绝，不写 landed。
 - `mstar pr checks --pr <n>` / `mstar pr merge-gate --pr <n>`：CI/review 与 unresolved-thread 证据，不代替 merge authorization。
 

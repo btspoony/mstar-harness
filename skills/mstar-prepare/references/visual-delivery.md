@@ -4,7 +4,7 @@ Use for any UI, frontend or visual change with a confirmed prototype `pN`, under
 
 ## Sync before implementation
 
-1. Confirmed prototype `pN` is authority (prototype -> fixture -> `DESIGN.md`). When `DESIGN.md`/`fixture.json` exists, inject resolved tokens as `:root` and declare density/height/radius/type/pattern changes in a top `Token & Pattern Delta` table (`token/pattern | current | proposed | reason`); Owner approval covers it once.
+1. Confirmed `pN` is authority (prototype -> fixture -> `DESIGN.md`). Inject existing tokens; declare density/height/radius/type/pattern changes in `Token & Pattern Delta`; Owner approval covers it once.
 2. Derive the tracked fixture (`mstar-design-system/references/prototype-handoff.md`); never hand-edit generated fixtures.
 3. Align `DESIGN.md` (`mstar-design-md`) and run `mstar lint --type design-md <dir>`.
 
@@ -15,7 +15,7 @@ Use for any UI, frontend or visual change with a confirmed prototype `pN`, under
 
 ## Declare in the contract
 
-- `verification_surface: visual`, `prototype_revision: <pN>`, `prototype_file: <abs>`, `fixture_file: <tracked>` (absent warns `verify.fixture-untracked`).
+- Plan: `verification_surface: visual`, confirmed `prototype_revision: <pN>`; no `prototype_file` / `fixture_file` fields. Pass `--prototype-file <abs>` / `--fixture-file <tracked>` to `mstar verify init|packet` (missing fixture warns `verify.fixture-untracked`).
 - `## Live Feature Invariants (Preserve Over Mock Data)`: `R-STYLE` (match prototype/DS; waiver receipt required) vs `R-FUNC` (keep live columns/fields/actions over mock data).
 
 ## Capture and pack before the verifier

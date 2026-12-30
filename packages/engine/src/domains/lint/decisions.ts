@@ -375,6 +375,26 @@ function validatePrecedent(
       ),
     );
   }
+  const supersededBy = (() => {
+    for (const key of ["superseded_by", "superseded-by", "supersededBy", "replaced_by", "replacedBy", "replacement"]) {
+      const raw = parsed[key];
+      if (typeof raw === "string" && raw.trim() !== "") return raw.trim();
+      if (Array.isArray(raw)) {
+        const entries = raw.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "");
+        if (entries.length > 0) return entries.join(", ");
+      }
+    }
+    return "";
+  })();
+  if (status === "superseded" && supersededBy === "") {
+    row.violations.push(
+      finding(
+        "decisions.precedent-superseded-without-replacement",
+        `superseded precedent ${fileName} does not name its replacement`,
+        `Add superseded_by: <replacement precedent file or reference> to ${fileName}, or restore status: active.`,
+      ),
+    );
+  }
   return status === "active" ? "active" : "inactive";
 }
 

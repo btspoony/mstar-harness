@@ -8,6 +8,7 @@ import { SddScriptError } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkDesignContrast, checkFixtureSync, checkKnowledgeStaleness, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, checkSingleSource, classifySkillLint, collectDesignConsumerFiles, collectDesignGlobFiles, completenessLevel, DECISIONS_CORE_FILES, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, knownTokensByTheme, lintDecisionsCorpus, lintRepoSkills, LOCKED_PATHS_FILE, normalizeRepoPath, parseDesignFixture, parseDesignFrontmatter, scanDanglingCssVars, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines, TestHygieneFileInput } from "@mstar-harness/engine/lint";
+import { knowledgeReferenceAdvisories } from "@mstar-harness/engine/lint";
 import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, effectiveDirectTriggers, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
 import type { AssignmentDispatch } from "@mstar-harness/engine/lint";
@@ -1061,6 +1062,14 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
           markers.push(`${warning.code}: ${warning.message}`);
         }
       }
+      const advisories = knowledgeReferenceAdvisories(cwd, rel, text);
+      for (const warning of advisories) {
+        const lines = warning.lines ?? [warning.line ?? 1];
+        const inChangedRange = touched !== undefined &&
+          lines.some((line) => touched.some(([start, end]) => line >= start && line <= end));
+        if (warning.explicitRepoPath === true && inChangedRange) violations.push(warning);
+        else markers.push(`${warning.code}: ${warning.message}`);
+      }
       break;
     }
     case "provenance":
@@ -1460,10 +1469,27 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           }
           abs = canonicalPath(checkout);
         }
+        if (abs === undefined && forced === "design-md") {
+          const checkout = probeCheckoutRoot(context.cwd);
+          if (checkout === null) {
+            throw new SddScriptError(`usage: lint --type design-md without a target needs a git checkout - ${context.cwd} is not inside one; pass a target path inside a git checkout`, 2);
+          }
+          const designPath = path.join(checkout, "DESIGN.md");
+          if (!existsSync(designPath)) {
+            return refusal(
+              id,
+              "lint.corpus.absent",
+              `lint --type design-md - no DESIGN.md found at ${designPath}`,
+              { type: "design-md", resolved: designPath },
+              "Create DESIGN.md at the repository root or pass it as the target, then rerun mstar lint --type design-md --profile mstar.",
+            );
+          }
+          abs = canonicalPath(checkout);
+        }
         if (abs === undefined) {
           throw new SddScriptError(forced === undefined
-            ? "usage: lint <target> (file or dir) - or omit the target only with --type adr | specs | knowledge | decisions | repo-skills | test-hygiene | locked-paths | arch-boundary"
-            : `usage: lint --type ${forced} needs a target - only adr | specs | knowledge | decisions | repo-skills | test-hygiene | locked-paths | arch-boundary resolve their directory without one`, 2);
+            ? "usage: lint <target> (file or dir) - or omit the target only with --type adr | specs | knowledge | decisions | design-md | repo-skills | test-hygiene | locked-paths | arch-boundary"
+            : `usage: lint --type ${forced} needs a target - only adr | specs | knowledge | decisions | design-md | repo-skills | test-hygiene | locked-paths | arch-boundary resolve their directory without one`, 2);
         }
         const targetLstat = (() => {
           try {
@@ -1858,12 +1884,26 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (isDir) throw new SddScriptError("usage: lint --type compound <doc-file> - the compound type validates one knowledge document", 2);
           const compoundRoot = probeCheckoutRoot(path.dirname(abs)) ?? context.cwd;
           const rel = path.relative(canonicalPath(compoundRoot), canonicalPath(abs)).split(path.sep).join("/") || path.basename(abs);
-          const checked = knowledgeFrontmatterViolations(readFileSync(abs, "utf8"), rel);
+          const docText = readFileSync(abs, "utf8");
+          const checked = knowledgeFrontmatterViolations(docText, rel);
           const markers: string[] = [];
           if (checked.parsed !== null) {
             const staleness = checkKnowledgeStaleness(compoundRoot, rel, checked.parsed);
             for (const warning of staleness) markers.push(`${warning.code}: ${warning.message}`);
             if (staleness.length > 0) context.effects.writeStderr?.(`knowledge staleness warnings: ${staleness.length}`);
+          }
+          const advisories = knowledgeReferenceAdvisories(compoundRoot, rel, docText);
+          let changedRanges: readonly (readonly [number, number])[] = [];
+          if (input.diffBase !== undefined && input.diffBase.trim() !== "") {
+            const changed = await changedLineRanges(context, input.diffBase);
+            const relFromRoot = path.relative(changed.root, canonicalPath(abs)).split(path.sep).join("/");
+            changedRanges = changed.ranges.get(relFromRoot) ?? [];
+          }
+          for (const warning of advisories) {
+            const lines = warning.lines ?? [warning.line ?? 1];
+            const inChangedRange = lines.some((line) => changedRanges.some(([start, end]) => line >= start && line <= end));
+            if (warning.explicitRepoPath === true && inChangedRange) checked.violations.push(warning);
+            else markers.push(`${warning.code}: ${warning.message}`);
           }
           const results = [{ file: abs, violations: checked.violations, markers }];
           return checked.violations.length > 0
@@ -1879,7 +1919,6 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           const darkPath = path.join(dir, "DESIGN.dark.md");
           const dark = existsSync(darkPath) ? readFileSync(darkPath, "utf8") : undefined;
           if (dark !== undefined) violations.push(...assertLightDarkParity(light, dark).violations);
-          const completeness = completenessLevel(light);
           const fm = parseDesignFrontmatter(light);
           const darkFm = dark === undefined ? null : parseDesignFrontmatter(dark);
 
@@ -1988,6 +2027,11 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             }
           }
 
+          const completeness = completenessLevel(light, undefined, {
+            ...(dark !== undefined ? { hasDarkFile: true } : {}),
+            ...(generatedStylesheetCss !== undefined ? { generatedStylesheetCss } : {}),
+          });
+
           let cssVars: ReturnType<typeof scanDanglingCssVars> | undefined;
           let consumerFiles: ReturnType<typeof collectDesignConsumerFiles> = [];
           if (dsConsumerRoots.length > 0 || dsGenerated !== undefined) {
@@ -2017,7 +2061,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             }
           }
 
-          const contrast = checkDesignContrast(light, dark, fixture);
+          const contrast = checkDesignContrast(light, dark, fixture, generatedStylesheetCss);
           violations.push(...contrast.violations);
 
           let singleSource: ReturnType<typeof checkSingleSource> | undefined;

@@ -117,7 +117,7 @@ If any item below matches, **stop** and return `Blocked` to its dispatcher (or t
 - **NEVER** start a second static round for the same scope. One unified round is the limit; its later head follows `mstar-audit/references/pr-review-operations.md` § Re-review. After a PR-bot review, the author and bot/CI own fix deltas.
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
 - **NEVER** resume sticky as reviewer — fresh per task, always.
-- **NEVER** write to `{KNOWLEDGE_DIR}/` — knowledge crystallization belongs to `mstar-knowledge` at iteration-close.
+- **NEVER** write to `{KNOWLEDGE_DIR}/` — route reusable findings to `mstar-knowledge`; capture is not iteration-close-only.
 - **NEVER** outsource the review or audit work to `explore`.
 - **NEVER** run mutating commands in audit mode (no commits, installs, or builds that write outside standard ignored dirs — per `mstar-audit` Hard Rule 2).
 
@@ -134,7 +134,7 @@ If any item below matches, **stop** and return `Blocked` to its dispatcher (or t
    - Mode A: `mstar-sdd` → `mstar-sdd/SKILL.md` (per-task loop and reviewer prompt)
    - Mode B: `mstar-audit` common core + `mstar-audit/references/codebase-audit.md`
    - Mode C: `mstar-audit` common core + `mstar-audit/references/pr-review.md` + `mstar-branch-worktree`
-3. Review discipline: `mstar-coding-behavior` (§ Evidence keep/delete and comment discipline); paths: `mstar-conventions`; add `mstar-use-cli` for CLI commands, audit scaffolding, PR helpers, or refusal codes
+3. Review discipline: `mstar-coding-behavior` (§ Evidence keep/delete and comment discipline); paths: `mstar-conventions`; UI review adds `mstar-design-md`; knowledge capture adds `mstar-knowledge`; add `mstar-use-cli` for CLI commands, audit scaffolding, PR helpers, or refusal codes
 4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 
 ## Completion Report

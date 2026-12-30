@@ -66,10 +66,10 @@ async function runLint(cwd: string, input: Record<string, unknown>): Promise<Com
   return definition.execute(definition.input.parse({ profile: "mstar", ...input }), invocation(cwd));
 }
 
-function payloadOf(envelope: CommandEnvelope): { results?: Array<{ markers?: string[]; violations?: Array<{ code?: string }> }>; warnings?: Array<{ code?: string }>; decisionsDir?: string; precedents?: { active: number; total: number } } {
+function payloadOf(envelope: CommandEnvelope): { results?: Array<{ file?: string; markers?: string[]; violations?: Array<{ code?: string }> }>; warnings?: Array<{ code?: string }>; decisionsDir?: string; precedents?: { active: number; total: number } } {
   const data = envelope.status === "ok" ? envelope.data : envelope.details;
   if (data === null || typeof data !== "object") return {};
-  return data as { results?: Array<{ markers?: string[]; violations?: Array<{ code?: string }> }>; warnings?: Array<{ code?: string }>; decisionsDir?: string; precedents?: { active: number; total: number } };
+  return data as { results?: Array<{ file?: string; markers?: string[]; violations?: Array<{ code?: string }> }>; warnings?: Array<{ code?: string }>; decisionsDir?: string; precedents?: { active: number; total: number } };
 }
 
 function codesOf(envelope: CommandEnvelope): string[] {
@@ -316,5 +316,29 @@ describe("lint --type decisions", () => {
     writeFiles(repo, { ".mstarc": "[config]\ndecisions_dir=../shared/decisions\n" });
     const refused = await runLint(repo, { type: "decisions" });
     expect(refused).toMatchObject({ status: "refused", code: "decisions.symlink-refused", exitCode: 1 });
+  });
+
+  test("flags a superseded precedent without a replacement reference and accepts one that names it", async () => {
+    const repo = makeRepo();
+    writeFiles(repo, coreFiles(git(repo, "rev-parse", "HEAD")));
+    const precedentPath = path.join(repo, ".agents/decisions/precedents/2026-12-31-old-rule.md");
+    const supersededBody = "---\nstatus: superseded\nprinciples:\n  - P1\nsubsystems: []\nreconsider_trigger: \"Revisit when policy changes\"\nsource_type: owner-decision\n---\n\n# Old rule\n";
+    writeFileSync(precedentPath, supersededBody);
+    commitAll(repo, "add superseded precedent");
+
+    const missing = await runLint(repo, { type: "decisions" });
+    expect(missing.status).toBe("refused");
+    expect(codesOf(missing)).toContain("decisions.precedent-superseded-without-replacement");
+
+    writeFileSync(precedentPath, supersededBody.replace("status: superseded\n", "status: superseded\nsuperseded_by: \"2026-12-30-merge-policy.md\"\n"));
+    commitAll(repo, "name replacement");
+    const named = await runLint(repo, { type: "decisions" });
+    expect(named.status).toBe("ok");
+    expect(codesOf(named)).toEqual([]);
+    const rows = payloadOf(named).results ?? [];
+    const supersededRow = rows.find((row) => row.file?.endsWith("2026-12-31-old-rule.md"));
+    expect(supersededRow).toBeDefined();
+    expect(supersededRow?.violations).toEqual([]);
+    expect(rows.some((row) => row.violations?.some((v) => v.code === "decisions.precedent-superseded-without-replacement"))).toBe(false);
   });
 });

@@ -28,15 +28,11 @@ export {
 export { isValidSkillDraftName, renderSkillDraft, type RenderedSkillDraft } from "./render.js";
 export { checkSkillDraftBudget } from "./budget.js";
 export {
-  AGENTS_SKILLS_MARKER_END,
-  AGENTS_SKILLS_MARKER_START,
   promoteSkillDraft,
   readSkillDraft,
-  refreshAgentsRepoSkillsIndex,
   renderKnowledgeFromDraft,
   renderPrecedentFromDraft,
   writePromotedDocumentFile,
-  type AgentsIndexRefreshResult,
   type PromotedSkillDraft,
   type RenderedPromotedDocument,
   type SkillDraftInspection,

@@ -949,6 +949,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Bun
@@ -982,6 +983,27 @@ jobs:
 
       - name: Build CLI
         run: bun run cli:build
+
+      - name: Lint project decisions
+        run: node packages/cli/dist/mstar-harness.js lint --type decisions --profile mstar
+
+      - name: Lint project skills
+        run: node packages/cli/dist/mstar-harness.js lint --type repo-skills --profile mstar
+
+      - name: Lint DESIGN.md
+        run: node packages/cli/dist/mstar-harness.js lint --type design-md DESIGN.md --profile mstar
+
+      - name: Lint knowledge
+        run: node packages/cli/dist/mstar-harness.js lint --type knowledge --profile mstar
+
+      - name: Create local harness directory
+        run: mkdir -p .mstar
+
+      - name: Verify project harness doctor
+        run: node packages/cli/dist/mstar-harness.js verify doctor --app mstar
+
+      - name: Audit project health
+        run: node packages/cli/dist/mstar-harness.js audit health
 
       - name: Build OpenCode V2
         run: bun run opencode-v2:build

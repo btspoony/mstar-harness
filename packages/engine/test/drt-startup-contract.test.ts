@@ -340,7 +340,7 @@ describe("direct preset boundary & exact closures per role", () => {
     { role: "frontend-dev", triggers: ["repo-write"], expected: [["references/frontend-dev.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-coding-behavior"], ["mstar-conventions"], ["mstar-branch-worktree"]] },
     { role: "frontend-dev", triggers: ["evidence-collection"], expected: [["references/frontend-dev.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-coding-behavior"], ["mstar-conventions"], ["mstar-verification", "task-selected", "Execution"], ["references/evidence-collection.md", "task-selected", "Producer observation"]] },
     { role: "ops-engineer", triggers: ["high-risk"], expected: [["references/ops-engineer.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-coding-behavior"], ["mstar-conventions"], ["references/ops-engineer.md", "task-selected", "High-Risk Gate"]] },
-    { role: "writing-specialist", triggers: ["doc-corpus", "cli"], expected: [["references/writing-specialist.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-conventions"], ["mstar-doc-corpus"], ["mstar-use-cli"]] },
+    { role: "writing-specialist", triggers: ["doc-corpus", "cli"], expected: [["references/writing-specialist.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-conventions"], ["mstar-doc-corpus"], ["mstar-knowledge"], ["mstar-use-cli"]] },
     { role: "prompt-engineer", triggers: ["skill-authoring", "paths"], expected: [["references/prompt-engineer.md", "identity-owned"], [leaf, "identity-owned"], ["mstar-conventions"], ["mstar-skill-authoring"]] },
   ];
 

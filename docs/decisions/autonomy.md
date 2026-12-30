@@ -1,6 +1,6 @@
 ---
 kind: "autonomy"
-sync_commit: "465ec6904494bc2c9dc5ddc26bdf0bdbdd90be62"
+sync_commit: "ac172d2e2ca67ec37f989b4f566fc88325103da1"
 covered_paths:
   - "skills/mstar-delivery/references/pr-delivery.md"
 ---

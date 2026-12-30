@@ -30,7 +30,7 @@ Lifecycle-independent (Layer 3 pure domain method). Load for harness/corpus path
 | `{DECISIONS_DIR}` | `.agents/decisions/`（声明/候选链见下） |
 | `{NOTES_DIR}` | `{HARNESS_DIR}/notes/`（`.mstarc` `notes_dir`；gitignored） |
 | `{REVIEW_DIR}` | `{HARNESS_DIR}/reviews/` |
-| `{HARNESS_DIR}/evidence/` | 验证证据根（`mstar verify --run <id>` 写 `<run-id>/`；gitignored） |
+| `{HARNESS_DIR}/evidence/` | 验证证据根（`mstar verify init --run <id>` 写 `<run-id>/`；gitignored） |
 | `{HARNESS_DIR}/planboard.md` | 短期指针板；`mstar planboard show|add|done|prune` 维护；gitignored、无 gate |
 
 > **Engine check:** `resolveHarnessDir` / `resolvePlanDir` / `resolveSddDir` / `resolveIterationDir` / `resolveRunsDir` / `resolveKnowledgeDir` / `resolveSpecsDir` / `resolveAdrDir` / `resolveDecisionsDir` / `resolveNotesDir` / `resolveReviewDir` / `mstar harness paths [path]`. On `fail`, fix & re-run. Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.

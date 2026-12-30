@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import { getCommandDefinitions } from "../src/definitions.js";
 import { getCommandSchemas } from "../src/families/schema.js";
+import type { CommandEnvelope } from "../src/types.js";
 import {
   ACCEPTANCE_REPORT,
   ADR,
@@ -20,6 +22,11 @@ import {
   withRepo,
   withTree,
 } from "./validation-lint.test-support.js";
+
+function lintMarkers(envelope: CommandEnvelope): string[] {
+  const payload = (envelope.status === "ok" ? envelope.data : envelope.details) as { results?: { markers?: string[] }[] } | undefined;
+  return (payload?.results ?? []).flatMap((row) => row.markers ?? []);
+}
 
 describe("lint type derivation and artifact validators", () => {
   test("document validation derives a document type for the selected artifact", async () => {
@@ -915,6 +922,121 @@ describe("lint --type knowledge", () => {
       if (result.status !== "refused") throw new Error(`expected a refusal envelope, got ${result.status}`);
       expect(result.code).toBe("lint.corpus.absent");
       expect(existsSync(join(dir, ".agents"))).toBe(false);
+    });
+  });
+
+  test("emits compound.reference-missing advisories on existing docs and fails changed docs under --diff-base", async () => {
+    const docWithRefs = KNOWLEDGE_DOC.replace("# Doc", "# Doc\n\nSee `src/missing.ts` and `src/present.ts`.");
+    await withRepo({
+      "src/present.ts": "export const present = true;\n",
+      "docs/knowledge/conventions/legacy.md": docWithRefs,
+    }, async (dir) => {
+      const advisory = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge" });
+      expect(advisory.status).toBe("ok");
+      const markers = lintMarkers(advisory);
+      expect(markers.some((m) => m.includes("compound.reference-missing") && m.includes("src/missing.ts"))).toBe(true);
+      expect(markers.some((m) => m.includes("src/present.ts"))).toBe(false);
+
+      const compound = await runLintInRepo(dir, { target: "docs/knowledge/conventions/legacy.md", type: "compound" });
+      expect(compound.status).toBe("ok");
+      expect(lintMarkers(compound).some((m) => m.includes("compound.reference-missing"))).toBe(true);
+
+      writeFileSync(join(dir, "docs/knowledge/conventions/added.md"), docWithRefs);
+      const gitArgs = ["-c", "user.email=test@example.com", "-c", "user.name=Test", "-c", "commit.gpgsign=false"];
+      execFileSync("git", [...gitArgs, "add", "-A"], { cwd: dir, stdio: "ignore" });
+      execFileSync("git", [...gitArgs, "commit", "-q", "-m", "add dead ref doc"], { cwd: dir, stdio: "ignore" });
+
+      const strict = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge", diffBase: "HEAD~1" });
+      expect(strict.status).toBe("refused");
+      expect(lintCodes(strict)).toContain("compound.reference-missing");
+      expect(lintFiles(strict)).toEqual([join(dir, "docs/knowledge/conventions/added.md")]);
+
+      const strictCompound = await runLintInRepo(dir, { target: "docs/knowledge/conventions/added.md", type: "compound", diffBase: "HEAD~1" });
+      expect(strictCompound.status).toBe("refused");
+      expect(lintCodes(strictCompound)).toContain("compound.reference-missing");
+
+      const untouchedCompound = await runLintInRepo(dir, { target: "docs/knowledge/conventions/legacy.md", type: "compound", diffBase: "HEAD~1" });
+      expect(untouchedCompound.status).toBe("ok");
+      expect(lintMarkers(untouchedCompound).some((m) => m.includes("compound.reference-missing"))).toBe(true);
+    });
+  });
+
+  test("diff-base strict keeps identifier and ambiguous slash heuristics advisory", async () => {
+    const gitArgs = ["-c", "user.email=test@example.com", "-c", "user.name=Test", "-c", "commit.gpgsign=false"];
+    await withRepo({
+      "README.md": "# Repo\n",
+      "src/present.ts": "export const present = true;\n",
+      "docs/knowledge/conventions/api.md": KNOWLEDGE_DOC,
+    }, async (dir) => {
+      writeFileSync(
+        join(dir, "docs/knowledge/conventions/api.md"),
+        KNOWLEDGE_DOC.replace("# Doc", "# Doc\n\nUse `JSON.parse` and `foo/bar`."),
+      );
+      execFileSync("git", [...gitArgs, "add", "-A"], { cwd: dir, stdio: "ignore" });
+      execFileSync("git", [...gitArgs, "commit", "-q", "-m", "add identifier and ambiguous refs"], { cwd: dir, stdio: "ignore" });
+
+      const result = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge", diffBase: "HEAD~1" });
+      expect(result.status).toBe("ok");
+      const markers = lintMarkers(result);
+      expect(markers.some((m) => m.includes("compound.reference-missing") && m.includes("JSON.parse"))).toBe(true);
+      expect(markers.some((m) => m.includes("compound.reference-missing") && m.includes("foo/bar"))).toBe(true);
+    });
+  });
+
+  test("diff-base strict escalates only explicit repo path references on changed lines", async () => {
+    const gitArgs = ["-c", "user.email=test@example.com", "-c", "user.name=Test", "-c", "commit.gpgsign=false"];
+    const baseDoc = KNOWLEDGE_DOC.replace("# Doc", "# Doc\n\nSeed `src/missing.ts`.");
+    await withRepo({
+      "src/present.ts": "export const present = true;\n",
+      "docs/knowledge/conventions/line.md": baseDoc,
+    }, async (dir) => {
+      writeFileSync(join(dir, "docs/knowledge/conventions/line.md"), `${baseDoc}\nAppended context.\n`);
+      execFileSync("git", [...gitArgs, "add", "-A"], { cwd: dir, stdio: "ignore" });
+      execFileSync("git", [...gitArgs, "commit", "-q", "-m", "append unchanged context"], { cwd: dir, stdio: "ignore" });
+
+      const unchangedLine = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge", diffBase: "HEAD~1" });
+      expect(unchangedLine.status).toBe("ok");
+      expect(lintMarkers(unchangedLine).some((m) => m.includes("compound.reference-missing") && m.includes("src/missing.ts"))).toBe(true);
+
+      const unchangedCompound = await runLintInRepo(dir, { target: "docs/knowledge/conventions/line.md", type: "compound", diffBase: "HEAD~1" });
+      expect(unchangedCompound.status).toBe("ok");
+      expect(lintMarkers(unchangedCompound).some((m) => m.includes("src/missing.ts"))).toBe(true);
+
+      writeFileSync(
+        join(dir, "docs/knowledge/conventions/line.md"),
+        baseDoc.replace("src/missing.ts", "packages/engine/src/missing.ts"),
+      );
+      execFileSync("git", [...gitArgs, "add", "-A"], { cwd: dir, stdio: "ignore" });
+      execFileSync("git", [...gitArgs, "commit", "-q", "-m", "change path reference line"], { cwd: dir, stdio: "ignore" });
+
+      const changedLine = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge", diffBase: "HEAD~1" });
+      expect(changedLine.status).toBe("refused");
+      expect(lintCodes(changedLine)).toContain("compound.reference-missing");
+
+      const changedCompound = await runLintInRepo(dir, { target: "docs/knowledge/conventions/line.md", type: "compound", diffBase: "HEAD~1" });
+      expect(changedCompound.status).toBe("refused");
+      expect(lintCodes(changedCompound)).toContain("compound.reference-missing");
+    });
+  });
+
+  test("diff-base strict escalates repeated references when any occurrence is on a changed line", async () => {
+    const gitArgs = ["-c", "user.email=test@example.com", "-c", "user.name=Test", "-c", "commit.gpgsign=false"];
+    const baseDoc = KNOWLEDGE_DOC.replace("# Doc", "# Doc\n\nSeed `src/missing.ts`.");
+    await withRepo({
+      "src/present.ts": "export const present = true;\n",
+      "docs/knowledge/conventions/repeat.md": baseDoc,
+    }, async (dir) => {
+      writeFileSync(join(dir, "docs/knowledge/conventions/repeat.md"), `${baseDoc}\nRepeat \`src/missing.ts\`.\n`);
+      execFileSync("git", [...gitArgs, "add", "-A"], { cwd: dir, stdio: "ignore" });
+      execFileSync("git", [...gitArgs, "commit", "-q", "-m", "repeat stale path on changed line"], { cwd: dir, stdio: "ignore" });
+
+      const knowledge = await runLintInRepo(dir, { target: "docs/knowledge", type: "knowledge", diffBase: "HEAD~1" });
+      expect(knowledge.status).toBe("refused");
+      expect(lintCodes(knowledge)).toContain("compound.reference-missing");
+
+      const compound = await runLintInRepo(dir, { target: "docs/knowledge/conventions/repeat.md", type: "compound", diffBase: "HEAD~1" });
+      expect(compound.status).toBe("refused");
+      expect(lintCodes(compound)).toContain("compound.reference-missing");
     });
   });
 });

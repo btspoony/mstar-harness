@@ -7,7 +7,7 @@ description: "Use after implementing a non-trivial change, before commit or PR, 
 
 ## Load Order
 
-Lifecycle-independent (Layer 3 pure domain method). Load on demand (`mstar-harness-core` only for lifecycle/auth conflicts). Calling workflow sets actor, target and permitted actions.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand (`mstar-harness-core` only for lifecycle/auth conflicts). Calling workflow sets actor, target and permitted actions. Project-local packs use `mstar verify bootstrap --app <name>`; owners check them with `mstar verify doctor --app <name>` before driving.
 
 ## Scope
 

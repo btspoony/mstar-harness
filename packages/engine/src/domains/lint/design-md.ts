@@ -669,6 +669,154 @@ function hasComponent(fm: DesignFrontmatter | null, name: string): boolean {
   return isMap(group[name]);
 }
 
+const SEMANTIC_TEXT_ROLES = ["text-primary", "text-secondary", "text-muted"] as const;
+const SEMANTIC_STATUS_ROLES = ["success", "warning", "danger"] as const;
+
+export const CSS_DARK_SELECTOR_RE = /\[data-ms-theme\s*=\s*["']?dark["']?\]|\.dark(?![a-zA-Z0-9_-])/;
+export const CSS_ROOT_SELECTOR_RE = /^(?::root|html|\*)$/;
+export const CSS_LIGHT_SELECTOR_RE = /^\[data-ms-theme\s*=\s*["']?light["']?\]$/;
+export const CSS_SHEET_BLOCK_RE = /([^{}]+)\{([^{}]*)\}/g;
+export const CSS_DECLARATION_RE = /(?:^|[;{\s"'`])(--[a-z0-9-]+)\s*:\s*([^;{}]*)/g;
+
+export type StylesheetThemeKind = "root" | "light" | "dark";
+export type StylesheetSpecificity = readonly [number, number, number];
+export type StylesheetDeclaration = { name: string; value: string; kind: StylesheetThemeKind; order: number; specificity: StylesheetSpecificity };
+
+function selectorSpecificity(selector: string): StylesheetSpecificity {
+  const ids = (selector.match(/#[\w-]+/g) ?? []).length;
+  const classes = (selector.match(/\.[\w-]+/g) ?? []).length +
+    (selector.match(/\[[^\]]+\]/g) ?? []).length +
+    (selector.match(/(?<!:):[a-z-]+(?!:)/gi) ?? []).length;
+  const stripped = selector
+    .replace(/\[[^\]]+\]/g, " ")
+    .replace(/#[\w-]+|\.[\w-]+/g, " ")
+    .replace(/::?[a-z-]+(?:\([^)]*\))?/gi, " ");
+  const types = (stripped.match(/\b[a-z][\w-]*\b/gi) ?? []).length;
+  return [ids, classes, types];
+}
+
+function compareSpecificity(a: StylesheetSpecificity, b: StylesheetSpecificity): number {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i]! !== b[i]!) return a[i]! - b[i]!;
+  }
+  return 0;
+}
+export type StylesheetThemeDeclarations = {
+  root: Map<string, string>;
+  light: Map<string, string>;
+  dark: Map<string, string>;
+  declarations: StylesheetDeclaration[];
+  hasDarkBlock: boolean;
+};
+
+/** see skills/mstar-design-md/SKILL.md - parse `:root`, light and dark theme declaration blocks from one stylesheet. */
+export function parseStylesheetThemeDeclarations(css: string): StylesheetThemeDeclarations {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const root = new Map<string, string>();
+  const light = new Map<string, string>();
+  const dark = new Map<string, string>();
+  const declarations: StylesheetDeclaration[] = [];
+  let hasDarkBlock = false;
+  let order = 0;
+  for (const block of stripped.matchAll(CSS_SHEET_BLOCK_RE)) {
+    const prefix = block[1]!;
+    const statementCut = prefix.lastIndexOf(";");
+    const selector = (statementCut >= 0 ? prefix.slice(statementCut + 1) : prefix).trim();
+    const selectors: { kind: StylesheetThemeKind; specificity: StylesheetSpecificity }[] = [];
+    for (const part of selector.split(",")) {
+      const trimmed = part.trim();
+      if (CSS_ROOT_SELECTOR_RE.test(trimmed)) selectors.push({ kind: "root", specificity: selectorSpecificity(trimmed) });
+      else if (CSS_LIGHT_SELECTOR_RE.test(trimmed)) selectors.push({ kind: "light", specificity: selectorSpecificity(trimmed) });
+      else if (CSS_DARK_SELECTOR_RE.test(trimmed)) selectors.push({ kind: "dark", specificity: selectorSpecificity(trimmed) });
+    }
+    if (selectors.length === 0) continue;
+    if (selectors.some((entry) => entry.kind === "dark")) hasDarkBlock = true;
+    for (const decl of block[2]!.matchAll(CSS_DECLARATION_RE)) {
+      const name = decl[1]!.slice(2);
+      const value = decl[2]!.trim();
+      if (value === "") continue;
+      if (new RegExp(`var\\s*\\(\\s*--${name}(?=[\\s,)])`).test(value)) continue;
+      for (const { kind, specificity } of selectors) {
+        declarations.push({ name, value, kind, order: order++, specificity });
+        if (kind === "root") root.set(name, value);
+        else if (kind === "light") light.set(name, value);
+        else dark.set(name, value);
+      }
+    }
+  }
+  return { root, light, dark, declarations, hasDarkBlock };
+}
+
+/** see skills/mstar-design-md/SKILL.md - merge root and theme declarations in source order; the last declaration wins. */
+export function effectiveStylesheetValues(
+  sheet: StylesheetThemeDeclarations,
+  theme: "light" | "dark",
+): Map<string, string> {
+  const best = new Map<string, { value: string; specificity: StylesheetSpecificity }>();
+  for (const decl of sheet.declarations) {
+    if (decl.kind !== "root" && decl.kind !== theme) continue;
+    const prior = best.get(decl.name);
+    if (prior === undefined || compareSpecificity(decl.specificity, prior.specificity) >= 0) {
+      best.set(decl.name, { value: decl.value, specificity: decl.specificity });
+    }
+  }
+  return new Map([...best].map(([name, entry]) => [name, entry.value]));
+}
+
+/** see skills/mstar-design-md/SKILL.md - resolve a CSS custom property through `var(--alias)` chains with cycle protection. */
+export function resolveStylesheetVar(
+  name: string,
+  vars: ReadonlyMap<string, string>,
+  seen: Set<string> = new Set(),
+): string | undefined {
+  if (seen.has(name)) return undefined;
+  const raw = vars.get(name);
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  const alias = /^var\(\s*--([a-z0-9-]+)\s*(?:,\s*([^)]+))?\)$/.exec(trimmed);
+  if (alias === null) return trimmed;
+  seen.add(name);
+  return resolveStylesheetVar(alias[1]!, vars, seen) ?? alias[2]?.trim();
+}
+
+function looksLikeConcreteColor(value: string): boolean {
+  return /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(value) || /^(?:oklch|rgba?|hsla?)\([^)]*\)$/i.test(value);
+}
+
+function stylesheetDarkThemeEvidence(
+  css: string | undefined,
+  colors: Record<string, unknown> | undefined,
+): { exists: boolean; parity: boolean } {
+  if (css === undefined) return { exists: false, parity: false };
+  const sheet = parseStylesheetThemeDeclarations(css);
+  const exists = sheet.hasDarkBlock && sheet.dark.size > 0;
+  if (!exists) return { exists: false, parity: false };
+  const lightVars = effectiveStylesheetValues(sheet, "light");
+  const lightColorNames = [...lightVars.keys()].filter((name) => {
+    const resolved = resolveStylesheetVar(name, lightVars);
+    return resolved !== undefined && looksLikeConcreteColor(resolved);
+  });
+  if (lightColorNames.length > 0) {
+    return { exists, parity: lightColorNames.every((name) => sheet.dark.has(name)) };
+  }
+  if (!isMap(colors) || RAW_GROUP in colors) return { exists, parity: false };
+  const frontmatterColors = Object.entries(colors)
+    .filter(([key, value]) => key !== RAW_GROUP && isConcrete(value))
+    .map(([key]) => key);
+  if (frontmatterColors.length === 0) return { exists, parity: false };
+  const darkNames = [...sheet.dark.keys()];
+  return {
+    exists,
+    parity: frontmatterColors.every((key) => darkNames.some((name) => name === key || name.endsWith(`-${key}`))),
+  };
+}
+
+/** Options for frontmatter-external evidence `completenessLevel` cannot read from the document alone. */
+export type CompletenessOptions = {
+  generatedStylesheetCss?: string;
+  hasDarkFile?: boolean;
+};
+
 const LEVEL_RANK: Record<CompletenessLevel, number> = { BELOW_MVP: 0, MVP: 1, Standard: 2, Production: 3 };
 
 /**
@@ -685,10 +833,20 @@ const LEVEL_RANK: Record<CompletenessLevel, number> = { BELOW_MVP: 0, MVP: 1, St
  * Placeholder detection scans for `LEVEL2_PLACEHOLDER` / `LEVEL3_PLACEHOLDER`
  * markers (design-md-spec §5) and suggests the implied upgrade target.
  */
-export function completenessLevel(frontmatterText: string, checklist?: readonly string[]): CompletenessResult {
+export function completenessLevel(
+  frontmatterText: string,
+  checklist?: readonly string[],
+  options: CompletenessOptions = {},
+): CompletenessResult {
   const fm = parseDesignFrontmatter(frontmatterText);
   const bodyUnverified = checklist === undefined;
-  const bodyOk = (id: string) => (checklist ?? []).includes(id);
+  const darkEvidence = options.hasDarkFile === true
+    ? { exists: true, parity: true }
+    : stylesheetDarkThemeEvidence(options.generatedStylesheetCss, fm?.colors);
+  const bodyOk = (id: string) =>
+    (checklist ?? []).includes(id) ||
+    (id === "dark-exists" && darkEvidence.exists) ||
+    (id === "dark-parity" && darkEvidence.parity);
 
   const items: CompletenessItem[] = [];
   const add = (id: string, level: 1 | 2 | 3, source: "frontmatter" | "body", ok: boolean) => {
@@ -704,12 +862,46 @@ export function completenessLevel(frontmatterText: string, checklist?: readonly 
     "frontmatter",
     fm !== null && typeof fm.name === "string" && isConcrete(fm.name) && typeof fm.description === "string" && isConcrete(fm.description),
   );
-  add("colors-background", 1, "frontmatter", groupHasConcrete(fm, "colors", "background-100"));
-  add("colors-text", 1, "frontmatter", groupHasConcrete(fm, "colors", "gray-1000") && groupHasConcrete(fm, "colors", "gray-900"));
-  add("colors-accent", 1, "frontmatter", ACCENT_SCALES.some((a) => groupHasConcrete(fm, "colors", `${a}-700`)));
-  add("colors-semantic", 1, "frontmatter", groupHasConcrete(fm, "colors", "red-700") && groupHasConcrete(fm, "colors", "amber-700"));
-  add("type-copy", 1, "frontmatter", countRoleTokens(fm, "copy") >= 1);
-  add("type-heading", 1, "frontmatter", countRoleTokens(fm, "heading") >= 1);
+  add(
+    "colors-background",
+    1,
+    "frontmatter",
+    groupHasConcrete(fm, "colors", "background-100") ||
+      groupHasConcrete(fm, "colors", "bg-canvas") ||
+      groupHasConcrete(fm, "colors", "bg-surface"),
+  );
+  add(
+    "colors-text",
+    1,
+    "frontmatter",
+    (groupHasConcrete(fm, "colors", "gray-1000") && groupHasConcrete(fm, "colors", "gray-900")) ||
+      SEMANTIC_TEXT_ROLES.every((key) => groupHasConcrete(fm, "colors", key)),
+  );
+  add(
+    "colors-accent",
+    1,
+    "frontmatter",
+    ACCENT_SCALES.some((a) => groupHasConcrete(fm, "colors", `${a}-700`)) || groupHasConcrete(fm, "colors", "accent"),
+  );
+  add(
+    "colors-semantic",
+    1,
+    "frontmatter",
+    (groupHasConcrete(fm, "colors", "red-700") && groupHasConcrete(fm, "colors", "amber-700")) ||
+      SEMANTIC_STATUS_ROLES.every((key) => groupHasConcrete(fm, "colors", key)),
+  );
+  add(
+    "type-copy",
+    1,
+    "frontmatter",
+    countRoleTokens(fm, "copy") >= 1 || ["body", "emphasis"].some((key) => typographyTokenComplete(fm, key)),
+  );
+  add(
+    "type-heading",
+    1,
+    "frontmatter",
+    countRoleTokens(fm, "heading") >= 1 || ["page-title", "screen-title"].some((key) => typographyTokenComplete(fm, key)),
+  );
   add("spacing-scale", 1, "frontmatter", groupHasConcrete(fm, "spacing", "base") && countNumericSpacingSteps(fm) >= 5);
   add("rounded-sm", 1, "frontmatter", groupHasConcrete(fm, "rounded", "sm"));
   add("breakpoints-2", 1, "body", bodyOk("breakpoints-2"));
@@ -773,7 +965,7 @@ export function completenessLevel(frontmatterText: string, checklist?: readonly 
   add("voice-content", 3, "body", bodyOk("voice-content"));
 
   // see skills/mstar-design-md/SKILL.md - Level computation: body items participate only when a checklist was given.
-  const participating = items.filter((it) => it.source === "frontmatter" || !bodyUnverified);
+  const participating = items.filter((it) => it.source === "frontmatter" || !bodyUnverified || it.ok);
   const failing = (level: number) => participating.filter((it) => it.level === level && !it.ok).map((it) => it.id);
   const fail1 = failing(1);
   const fail2 = failing(2);
@@ -798,7 +990,7 @@ export function completenessLevel(frontmatterText: string, checklist?: readonly 
     // without body confirmation the engine cannot certify it. (In this
     // branch `checklist` is undefined by definition of bodyUnverified.)
     level = "Standard";
-    missing = [...L3_BODY_ITEM_IDS];
+    missing = L3_BODY_ITEM_IDS.filter((id) => !bodyOk(id));
   }
 
   // see skills/mstar-design-md/SKILL.md - Placeholder markers (design-md-spec §5) → upgrade suggestion.

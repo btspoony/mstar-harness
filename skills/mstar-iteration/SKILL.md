@@ -37,7 +37,7 @@ execute → close 连续编排，不做例行 yes/no check-in。CI/AI review 波
 ## Decision Rules
 - 一次迭代 = 一条有序 PR 链；开 PR、merge-ready 或单层 merge 都不是迭代完成。
 - 不跳过 thread gate、compound、整链证明或 Run Close Out；不在 delivery/主 checkout 改产品代码。
-- 不使用退役命令、DB 执行权威、执行席位、lease 或兼容路径；按门禁运行 `mstar verify --run <id>`、`mstar worktree verify --run <id>`，失败如实停在当前 phase。
+- 不使用退役命令、DB 执行权威、执行席位、lease 或兼容路径；按门禁运行 `mstar verify status --run <id>`、`mstar worktree verify --run <id>`，失败如实停在当前 phase。
 ## 产物存储位置
 路径 SSOT → `mstar-conventions/references/artifact-storage-paths.md`。Run → `{RUNS_DIR}/<run-id>/{ledger.json,ledger.md,merge.lock}`；package → `{ITERATION_DIR}/<iteration-id>/`。模板 → `references/iteration-compass-template.md`；边界 → `references/iteration-artifact-boundaries.md`。
 ## Workflow
