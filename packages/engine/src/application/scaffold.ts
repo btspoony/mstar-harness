@@ -777,23 +777,25 @@ function writeBootstrapMstarc(
   decisionsDir: string | null,
 ): void {
   const file = join(root, MSTARC_FILE);
-  if (findMstarc(root, root) !== null) {
+  const harnessDir = join(root, ".mstar");
+  const existingMstarc = findMstarc(harnessDir, root);
+  if (existingMstarc !== null) {
     if (decisionsDir === null) return;
-    const loaded = loadMstarc(root, root, { ignoreLanguage: true });
+    const loaded = loadMstarc(harnessDir, root, { ignoreLanguage: true });
     if (loaded === null || loaded.config.decisionsDir !== undefined) return;
     try {
-      if (!lstatSync(file).isFile()) return;
+      if (!lstatSync(existingMstarc).isFile()) return;
     } catch {
       return;
     }
-    const current = readFileSync(file, "utf8");
+    const current = readFileSync(existingMstarc, "utf8");
     const eol = current.includes("\r\n") ? "\r\n" : "\n";
-    const line = `decisions_dir=${relative(root, decisionsDir)}`;
+    const line = `decisions_dir=${relative(dirname(existingMstarc), decisionsDir)}`;
     const configHeader = /^\[config\][ \t]*(\r?\n|$)/m;
     const next = configHeader.test(current)
       ? current.replace(configHeader, (match) => (match.endsWith("\n") ? `${match}${line}${eol}` : `${match}${eol}${line}${eol}`))
       : `${current}${current === "" || current.endsWith("\n") ? "" : eol}[config]${eol}${line}${eol}`;
-    writeFileSync(file, next, "utf8");
+    writeFileSync(existingMstarc, next, "utf8");
     return;
   }
   const content =
