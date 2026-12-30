@@ -266,7 +266,7 @@ describe("Gate Card single delivery score (Plan A)", () => {
     });
     const lines = body.split("\n");
     expect(lines[0]).toBe("## \u23F8\uFE0F Verdict: `incomplete` \u00b7 80 / 100 (partial)");
-    expect(lines[2]).toBe("Round 1 \u00b7 `a4f9c2e` \u00b7 Gate 80 passed");
+    expect(lines[2]).toBe("Round 1 \u00b7 `a4f9c2e` \u00b7 Gate 80");
     expect(lines[0]).not.toContain("confidence");
     expect(lines[2]).not.toContain("confidence");
     expect(lines[2]).not.toContain("Confidence");
