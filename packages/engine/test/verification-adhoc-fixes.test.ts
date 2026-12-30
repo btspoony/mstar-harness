@@ -309,12 +309,12 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     const harness = makeTempDir("waiver-revision");
     const planPath = writeText(
       join(harness, "plans", "p-rev.md"),
-      "---\nplan_id: p-rev\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r1\nprototype_revision: p1\n---\n\n## Goal Contract\n- G1: Rev\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
+      "---\nplan_id: p-rev\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r1+hotfix\nprototype_revision: p1\n---\n\n## Goal Contract\n- G1: Rev\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
     );
     initVerification({ harnessRoot: harness, runId: "run-rev", planId: "p-rev", planFilePath: planPath, cwd: harness });
     const manifestPath = join(harness, "evidence", "run-rev", "p-rev", "manifest.json");
     const manifest = readManifestFile(manifestPath);
-    manifest.goal_contract_revision = "r2";
+    manifest.goal_contract_revision = "r2+hotfix";
     manifest.prototype_revision = "p2";
     manifest.memos = [
       {
@@ -337,14 +337,14 @@ describe("ad-hoc verification fixes (I-001582)", () => {
       },
     ];
     writeText(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-    const r2Plan = "---\nplan_id: p-rev\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r2\nprototype_revision: p2\n---\n\n## Goal Contract\n- G1: Rev\n\n## Verification Checkpoints\n- CP1: probe=ok\n";
+    const r2Plan = "---\nplan_id: p-rev\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r2+hotfix\nprototype_revision: p2\n---\n\n## Goal Contract\n- G1: Rev\n\n## Verification Checkpoints\n- CP1: probe=ok\n";
     writeText(planPath, r2Plan);
     const beforeResolve = inspectVerification({ harnessRoot: harness, runId: "run-rev", planId: "p-rev", planFilePath: planPath });
     expect(beforeResolve.gate?.missing_checkpoints ?? []).toContain("CP1");
     const decisionsPath = join(harness, "evidence", "run-rev", "p-rev", "owner-decisions.md");
     writeText(
       decisionsPath,
-      "# Owner Decisions\n\n## Owner decision\n\n```yaml\ndecision_id: \"dec-1\"\nreceipt_id: \"OD-001\"\naction: \"owner-waive\"\ndecision_key: \"steering:memo-001\"\ntarget_revision: \"r2+p2\"\nbundle_id: \"evidence:run-rev/p-rev\"\ndecided_at: \"2026-01-01T00:00:00.000Z\"\n```\n\n",
+      "# Owner Decisions\n\n## Owner decision\n\n```yaml\ndecision_id: \"dec-1\"\nreceipt_id: \"OD-001\"\naction: \"owner-waive\"\ndecision_key: \"steering:memo-001\"\ntarget_revision: \"r2+hotfix+p2\"\nbundle_id: \"evidence:run-rev/p-rev\"\ndecided_at: \"2026-01-01T00:00:00.000Z\"\n```\n\n",
     );
     resolveSteeringMemo({
       harnessRoot: harness,
@@ -359,12 +359,12 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     const afterResolve = inspectVerification({ harnessRoot: harness, runId: "run-rev", planId: "p-rev", planFilePath: planPath });
     expect(afterResolve.gate?.missing_checkpoints ?? []).not.toContain("CP1");
     const afterManifest = readManifestFile(manifestPath);
-    afterManifest.goal_contract_revision = "r3";
+    afterManifest.goal_contract_revision = "r3+hotfix";
     afterManifest.prototype_revision = "p3";
     writeText(manifestPath, `${JSON.stringify(afterManifest, null, 2)}\n`);
     writeText(
       planPath,
-      "---\nplan_id: p-rev\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r3\nprototype_revision: p3\n---\n\n## Goal Contract\n- G1: Rev\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
+      "---\nplan_id: p-rev\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r3+hotfix\nprototype_revision: p3\n---\n\n## Goal Contract\n- G1: Rev\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
     );
     const later = inspectVerification({ harnessRoot: harness, runId: "run-rev", planId: "p-rev", planFilePath: planPath });
     expect(later.gate?.missing_checkpoints ?? []).toContain("CP1");

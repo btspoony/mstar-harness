@@ -1003,18 +1003,20 @@ function activeOwnerWaiverReceiptForMemo(args: {
     if (key !== `steering:${args.memoId}` && key !== args.memoId) continue;
     const target = record.targetRevision.trim();
     if (args.prototypeRevision !== null && args.prototypeRevision !== "" && target !== "" && target !== "N/A") {
-      const segments = target.split("+").map((segment) => segment.trim()).filter(Boolean);
-      const prototypeSegment = segments.length > 0 ? segments[segments.length - 1] : "";
-      const goalSegment = segments.length >= 2 ? segments[0]! : "";
-      if (prototypeSegment !== args.prototypeRevision) continue;
-      if (
+      const goalKnown =
         args.goalContractRevision !== null &&
         args.goalContractRevision !== "" &&
         args.goalContractRevision !== "N/A" &&
-        args.goalContractRevision !== "ad-hoc" &&
-        segments.length >= 2 &&
-        goalSegment !== args.goalContractRevision
-      ) continue;
+        args.goalContractRevision !== "ad-hoc";
+      if (target.includes("+")) {
+        if (goalKnown) {
+          if (target !== `${args.goalContractRevision}+${args.prototypeRevision}`) continue;
+        } else if (!target.endsWith(`+${args.prototypeRevision}`)) {
+          continue;
+        }
+      } else if (target !== args.prototypeRevision) {
+        continue;
+      }
     }
     const bundle = record.bundleId.trim();
     if (bundle === "") continue;
