@@ -192,6 +192,7 @@ describe("mstar view decide steering receipt atomicity", () => {
   });
 
   test("read-only owner-decisions.md refuses fix-reverify without resolving the memo", async () => {
+    if (typeof process.getuid === "function" && process.getuid() === 0) return;
     const fixture = await seededFixture(true);
     const ctx = invocation(fixture.root);
     const original = "# Owner Decisions\n\n";
