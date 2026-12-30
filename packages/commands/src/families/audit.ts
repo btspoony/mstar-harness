@@ -217,14 +217,14 @@ function makeHealthDefinition(): CommandDefinition<HealthInput, unknown> {
       path: ["audit", "health"],
       arguments: [],
       options: [
-        { key: "projectDir", flags: "--project-dir <abs>", required: false, help: "Absolute project root holding .agents/skills/{design-principles,project-goals}/SKILL.md; defaults to the invocation workspace." },
+        { key: "projectDir", flags: "--project-dir <abs>", required: false, help: "Absolute project root holding {DECISIONS_DIR}/{principles.md,goals.md,autonomy.md} and .agents/skills/project-decision/SKILL.md; defaults to the invocation workspace." },
         { key: "harness", flags: "--harness <abs>", required: false, help: "Absolute harness root holding notes/, evidence/, and planboard.md; defaults to the resolved control root or <project-dir>/.mstar when present." },
       ],
     },
     input, output: commandEnvelopeSchema, effects: ["read"],
-    description: "Read-only compass and subsystem health miner: checks .agents/skills/{design-principles,project-goals}/SKILL.md for sync_commit drift, line budget, Autonomy Tiers, and subsystem goals, summarizes active owner-decisions.md overrides and planboard.md counts, and emits zero-write mstar planboard add suggestions.",
+    description: "Read-only decision corpus health miner: checks {DECISIONS_DIR}/{principles.md,goals.md,autonomy.md} and active precedents/*.md for sync_commit drift, line budget, Autonomy Tiers, and subsystem goals, advises when the fixed .agents/skills/project-decision/SKILL.md router is missing, summarizes active owner-decisions.md overrides and planboard.md counts, and emits zero-write mstar planboard add suggestions.",
     requirements: (["cli", "mcp"] as const).flatMap((route) => [
-      { name: "projectDir", ownership: "caller" as const, route, required: false, constraint: "absolute project root containing .agents/skills/{design-principles,project-goals}/SKILL.md; defaults to the invocation workspace on the CLI" },
+      { name: "projectDir", ownership: "caller" as const, route, required: false, constraint: "absolute project root containing {DECISIONS_DIR}/{principles.md,goals.md,autonomy.md}; defaults to the invocation workspace on the CLI" },
       { name: "harness", ownership: "caller" as const, route, required: false, constraint: "optional absolute harness root containing notes/, evidence/, and planboard.md" },
     ]),
     async execute(raw, context) {

@@ -166,7 +166,7 @@ export function mstarcDirOverride(harnessDir: string, key: MstarcStringKey): str
 }
 
 /** The corpus keys a tracked-dir resolver acts on. */
-export type TrackedDirKey = "specsDir" | "knowledgeDir" | "adrDir";
+export type TrackedDirKey = "specsDir" | "knowledgeDir" | "adrDir" | "decisionsDir";
 
 /** The `.mstarc` declaration and candidate chain one corpus resolution acts on. */
 export type TrackedDirFact = { declared: string | null; candidates: readonly string[] };
@@ -199,11 +199,13 @@ export function trackedDirCandidates(
       ? [[".agents", "specs"], ["docs", "specs"], ["specs"]]
       : key === "adrDir"
         ? [[".agents", "adr"], ["docs", "adr"]]
-        : [[".agents", "knowledge"]];
+        : key === "decisionsDir"
+          ? [[".agents", "decisions"], ["docs", "decisions"]]
+          : [[".agents", "knowledge"]];
   return { declared: null, candidates: [...new Set(chain.map((segments) => join(root, ...segments)))] };
 }
 
-const CORPUS_DEFAULTS = { specsDir: "specs", knowledgeDir: "knowledge", adrDir: "adr" } as const;
+const CORPUS_DEFAULTS = { specsDir: "specs", knowledgeDir: "knowledge", adrDir: "adr", decisionsDir: "decisions" } as const;
 
 /**
  * Resolve a corpus dir from a fact already read, so a caller that must also
@@ -294,7 +296,7 @@ export function resolveIterationDir(harnessDir: string): string {
   return join(resolve(harnessDir), "iterations");
 }
 
-/** Options for `resolveKnowledgeDir` / `resolveAdrDir`. */
+/** Options for `resolveKnowledgeDir` / `resolveAdrDir` / `resolveDecisionsDir`. */
 export type ResolveTrackedDirOptions = ResolveSpecsDirOptions;
 
 /** Resolve `{KNOWLEDGE_DIR}`. */
@@ -307,13 +309,18 @@ export function resolveAdrDir(harnessDir: string, opts: ResolveTrackedDirOptions
   return resolveTrackedDir(harnessDir, opts, "adrDir");
 }
 
+/** Resolve `{DECISIONS_DIR}`. */
+export function resolveDecisionsDir(harnessDir: string, opts: ResolveTrackedDirOptions = {}): string {
+  return resolveTrackedDir(harnessDir, opts, "decisionsDir");
+}
+
 /**
- * Resolve a tracked-result dir (`specs` / `knowledge` / `adr`) for a caller checkout.
+ * Resolve a tracked-result dir (`specs` / `knowledge` / `adr` / `decisions`) for a caller checkout.
  */
 export function resolveTrackedResultDir(
   callerCheckoutRoot: string,
   harnessDir: string,
-  key: "specsDir" | "knowledgeDir" | "adrDir",
+  key: TrackedDirKey,
 ): string {
   const harness = resolve(harnessDir);
   const mainRoot = mainWorktreeRoot(harness) ?? dirname(harness);
@@ -531,7 +538,7 @@ export function resolveReviewRunDir(opts: { reviewsDir: string; date?: string; s
 /** Options for `resolveScaffoldDirs` / `scaffoldHarness`. */
 export type ScaffoldOptions = {
   harnessDir?: string;
-  compass?: boolean;
+  decisions?: boolean;
 };
 
 /** Resolve the scaffold target dirs for `root`. */

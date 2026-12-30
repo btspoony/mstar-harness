@@ -3,10 +3,10 @@ import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from "n
 import path from "node:path";
 import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveKnowledgeDir, resolveSpecsDir, resolveRunsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir, resolvePlanDir } from "@mstar-harness/engine/kernel";
+import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveDecisionsDir, resolveKnowledgeDir, resolveSpecsDir, resolveRunsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir, resolvePlanDir } from "@mstar-harness/engine/kernel";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
-import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkDesignContrast, checkFixtureSync, checkKnowledgeStaleness, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, checkSingleSource, classifySkillLint, collectDesignConsumerFiles, collectDesignGlobFiles, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, knownTokensByTheme, lintRepoSkills, LOCKED_PATHS_FILE, normalizeRepoPath, parseDesignFixture, parseDesignFrontmatter, scanDanglingCssVars, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
+import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkDesignContrast, checkFixtureSync, checkKnowledgeStaleness, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, checkSingleSource, classifySkillLint, collectDesignConsumerFiles, collectDesignGlobFiles, completenessLevel, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, knownTokensByTheme, lintDecisionsCorpus, lintRepoSkills, LOCKED_PATHS_FILE, normalizeRepoPath, parseDesignFixture, parseDesignFrontmatter, scanDanglingCssVars, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
 import type { AdrLintFailure, MarkdownLinkDiagnostic, LintProfile, PlanEvidenceBaselines, TestHygieneFileInput } from "@mstar-harness/engine/lint";
 import { VERSION_PIN_BASELINE_PATH, VERSION_PIN_BASELINE_STALE_CODE, readVersionPinBaseline, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinBaseline } from "@mstar-harness/engine/lint";
 import { CAPABILITY_TRIGGER_FACTS, DIRECT_REQUEST_KINDS, DIRECT_STARTUP_EXCLUSIONS, ROLE_CAPABILITY_DECLARATIONS, ROLE_MAPPING, effectiveDirectTriggers, resolveAssignmentDispatch, resolveAssignmentPreset, resolveDirectRequest, runBoundedUnit, selectCapabilityClosure, selectedTargetsResolve } from "@mstar-harness/engine/lint";
@@ -479,6 +479,7 @@ const corpusDirs = {
   adr: { key: "adrDir", mstarcKey: "adr_dir", resolve: resolveAdrDir },
   specs: { key: "specsDir", mstarcKey: "specs_dir", resolve: resolveSpecsDir },
   knowledge: { key: "knowledgeDir", mstarcKey: "knowledge_dir", resolve: resolveKnowledgeDir },
+  decisions: { key: "decisionsDir", mstarcKey: "decisions_dir", resolve: resolveDecisionsDir },
 } as const;
 type CorpusType = keyof typeof corpusDirs;
 
@@ -535,9 +536,13 @@ function corpusRefusal(
       ? cause === "not-directory"
         ? "declare specs_dir in .mstarc as a directory, create the directory, or pass it as the target"
         : "declare specs_dir in .mstarc, create the directory, or pass it as the target"
-      : cause === "not-directory"
-        ? "declare knowledge_dir in .mstarc as a directory, create the directory, or pass it as the target"
-        : "declare knowledge_dir in .mstarc, create the directory, or pass it as the target";
+      : type === "decisions"
+        ? cause === "not-directory"
+          ? "declare decisions_dir in .mstarc as a directory, create the directory, or pass it as the target"
+          : "declare decisions_dir in .mstarc, create the directory, or pass it as the target"
+        : cause === "not-directory"
+          ? "declare knowledge_dir in .mstarc as a directory, create the directory, or pass it as the target"
+          : "declare knowledge_dir in .mstarc, create the directory, or pass it as the target";
   return {
     ok: false,
     envelope: refusal(
@@ -1420,7 +1425,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         // commands; the envelope, exit code and count lines stay byte-identical.
         const annotations = input.annotations === true ? (line: string) => context.effects.writeStderr?.(line) : undefined;
         const forced = input.type?.trim().toLowerCase();
-        const known = ["plan", "skill", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown", "compound", "design-md", "repo-skills", "test-hygiene", "locked-paths", "arch-boundary"];
+        const known = ["plan", "skill", "report", "code", "finding", "provenance", "specs", "adr", "acceptance", "iteration", "knowledge", "markdown", "compound", "design-md", "repo-skills", "decisions", "test-hygiene", "locked-paths", "arch-boundary"];
         if (forced !== undefined && !known.includes(forced)) throw new SddScriptError(`usage: lint --type must be one of ${known.join(" | ")}, got ${JSON.stringify(input.type)}`, 2);
         // why: an explicitly empty --plan would otherwise fall back to the
         // structural-only check, so the run would answer for no comparison the
@@ -1457,8 +1462,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         }
         if (abs === undefined) {
           throw new SddScriptError(forced === undefined
-            ? "usage: lint <target> (file or dir) - or omit the target only with --type adr | specs | knowledge | repo-skills | test-hygiene | locked-paths | arch-boundary"
-            : `usage: lint --type ${forced} needs a target - only adr | specs | knowledge | repo-skills | test-hygiene | locked-paths | arch-boundary resolve their directory without one`, 2);
+            ? "usage: lint <target> (file or dir) - or omit the target only with --type adr | specs | knowledge | decisions | repo-skills | test-hygiene | locked-paths | arch-boundary"
+            : `usage: lint --type ${forced} needs a target - only adr | specs | knowledge | decisions | repo-skills | test-hygiene | locked-paths | arch-boundary resolve their directory without one`, 2);
         }
         if (!existsSync(abs)) throw new ValidationInputError(`lint target not found: ${abs}`);
         const isDir = statSync(abs).isDirectory();
@@ -1754,6 +1759,43 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           return violations.length > 0
             ? annotate(refusal(id, violations[0]!.code, "lint violations found", { results, exempt: skillProfile.mode === null }, "Resolve each reported lint violation, then rerun mstar lint <target> --type skill."), annotations, context.cwd)
             : annotate(ok(id, { results, exempt: skillProfile.mode === null }), annotations, context.cwd);
+        }
+        if (forced === "decisions") {
+          const targetDir = isDir ? abs : path.dirname(abs);
+          const decisionsRoot = probeCheckoutRoot(targetDir) ?? targetDir;
+          const decisions = lintDecisionsCorpus(decisionsRoot, { decisionsDir: targetDir });
+          const results = decisions.results.map((row) => ({ file: row.file, violations: row.violations as Violation[], markers: row.markers }));
+          if (decisions.warnings.length > 0) {
+            context.effects.writeStderr?.(`decisions warnings: ${decisions.warnings.length}`);
+          }
+          const payload = { results, warnings: decisions.warnings, decisionsDir: decisions.decisionsDir, precedents: decisions.precedents };
+          if (decisions.symlinkRefused !== null) {
+            return annotate(
+              refusal(
+                id,
+                "decisions.symlink-refused",
+                `Refusing to follow symlinked decisions path: ${decisions.symlinkRefused}`,
+                payload,
+                "Replace the symlinked entry with a regular directory or file under the repository root, then rerun mstar lint --type decisions.",
+              ),
+              annotations,
+              context.cwd,
+            );
+          }
+          const firstCode = results.flatMap((row) => row.violations)[0]?.code ?? "decisions.file-missing";
+          return decisions.ok
+            ? annotate(ok(id, payload), annotations, decisionsRoot)
+            : annotate(
+                refusal(
+                  id,
+                  firstCode,
+                  "decisions lint violations found",
+                  payload,
+                  "Resolve each reported decisions violation (frontmatter, sync_commit drift, goals table, autonomy tiers or precedent fields), then rerun mstar lint --type decisions.",
+                ),
+                annotations,
+                decisionsRoot,
+              );
         }
         if (forced === "repo-skills") {
           const targetRoot = probeCheckoutRoot(probePath) ?? (isDir ? abs : path.dirname(abs));

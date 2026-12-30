@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { hasUnpinnedFrontmatterSyncCommit, scaffoldHarness, syncAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
-import { CANONICAL_ROLE_IDS, CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, HOST_IDS, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveRunsDir, TOOL_SIGNALS, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
+import { CANONICAL_ROLE_IDS, CollaborationIdentityError, CoordinationError, detectHost, emitGitignoreSnippet, GLOBAL_CONFIG_DIR, HarnessLayoutKeyRetiredError, hasHarnessRootDeclaration, HOST_IDS, LanguageConfigError, LOCAL_CONFIG_FILE, readMainWorktree, resolveAdrDir, resolveCollaborationLocation, resolveDecisionsDir, resolveHarnessDir, resolveIterationDir, resolveKnowledgeDir, resolveLanguagePreferences, resolveNotesDir, resolvePlanDir, resolveProcessHarnessDir, resolveProjectRoot as projectRootFrom, resolveReviewDir, resolveScaffoldDirs, resolveSddDir, resolveSkillRoot, resolveSpecsDir, resolveTrackedResultDir, resolveRunsDir, TOOL_SIGNALS, validateLanguageConfigForWrite, writeProcessLanguageConfig } from "@mstar-harness/engine/kernel";
 import type { CollaborationLocation, HostId, ProcessLanguage, StoreContext, ToolSignal } from "@mstar-harness/engine/kernel";
 import { checkPathOwnership, isResultPath, nearestExistingDir, pathOwnershipWarning, probeCheckoutRoot, probePathOwnership, setArtifactStore, createFsStore } from "@mstar-harness/engine/run";
 import type { PathOwnershipFinding, PathOwnershipTarget, PathOwnershipWarning } from "@mstar-harness/engine/run";
@@ -53,7 +53,7 @@ const agentsTemplate = `# AGENTS.md \u2014 .agents/ (harness layer, distinct fro
   overrides them (resolve the live values with \`mstar harness paths\`):
   {HARNESS_DIR} = .mstar/; {PLAN_DIR} = .mstar/plans/; {SDD_DIR} = .mstar/sdd/<plan-id>/;
   {ITERATION_DIR} = .mstar/iterations/; {KNOWLEDGE_DIR} = .agents/knowledge/;
-  {SPECS_DIR} = .agents/specs/; {ADR_DIR} = .agents/adr/; {WORKFLOW_DIR} = .mstar/workflows/;
+  {SPECS_DIR} = .agents/specs/; {ADR_DIR} = .agents/adr/; {DECISIONS_DIR} = .agents/decisions/; {WORKFLOW_DIR} = .mstar/workflows/;
   {NOTES_DIR} = .mstar/notes/ (SSOT: skills/mstar-conventions; .mstarc declares the layout).
 - Process vs results: process artifacts (plans/, iterations/, sdd/, workflows/,
   notes/) stay under {HARNESS_DIR} and are gitignored; results (this file, {KNOWLEDGE_DIR},
@@ -132,12 +132,12 @@ async function withLayoutRefusal(
     }
     if (error instanceof Error && (
       error.message.startsWith("harness.init-skill.symlink-refused:")
-      || error.message.startsWith("compass.init-skill.symlink-refused:")
+      || error.message.startsWith("decisions.init.symlink-refused:")
       || error.message.startsWith("design-md.init-skill.symlink-refused:")
     )) {
       const code = error.message.slice(0, error.message.indexOf(":"));
-      const recovery = code === "compass.init-skill.symlink-refused"
-        ? "Replace the symlinked .agents/skills entry with a regular directory or file under the repository root, then rerun mstar harness init --compass."
+      const recovery = code === "decisions.init.symlink-refused"
+        ? "Replace the symlinked .agents or {DECISIONS_DIR} entry with a regular directory or file under the repository root, then rerun mstar harness init --decisions."
         : code === "harness.init-skill.symlink-refused" || commandId === "harness.init"
           ? "Replace the symlinked .agents/skills entry with a regular directory or file under the repository root, then rerun mstar harness init."
           : "Replace the symlinked .agents/skills entry with a regular directory or file under the repository root, then rerun mstar design-md init-skill.";
@@ -396,12 +396,12 @@ function pathCheckEnvelope(
         ? "Make the local notes directory Git-ignored: add the notes path to .gitignore (the default .mstar/ rule covers {HARNESS_DIR}/notes/) or declare a Git-ignored path with notes_dir in .mstarc. To recheck the same <path> you named, run mstar harness paths --check <path>."
         : "Make the local notes directory Git-ignored: add the notes path to .gitignore (the default .mstar/ rule covers {HARNESS_DIR}/notes/) or declare a Git-ignored path with notes_dir in .mstarc. Run mstar harness paths --check."
       : namedPath
-        ? "Keep Git-ignored harness files in the control checkout and committable results in the checkout that carries your branch; if a result dir is ignored, write it under .agents/ or declare specs_dir / knowledge_dir / adr_dir in .mstarc. To recheck the same <path> you named, run mstar harness paths --check <path>."
-        : "Keep Git-ignored harness files in the control checkout and committable results in the checkout that carries your branch; if a result dir is ignored, write it under .agents/ or declare specs_dir / knowledge_dir / adr_dir in .mstarc. Run mstar harness paths --check.",
+        ? "Keep Git-ignored harness files in the control checkout and committable results in the checkout that carries your branch; if a result dir is ignored, write it under .agents/ or declare specs_dir / knowledge_dir / adr_dir / decisions_dir in .mstarc. To recheck the same <path> you named, run mstar harness paths --check <path>."
+        : "Keep Git-ignored harness files in the control checkout and committable results in the checkout that carries your branch; if a result dir is ignored, write it under .agents/ or declare specs_dir / knowledge_dir / adr_dir / decisions_dir in .mstarc. Run mstar harness paths --check.",
   });
 }
 
-async function scaffoldHarnessAt(commandId: string, input: { path?: string; compass?: boolean }, context: InvocationContext): Promise<CommandEnvelope> {
+async function scaffoldHarnessAt(commandId: string, input: { path?: string; decisions?: boolean }, context: InvocationContext): Promise<CommandEnvelope> {
   // see packages/engine/src/application/scaffold.ts
   // A scaffold WRITES, so it may only land in a directory somebody named:
   // the explicit `path`, the declared workspace, or the pinned harness. On
@@ -418,16 +418,24 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; comp
   // that checkout instead of re-deriving a root from the workspace.
   const root = input.path === undefined ? context.cwd : resolveCliPath(input.path, context.cwd);
   setArtifactStore(createFsStore(resolveScaffoldDirs(root).harnessDir));
-  const compass = input.compass === true;
+  const decisions = input.decisions === true;
   const { harnessDir: resolvedHarness } = resolveScaffoldDirs(root);
-  const workspaceRootForCompass = path.dirname(resolvedHarness);
-  const compassTargets = [
-    ".agents/skills/design-principles/SKILL.md",
-    ".agents/skills/project-goals/SKILL.md",
-  ] as const;
-  const readRegularCompassFile = (rel: string): string | null => {
-    const parts = rel.split("/");
-    let cur = workspaceRootForCompass;
+  const workspaceRootForDecisions = path.dirname(resolvedHarness);
+  const decisionsDir = decisions
+    ? resolveDecisionsDir(resolvedHarness, { create: false, repoRoot: workspaceRootForDecisions })
+    : null;
+  const readRegularDecisionsFile = (abs: string): string | null => {
+    const rel = path.relative(workspaceRootForDecisions, abs);
+    if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
+      try {
+        const st = fs.lstatSync(abs);
+        return st.isFile() && !st.isSymbolicLink() ? fs.readFileSync(abs, "utf8") : null;
+      } catch {
+        return null;
+      }
+    }
+    let cur = workspaceRootForDecisions;
+    const parts = rel.split(path.sep).filter((part) => part !== "");
     for (let i = 0; i < parts.length; i += 1) {
       cur = path.join(cur, parts[i]!);
       try {
@@ -439,18 +447,31 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; comp
         return null;
       }
     }
-    return fs.readFileSync(cur, "utf8");
+    try {
+      return fs.readFileSync(abs, "utf8");
+    } catch {
+      return null;
+    }
   };
-  const compassBefore = compass
-    ? new Map(
-        compassTargets.map((rel) => {
-          const text = readRegularCompassFile(rel);
-          if (text === null) return [rel, "absent" as const];
-          return [rel, hasUnpinnedFrontmatterSyncCommit(text) ? ("unpinned" as const) : ("pinned" as const)];
-        }),
-      )
+  const decisionsStateOf = (abs: string): "absent" | "unpinned" | "pinned" => {
+    const text = readRegularDecisionsFile(abs);
+    if (text === null) return "absent";
+    return hasUnpinnedFrontmatterSyncCommit(text) ? "unpinned" : "pinned";
+  };
+  const routerTarget = path.join(workspaceRootForDecisions, ".agents", "skills", "project-decision", "SKILL.md");
+  const decisionsTargets: string[] = decisionsDir === null
+    ? []
+    : [
+        routerTarget,
+        path.join(decisionsDir, "principles.md"),
+        path.join(decisionsDir, "goals.md"),
+        path.join(decisionsDir, "autonomy.md"),
+        path.join(decisionsDir, "precedents", "README.md"),
+      ];
+  const decisionsBefore = decisions
+    ? new Map(decisionsTargets.map((target) => [target, decisionsStateOf(target)]))
     : null;
-  const harnessDir = await scaffoldHarness(root, compass ? { compass: true } : {});
+  const harnessDir = await scaffoldHarness(root, decisions ? { decisions: true } : {});
   const notesDir = resolveScaffoldDirs(root).notesDir;
   const created: string[] = [];
   const skipped: string[] = [];
@@ -489,16 +510,17 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; comp
     created.push(".agents/AGENTS.md");
   } else skipped.push(".agents/AGENTS.md (already present)");
   const warnings: string[] = [];
-  if (compassBefore !== null) {
-    for (const rel of compassTargets) {
-      const prev = compassBefore.get(rel);
-      const text = readRegularCompassFile(rel);
+  if (decisionsBefore !== null) {
+    for (const target of decisionsTargets) {
+      const prev = decisionsBefore.get(target);
+      const text = readRegularDecisionsFile(target);
       const stillUnpinned = text !== null && hasUnpinnedFrontmatterSyncCommit(text);
+      const rel = path.relative(workspaceRootForDecisions, target).split(path.sep).join("/");
       if (prev === "absent") created.push(rel);
       else if (prev === "unpinned" && !stillUnpinned) created.push(`${rel} (pinned sync_commit)`);
       else skipped.push(`${rel} (already present)`);
-      if (stillUnpinned) {
-        warnings.push(`${rel} has sync_commit: "unpinned" because this repository has no commit yet. Create your first commit, then rerun mstar harness init --compass (or pin sync_commit to git rev-parse HEAD) so mstar lint --type repo-skills passes.`);
+      if (target !== routerTarget && stillUnpinned) {
+        warnings.push(`${rel} has sync_commit: "unpinned" because this repository has no commit yet. Create your first commit, then rerun mstar harness init --decisions (or pin sync_commit to git rev-parse HEAD) so mstar lint --type decisions passes.`);
       }
     }
   }
@@ -542,7 +564,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
   // as the process root is the confusion this command exists to remove.
   if (unavailable !== undefined) {
     return refusalEnvelope({ command: commandId, status: "refused", code: unavailable.code, exitCode: 1, message: `the checkout cannot read its control root`, details: {
-      startDir, harnessDir: null, specsDir: null, runsDir: null, notesDir: null, reviewDir: null, ...control, local: { harnessDir },
+        startDir, harnessDir: null, specsDir: null, decisionsDir: null, runsDir: null, notesDir: null, reviewDir: null, ...control, local: { harnessDir },
     } , recovery: "From the main worktree: run mstar status snapshot; or run mstar harness paths and use its controlHarnessDir."});
   }
   if (linkedWorktree && controlRoot !== null) {
@@ -552,7 +574,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
     // the process documents live at the control harness.
     if (controlHarnessDir === null) {
       return refusalEnvelope({ command: commandId, status: "refused", code: "path.harness-not-found", exitCode: 1, message: `no control harness dir found for the linked checkout ${startDir} (control root ${controlRoot})`, details: {
-        startDir, harnessDir: null, specsDir: null, runsDir: null, notesDir: null, reviewDir: null, ...control, local: { harnessDir },
+        startDir, harnessDir: null, specsDir: null, decisionsDir: null, runsDir: null, notesDir: null, reviewDir: null, ...control, local: { harnessDir },
       } , recovery: "From the main worktree: run mstar harness init; or run mstar harness paths and use its controlHarnessDir."});
     }
   // see docs/specs/architecture/collaboration-authority.md
@@ -572,6 +594,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
       specsDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "specsDir"),
       knowledgeDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "knowledgeDir"),
       adrDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "adrDir"),
+      decisionsDir: resolveTrackedResultDir(trackedBase, controlHarnessDir, "decisionsDir"),
       runsDir: resolveRunsDir(controlRoot),
       notesDir: resolveNotesDir(controlRoot),
       reviewDir: resolveReviewDir(controlRoot),
@@ -583,6 +606,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
         specsDir: harnessDir === null ? null : resolveSpecsDir(harnessDir, { create: false, repoRoot }),
         knowledgeDir: harnessDir === null ? null : resolveKnowledgeDir(harnessDir, { create: false, repoRoot }),
         adrDir: harnessDir === null ? null : resolveAdrDir(harnessDir, { create: false, repoRoot }),
+        decisionsDir: harnessDir === null ? null : resolveDecisionsDir(harnessDir, { create: false, repoRoot }),
         runsDir: harnessDir === null ? null : resolveRunsDir(startDir),
         notesDir: harnessDir === null ? null : resolveNotesDir(startDir),
         reviewDir: harnessDir === null ? null : resolveReviewDir(startDir),
@@ -591,7 +615,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
   }
   if (harnessDir === null) {
     return refusalEnvelope({ command: commandId, status: "refused", code: "path.harness-not-found", exitCode: 1, message: `no harness dir found from ${startDir}${controlRoot === null ? "" : ` (control root ${controlRoot})`}`, details: {
-      startDir, harnessDir: null, specsDir: null, runsDir: null, notesDir: null, reviewDir: null, ...control,
+      startDir, harnessDir: null, specsDir: null, decisionsDir: null, runsDir: null, notesDir: null, reviewDir: null, ...control,
     } , recovery: "Set the starting path to a directory inside an existing harness. Run mstar harness paths."});
   }
   return ok(commandId, {
@@ -600,6 +624,7 @@ async function resolveHarnessPaths(commandId: string, input: { path?: string }, 
     specsDir: resolveSpecsDir(harnessDir, { create: false, repoRoot }),
     knowledgeDir: resolveKnowledgeDir(harnessDir, { create: false, repoRoot }),
     adrDir: resolveAdrDir(harnessDir, { create: false, repoRoot }),
+    decisionsDir: resolveDecisionsDir(harnessDir, { create: false, repoRoot }),
     runsDir: resolveRunsDir(startDir),
     notesDir: resolveNotesDir(startDir),
     reviewDir: resolveReviewDir(startDir),
@@ -642,6 +667,7 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
             resolveTrackedResultDir(callerCheckoutRoot, processHarness, "specsDir"),
             resolveTrackedResultDir(callerCheckoutRoot, processHarness, "knowledgeDir"),
             resolveTrackedResultDir(callerCheckoutRoot, processHarness, "adrDir"),
+            resolveTrackedResultDir(callerCheckoutRoot, processHarness, "decisionsDir"),
           ];
     const probe = probePathOwnership(
       { path: startDir, result: isResultPath(startDir, resultDirs), ...(input.path.endsWith("/") ? { kind: "directory" as const } : {}) },
@@ -685,11 +711,12 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
   const specsDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "specsDir");
   const knowledgeDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "knowledgeDir");
   const adrDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "adrDir");
+  const decisionsDir = callerCheckoutRoot === null ? null : resolveTrackedResultDir(callerCheckoutRoot, processHarness, "decisionsDir");
   const notesDir = resolveNotesDir(processHarness, { harnessDir: processHarness });
   const targets: PathOwnershipTarget[] = [
   // see packages/engine/src/domains/run/path-check.ts
     // The result marking only adds the ignored-result warning.
-    ...[specsDir, knowledgeDir, adrDir].flatMap((dir) => (dir === null ? [] : [{ path: dir, result: true }])),
+    ...[specsDir, knowledgeDir, adrDir, decisionsDir].flatMap((dir) => (dir === null ? [] : [{ path: dir, result: true }])),
     { path: resolvePlanDir(processHarness) },
   // see packages/engine/src/kernel/path.ts
     // The per-plan join makes `dirname` the SDD base, declaration included.
@@ -725,6 +752,7 @@ async function checkHarnessPaths(commandId: string, input: { path?: string }, co
       specsDir,
       knowledgeDir,
       adrDir,
+      decisionsDir,
       notesDir,
       checked: targets,
     },
@@ -836,11 +864,11 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       cli: {
         path: ["harness", "init"],
         arguments: [{ key: "path", required: false, variadic: false }],
-        options: [{ key: "compass", flags: "--compass", required: false, help: "Opt-in: also seed starter <=1-page .agents/skills/{design-principles,project-goals}/SKILL.md templates (existing files are kept)." }],
+        options: [{ key: "decisions", flags: "--decisions", required: false, help: "Opt-in: also seed the static .agents/skills/project-decision/SKILL.md router and {DECISIONS_DIR}/ starter documents (existing files are kept; unpinned sync_commit is pinned on rerun)." }],
       },
-      input: z.object({ path: z.string().min(1).optional(), compass: z.boolean().optional() }),
+      input: z.object({ path: z.string().min(1).optional(), decisions: z.boolean().optional() }),
       effects: ["write"],
-      description: "Create the harness directories and local notes directory (pass --compass to opt in to starter design-principles and project-goals skills); then run mstar store init to activate execution authority.",
+      description: "Create the harness directories and local notes directory (pass --decisions to opt in to the project-decision router skill and {DECISIONS_DIR}/ corpus); then run mstar store init to activate execution authority.",
       async execute(input, context) {
         return withLayoutRefusal("harness.init", () => scaffoldHarnessAt("harness.init", input, context));
       },
@@ -852,7 +880,7 @@ export function getLocalCommandDefinitions(): readonly CommandDefinition[] {
       },
       input: z.object({ path: z.string().min(1).optional(), check: z.boolean().optional() }),
       effects: ["read"],
-      description: "Resolve harness, specs, knowledge, adr, workflow, notes and review directories from a start directory; --check verifies their ownership from Git state and that notes are Git-ignored.",
+      description: "Resolve harness, specs, knowledge, adr, decisions, workflow, notes and review directories from a start directory; --check verifies their ownership from Git state and that notes are Git-ignored.",
       async execute(input, context) {
         return withLayoutRefusal("harness.paths", () =>
           input.check === true ? checkHarnessPaths("harness.paths", input, context) : resolveHarnessPaths("harness.paths", input, context),

@@ -103,8 +103,8 @@ describe("CORPUS_DISCOVERY_SKILL active pre-edit recall", () => {
     const content = fs.readFileSync(skillPath, "utf8");
     expect(content).toMatch(/before\s+editing|pre-edit/i);
     expect(content).toMatch(/pitfall|lesson|spec/i);
-    expect(content).toContain("design-principles/SKILL.md");
-    expect(content).toContain("project-goals/SKILL.md");
+    expect(content).toContain("project-decision/SKILL.md");
+    expect(content).toContain("{DECISIONS_DIR}");
     expect(content).toMatch(/\b2\b/);
     expect(content).not.toMatch(/\bmstar\s+[a-z-]+/);
     expect(content).not.toContain("store.db");
@@ -469,121 +469,140 @@ describe("mstar harness sync-agents", () => {
   });
 });
 
-describe("opt-in compass skills (harness.init --compass + repo-skills lint)", () => {
-  test("plain harness.init omits compass skills; --compass seeds <=80-line zero-CLI skills, skips existing, and refuses symlinks", async () => {
-    const plainRepo = makeTempRepo("mstar-compass-plain-");
+describe("opt-in decisions corpus (harness.init --decisions + lint --type decisions)", () => {
+  test("plain harness.init omits decisions seeds; --decisions seeds the router and corpus, skips existing, and refuses symlinks", async () => {
+    const plainRepo = makeTempRepo("mstar-decisions-plain-");
     writeFile(plainRepo, "README.md", "# Plain\n");
     commitAll(plainRepo, "init");
     const plainInit = await executeCommand("harness.init", { path: plainRepo }, makeContext(plainRepo));
     expect(plainInit.exitCode).toBe(0);
-    expect(fs.existsSync(path.join(plainRepo, ".agents/skills/design-principles/SKILL.md"))).toBe(false);
-    expect(fs.existsSync(path.join(plainRepo, ".agents/skills/project-goals/SKILL.md"))).toBe(false);
+    expect(fs.existsSync(path.join(plainRepo, ".agents/skills/project-decision/SKILL.md"))).toBe(false);
+    expect(fs.existsSync(path.join(plainRepo, ".agents/decisions/principles.md"))).toBe(false);
 
-    const compassRepo = makeTempRepo("mstar-compass-optin-");
-    writeFile(compassRepo, "README.md", "# Compass\n");
-    commitAll(compassRepo, "init");
-    const init = await executeCommand("harness.init", { path: compassRepo, compass: true }, makeContext(compassRepo));
+    const decisionsRepo = makeTempRepo("mstar-decisions-optin-");
+    writeFile(decisionsRepo, "README.md", "# Decisions\n");
+    commitAll(decisionsRepo, "init");
+    const init = await executeCommand("harness.init", { path: decisionsRepo, decisions: true }, makeContext(decisionsRepo));
     expect(init.exitCode).toBe(0);
     const created = (init.data as { created: string[] }).created;
-    expect(created).toContain(".agents/skills/design-principles/SKILL.md");
-    expect(created).toContain(".agents/skills/project-goals/SKILL.md");
+    expect(created).toContain(".agents/skills/project-decision/SKILL.md");
+    expect(created).toContain(".agents/decisions/principles.md");
+    expect(created).toContain(".agents/decisions/goals.md");
+    expect(created).toContain(".agents/decisions/autonomy.md");
+    expect(created).toContain(".agents/decisions/precedents/README.md");
 
-    for (const slug of ["design-principles", "project-goals"]) {
-      const text = fs.readFileSync(path.join(compassRepo, `.agents/skills/${slug}/SKILL.md`), "utf8");
-      const lines = text.trimEnd().split("\n");
-      expect(lines.length).toBeLessThanOrEqual(65);
-      expect(text).not.toMatch(/\bmstar\s+[a-z-]+/);
+    const routerText = fs.readFileSync(path.join(decisionsRepo, ".agents/skills/project-decision/SKILL.md"), "utf8");
+    expect(routerText.trimEnd().split("\n").length).toBeLessThanOrEqual(65);
+    expect(routerText).not.toMatch(/\bmstar\s+[a-z-]+/);
+    expect(routerText).toContain("read-only static router");
+    for (const name of ["principles.md", "goals.md", "autonomy.md", "precedents/"]) {
+      expect(routerText).toContain(name);
     }
-    const dpTemplate = fs.readFileSync(path.join(compassRepo, ".agents/skills/design-principles/SKILL.md"), "utf8");
-    expect(dpTemplate).toContain("## Autonomy Tiers & Revocation (L0 / L1)");
-    expect(dpTemplate).toMatch(/\bL0\b/);
-    expect(dpTemplate).toMatch(/\bL1\b/);
-    expect(dpTemplate).toMatch(/Single-override revocation/i);
-    const pgTemplate = fs.readFileSync(path.join(compassRepo, ".agents/skills/project-goals/SKILL.md"), "utf8");
-    expect(pgTemplate).toContain("Status");
-    expect(pgTemplate).toMatch(/baseline\s*\|\s*tracking\s*\|\s*healthy\s*\|\s*drifting/);
-    expect(pgTemplate).toContain("Baseline -> Target");
 
-    const repeat = await executeCommand("harness.init", { path: compassRepo, compass: true }, makeContext(compassRepo));
+    const principles = fs.readFileSync(path.join(decisionsRepo, ".agents/decisions/principles.md"), "utf8");
+    expect(principles).toContain('kind: "principles"');
+    expect(principles).toContain("## P1");
+    expect(principles).toContain("## P3");
+    const goals = fs.readFileSync(path.join(decisionsRepo, ".agents/decisions/goals.md"), "utf8");
+    expect(goals).toContain('kind: "goals"');
+    expect(goals).toContain("Status");
+    expect(goals).toMatch(/baseline\s*\|\s*tracking\s*\|\s*healthy\s*\|\s*drifting/);
+    expect(goals).toContain("Baseline -> Target");
+    expect(goals).toMatch(/\|\s*Subsystem\s*\|/);
+    expect(goals).toContain("Guardrail");
+    const autonomy = fs.readFileSync(path.join(decisionsRepo, ".agents/decisions/autonomy.md"), "utf8");
+    expect(autonomy).toContain('kind: "autonomy"');
+    expect(autonomy).toMatch(/\bL0\b/);
+    expect(autonomy).toMatch(/\bL1\b/);
+    expect(autonomy).toMatch(/revocation/i);
+
+    const repeat = await executeCommand("harness.init", { path: decisionsRepo, decisions: true }, makeContext(decisionsRepo));
     expect(repeat.exitCode).toBe(0);
     const skipped = (repeat.data as { skipped: string[] }).skipped;
-    expect(skipped.some((s) => s.startsWith(".agents/skills/design-principles/SKILL.md"))).toBe(true);
-    expect(skipped.some((s) => s.startsWith(".agents/skills/project-goals/SKILL.md"))).toBe(true);
+    expect(skipped.some((s) => s.startsWith(".agents/skills/project-decision/SKILL.md"))).toBe(true);
+    expect(skipped.some((s) => s.startsWith(".agents/decisions/principles.md"))).toBe(true);
+    expect(skipped.some((s) => s.startsWith(".agents/decisions/goals.md"))).toBe(true);
+    expect(skipped.some((s) => s.startsWith(".agents/decisions/autonomy.md"))).toBe(true);
+    expect(skipped.some((s) => s.startsWith(".agents/decisions/precedents/README.md"))).toBe(true);
 
-    commitAll(compassRepo, "commit compass skills");
-    const lintClean = await executeCommand("lint", { type: "repo-skills", target: compassRepo }, makeContext(compassRepo));
+    const lintClean = await executeCommand("lint", { type: "decisions" }, makeContext(decisionsRepo));
     expect(lintClean.exitCode).toBe(0);
     expect(allViolationCodes(lintClean)).toEqual([]);
-    expect(allMarkers(lintClean).some((m) => m.includes("repo-skills.compass-length-advisory"))).toBe(false);
+    expect(allMarkers(lintClean).some((m) => m.includes("decisions.length-advisory"))).toBe(false);
 
     const longBody = Array.from({ length: 85 }, (_, i) => `- Rule ${i + 1}`).join("\n");
-    const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: compassRepo, encoding: "utf8" }).trim();
+    const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: decisionsRepo, encoding: "utf8" }).trim();
     writeFile(
-      compassRepo,
-      ".agents/skills/design-principles/SKILL.md",
-      `---\nname: design-principles\ndescription: Oversized compass skill.\nsync_commit: "${headSha}"\nkind: "design-principles"\ncovered_paths:\n  - "README.md"\n---\n\n${longBody}\n`,
+      decisionsRepo,
+      ".agents/decisions/principles.md",
+      `---\nkind: "principles"\nsync_commit: "${headSha}"\ncovered_paths:\n  - "README.md"\n---\n\n# Principles\n\n${longBody}\n`,
     );
-    commitAll(compassRepo, "grow design-principles beyond 80 lines");
-    const lintWarn = await executeCommand("lint", { type: "repo-skills", target: compassRepo }, makeContext(compassRepo));
+    const lintWarn = await executeCommand("lint", { type: "decisions" }, makeContext(decisionsRepo));
     expect(lintWarn.exitCode).toBe(0);
     expect(allViolationCodes(lintWarn)).toEqual([]);
-    expect(allMarkers(lintWarn).some((m) => m.includes("repo-skills.compass-length-advisory"))).toBe(true);
+    expect(allMarkers(lintWarn).some((m) => m.includes("decisions.length-advisory"))).toBe(true);
 
-    const symRepo = makeTempRepo("mstar-compass-symlink-");
+    const symRepo = makeTempRepo("mstar-decisions-symlink-");
     writeFile(symRepo, "README.md", "# Symlink\n");
     commitAll(symRepo, "init");
-    const outsideDir = makeTempRepo("mstar-compass-outside-");
+    const outsideDir = makeTempRepo("mstar-decisions-outside-");
+    fs.rmSync(path.join(outsideDir, ".git"), { recursive: true, force: true });
     fs.mkdirSync(path.join(symRepo, ".agents/skills"), { recursive: true });
-    fs.symlinkSync(outsideDir, path.join(symRepo, ".agents/skills/design-principles"));
-    const symRes = await executeCommand("harness.init", { path: symRepo, compass: true }, makeContext(symRepo));
+    fs.symlinkSync(outsideDir, path.join(symRepo, ".agents/skills/project-decision"));
+    const symRes = await executeCommand("harness.init", { path: symRepo, decisions: true }, makeContext(symRepo));
     expect(symRes.exitCode).toBe(1);
-    expect(symRes.code).toBe("compass.init-skill.symlink-refused");
+    expect(symRes.code).toBe("decisions.init.symlink-refused");
+    if (symRes.status !== "ok") {
+      expect(String(symRes.details?.recovery)).toContain("mstar harness init --decisions");
+    }
+    expect(fs.readdirSync(outsideDir)).toHaveLength(0);
+    expect(fs.existsSync(path.join(symRepo, ".mstarc"))).toBe(false);
   });
 
-  test("pre-first-commit --compass reports unpinned recovery and repairs only sync_commit on rerun after first commit", async () => {
-    const repo = makeTempRepo("mstar-compass-unpinned-");
-    const first = await executeCommand("harness.init", { path: repo, compass: true }, makeContext(repo));
+  test("pre-first-commit --decisions reports unpinned recovery and repairs only opening sync_commit on rerun after first commit", async () => {
+    const repo = makeTempRepo("mstar-decisions-unpinned-");
+    const first = await executeCommand("harness.init", { path: repo, decisions: true }, makeContext(repo));
     expect(first.exitCode).toBe(0);
     const warnings = (first.data as { warnings?: string[] }).warnings ?? [];
-    expect(warnings.length).toBe(2);
-    expect(warnings.every((w) => w.includes("unpinned") && w.includes("harness init --compass"))).toBe(true);
+    expect(warnings.length).toBe(3);
+    expect(warnings.every((w) => w.includes("unpinned") && w.includes("harness init --decisions"))).toBe(true);
 
-    const dpPath = path.join(repo, ".agents/skills/design-principles/SKILL.md");
+    const principlesPath = path.join(repo, ".agents/decisions/principles.md");
     const customMarker = "\n## Custom Note\nKeep this line intact.\n";
-    fs.writeFileSync(dpPath, fs.readFileSync(dpPath, "utf8") + customMarker, "utf8");
-    const headSha = commitAll(repo, "first commit with unpinned compass");
+    fs.writeFileSync(principlesPath, fs.readFileSync(principlesPath, "utf8") + customMarker, "utf8");
+    const headSha = commitAll(repo, "first commit with unpinned decisions");
 
-    const repair = await executeCommand("harness.init", { path: repo, compass: true }, makeContext(repo));
+    const repair = await executeCommand("harness.init", { path: repo, decisions: true }, makeContext(repo));
     expect(repair.exitCode).toBe(0);
     const repairData = repair.data as { created: string[]; warnings?: string[] };
     expect(repairData.warnings).toBeUndefined();
     expect(repairData.created.some((entry) => entry.includes("pinned sync_commit"))).toBe(true);
 
-    const repairedText = fs.readFileSync(dpPath, "utf8");
+    const repairedText = fs.readFileSync(principlesPath, "utf8");
     expect(repairedText).toContain(`sync_commit: "${headSha}"`);
     expect(repairedText).toContain(customMarker.trim());
 
     const exampleBody = '\n```yaml\n---\nname: example\nsync_commit: "unpinned"\n---\n```\n';
-    fs.writeFileSync(dpPath, repairedText + exampleBody, "utf8");
+    fs.writeFileSync(principlesPath, repairedText + exampleBody, "utf8");
     commitAll(repo, "add fenced yaml example with unpinned sync_commit");
-    const untouched = await executeCommand("harness.init", { path: repo, compass: true }, makeContext(repo));
+    const untouched = await executeCommand("harness.init", { path: repo, decisions: true }, makeContext(repo));
     expect(untouched.exitCode).toBe(0);
     expect((untouched.data as { warnings?: string[] }).warnings).toBeUndefined();
-    expect(fs.readFileSync(dpPath, "utf8")).toContain(exampleBody);
+    expect(fs.readFileSync(principlesPath, "utf8")).toContain(exampleBody);
 
-    const symFileRepo = makeTempRepo("mstar-compass-symfile-");
+    const symFileRepo = makeTempRepo("mstar-decisions-symfile-");
     writeFile(symFileRepo, "README.md", "# Symfile\n");
     commitAll(symFileRepo, "init");
-    const targetDir = path.join(makeTempRepo("mstar-compass-symtarget-"), "dir");
+    const targetDir = path.join(makeTempRepo("mstar-decisions-symtarget-"), "dir");
     fs.mkdirSync(targetDir, { recursive: true });
-    fs.mkdirSync(path.join(symFileRepo, ".agents/skills/design-principles"), { recursive: true });
-    fs.symlinkSync(targetDir, path.join(symFileRepo, ".agents/skills/design-principles/SKILL.md"));
-    const symFileRes = await executeCommand("harness.init", { path: symFileRepo, compass: true }, makeContext(symFileRepo));
+    fs.mkdirSync(path.join(symFileRepo, ".agents/decisions"), { recursive: true });
+    fs.symlinkSync(targetDir, path.join(symFileRepo, ".agents/decisions/principles.md"));
+    const symFileRes = await executeCommand("harness.init", { path: symFileRepo, decisions: true }, makeContext(symFileRepo));
     expect(symFileRes.exitCode).toBe(1);
-    expect(symFileRes.code).toBe("compass.init-skill.symlink-refused");
+    expect(symFileRes.code).toBe("decisions.init.symlink-refused");
   });
 
-  test("refuses symlinked .agents/skills directory without writing outside the repo for both plain and --compass init", async () => {
+  test("refuses symlinked .agents/skills directory without writing outside the repo for both plain and --decisions init", async () => {
     const plainRepo = makeTempRepo("mstar-init-symskills-plain-");
     writeFile(plainRepo, "README.md", "# Plain\n");
     commitAll(plainRepo, "init");
@@ -600,35 +619,49 @@ describe("opt-in compass skills (harness.init --compass + repo-skills lint)", ()
     }
     expect(fs.readdirSync(outsidePlain)).toHaveLength(0);
 
-    const compassRepo = makeTempRepo("mstar-init-symskills-compass-");
-    writeFile(compassRepo, "README.md", "# Compass\n");
-    commitAll(compassRepo, "init");
-    const outsideCompass = makeTempRepo("mstar-init-symskills-out-compass-");
-    fs.rmSync(path.join(outsideCompass, ".git"), { recursive: true, force: true });
-    fs.mkdirSync(path.join(compassRepo, ".agents"), { recursive: true });
-    fs.symlinkSync(outsideCompass, path.join(compassRepo, ".agents/skills"));
+    const decisionsRepo = makeTempRepo("mstar-init-symskills-decisions-");
+    writeFile(decisionsRepo, "README.md", "# Decisions\n");
+    commitAll(decisionsRepo, "init");
+    const outsideDecisions = makeTempRepo("mstar-init-symskills-out-decisions-");
+    fs.rmSync(path.join(outsideDecisions, ".git"), { recursive: true, force: true });
+    fs.mkdirSync(path.join(decisionsRepo, ".agents"), { recursive: true });
+    fs.symlinkSync(outsideDecisions, path.join(decisionsRepo, ".agents/skills"));
 
-    const compassRes = await executeCommand("harness.init", { path: compassRepo, compass: true }, makeContext(compassRepo));
-    expect(compassRes.exitCode).toBe(1);
-    expect(compassRes.code).toBe("compass.init-skill.symlink-refused");
-    if (compassRes.status !== "ok") {
-      expect(String(compassRes.details?.recovery)).toContain("mstar harness init --compass");
+    const decisionsRes = await executeCommand("harness.init", { path: decisionsRepo, decisions: true }, makeContext(decisionsRepo));
+    expect(decisionsRes.exitCode).toBe(1);
+    expect(decisionsRes.code).toBe("decisions.init.symlink-refused");
+    if (decisionsRes.status !== "ok") {
+      expect(String(decisionsRes.details?.recovery)).toContain("mstar harness init --decisions");
     }
-    expect(fs.readdirSync(outsideCompass)).toHaveLength(0);
+    expect(fs.readdirSync(outsideDecisions)).toHaveLength(0);
 
-    const lateSlugRepo = makeTempRepo("mstar-init-sym-project-goals-");
+    const lateSlugRepo = makeTempRepo("mstar-init-sym-project-decision-");
     writeFile(lateSlugRepo, "README.md", "# Late Slug\n");
     commitAll(lateSlugRepo, "init");
     const outsideLate = makeTempRepo("mstar-init-sym-late-out-");
     fs.rmSync(path.join(outsideLate, ".git"), { recursive: true, force: true });
     fs.mkdirSync(path.join(lateSlugRepo, ".agents/skills"), { recursive: true });
-    fs.symlinkSync(outsideLate, path.join(lateSlugRepo, ".agents/skills/project-goals"));
+    fs.symlinkSync(outsideLate, path.join(lateSlugRepo, ".agents/skills/project-decision"));
 
-    const lateRes = await executeCommand("harness.init", { path: lateSlugRepo, compass: true }, makeContext(lateSlugRepo));
+    const lateRes = await executeCommand("harness.init", { path: lateSlugRepo, decisions: true }, makeContext(lateSlugRepo));
     expect(lateRes.exitCode).toBe(1);
-    expect(lateRes.code).toBe("compass.init-skill.symlink-refused");
+    expect(lateRes.code).toBe("decisions.init.symlink-refused");
     expect(fs.existsSync(path.join(lateSlugRepo, ".mstarc"))).toBe(false);
     expect(fs.existsSync(path.join(lateSlugRepo, ".mstar"))).toBe(false);
     expect(fs.readdirSync(outsideLate)).toHaveLength(0);
+  });
+
+  test("treats project-decision as a static built-in repo skill exempt from sync_commit", async () => {
+    const repo = makeTempRepo("mstar-project-decision-static-");
+    writeFile(repo, "README.md", "# Static Router\n");
+    commitAll(repo, "init");
+    await executeCommand("harness.init", { path: repo, decisions: true }, makeContext(repo));
+    commitAll(repo, "seed decisions");
+    const lintClean = await executeCommand("lint", { type: "repo-skills", target: repo }, makeContext(repo));
+    expect(lintClean.exitCode).toBe(0);
+    expect(allViolationCodes(lintClean)).toEqual([]);
+    const skills = (lintClean.data as { skills?: string[] }).skills ?? [];
+    expect(skills).toContain("project-decision");
+    expect(skills).toContain("corpus-discovery");
   });
 });

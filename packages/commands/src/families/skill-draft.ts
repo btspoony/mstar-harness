@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { join, resolve } from "node:path";
-import { extractFrontmatterAndBody, parseDocumentFrontmatter, resolveKnowledgeDir, type ValidationResult } from "@mstar-harness/engine/kernel";
+import { extractFrontmatterAndBody, parseDocumentFrontmatter, resolveDecisionsDir, resolveKnowledgeDir, type ValidationResult } from "@mstar-harness/engine/kernel";
 import { showIssueLocal } from "@mstar-harness/engine/application/issue";
 import { findEphemeralCitations, lintFiveQuestion, lintFrontmatter, stripFrontmatter } from "@mstar-harness/engine/lint";
 import {
@@ -17,7 +17,10 @@ import {
   readSkillDraft,
   redactSkillDraftText,
   refreshAgentsRepoSkillsIndex,
+  renderKnowledgeFromDraft,
+  renderPrecedentFromDraft,
   renderSkillDraft,
+  writePromotedDocumentFile,
   resolveHeadCommitSha,
   resolveSkillDraftCheckoutRoot,
   resolveSkillDraftHarnessDir,
@@ -61,6 +64,7 @@ type GenerateInput = z.infer<typeof generateInputSchema>;
 const promoteInputSchema = z.object({
   draft: z.string().min(1),
   target: z.string().min(1).optional(),
+  to: z.enum(["precedent", "knowledge", "workflow-skill"]).optional(),
   force: z.boolean().default(false),
 }).strict();
 type PromoteInput = z.infer<typeof promoteInputSchema>;
@@ -407,12 +411,89 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
       recovery: "Trim the draft SKILL.md to stay within the budget, then rerun mstar skill-draft promote <draft-dir>.",
     });
   }
+  if (parsed.data.target !== undefined && parsed.data.to !== undefined) {
+    return refusalEnvelope({
+      command: PROMOTE_ID,
+      status: "usage",
+      code: "command.invalid-input",
+      exitCode: 2,
+      message: "--target and --to are mutually exclusive",
+      recovery: "Rerun mstar skill-draft promote <draft-dir> with either --target <dir> for a custom destination or --to <precedent|knowledge|workflow-skill> for a built-in destination.",
+    });
+  }
+  const destination = parsed.data.to;
+  if (destination === undefined && parsed.data.target === undefined) {
+    return refusalEnvelope({
+      command: PROMOTE_ID,
+      status: "refused",
+      code: "skill-draft.destination-required",
+      exitCode: 1,
+      message: `no promotion destination given; pass --to precedent ({DECISIONS_DIR}/precedents/), --to knowledge ({KNOWLEDGE_DIR}/), --to workflow-skill (.agents/skills/${draft.name}/), or an explicit --target <dir>`,
+      details: {
+        draftDir,
+        destinations: {
+          precedent: "{DECISIONS_DIR}/precedents/",
+          knowledge: "{KNOWLEDGE_DIR}/",
+          "workflow-skill": `.agents/skills/${draft.name}/`,
+        },
+      },
+      recovery: "Rerun mstar skill-draft promote <draft-dir> --to precedent ({DECISIONS_DIR}/precedents/), --to knowledge ({KNOWLEDGE_DIR}/), or --to workflow-skill (.agents/skills/<slug>/).",
+    });
+  }
   const checkoutRoot = resolveSkillDraftCheckoutRoot(context.cwd) ?? context.cwd;
   const defaultTarget = join(checkoutRoot, ".agents", "skills", draft.name);
-  const targetDir = parsed.data.target !== undefined
-    ? resolve(context.cwd, parsed.data.target)
-    : defaultTarget;
+  const harnessDir = destination === "precedent" || destination === "knowledge"
+    ? resolveSkillDraftHarnessDir(context.cwd)
+    : null;
+  if ((destination === "precedent" || destination === "knowledge") && harnessDir === null) {
+    return refusalEnvelope({
+      command: PROMOTE_ID,
+      status: "refused",
+      code: "path.harness-not-found",
+      exitCode: 1,
+      message: `harness dir not found from ${context.cwd}`,
+      details: { cwd: context.cwd },
+      recovery: "Run mstar harness init --decisions to create the harness and decisions corpus, then rerun mstar skill-draft promote <draft-dir> --to precedent.",
+    });
+  }
   try {
+    if (destination === "precedent" && harnessDir !== null) {
+      const decisionsDir = resolveDecisionsDir(harnessDir, { create: false, repoRoot: checkoutRoot });
+      const rendered = renderPrecedentFromDraft(draft);
+      const written = writePromotedDocumentFile({
+        targetFile: join(decisionsDir, "precedents", rendered.fileName),
+        content: rendered.content,
+        force: parsed.data.force,
+      });
+      return {
+        version: 1,
+        command: PROMOTE_ID,
+        status: "ok",
+        code: `${PROMOTE_ID}.ok`,
+        exitCode: 0,
+        data: { name: draft.name, destination: "precedent", targetFile: written.targetFile, files: [rendered.fileName] },
+      };
+    }
+    if (destination === "knowledge" && harnessDir !== null) {
+      const knowledgeDir = resolveKnowledgeDir(harnessDir, { create: false, repoRoot: checkoutRoot });
+      const rendered = renderKnowledgeFromDraft(draft);
+      const written = writePromotedDocumentFile({
+        targetFile: join(knowledgeDir, rendered.category, rendered.fileName),
+        content: rendered.content,
+        force: parsed.data.force,
+      });
+      return {
+        version: 1,
+        command: PROMOTE_ID,
+        status: "ok",
+        code: `${PROMOTE_ID}.ok`,
+        exitCode: 0,
+        data: { name: draft.name, destination: "knowledge", category: rendered.category, targetFile: written.targetFile, files: [rendered.fileName] },
+      };
+    }
+    const targetDir = parsed.data.target !== undefined
+      ? resolve(context.cwd, parsed.data.target)
+      : defaultTarget;
     const promoted = promoteSkillDraft({ draftDir, targetDir, force: parsed.data.force });
     const isRepoSkillTarget = resolve(targetDir) === resolve(defaultTarget);
     const agentsIndex = isRepoSkillTarget
@@ -424,7 +505,7 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
       status: "ok",
       code: `${PROMOTE_ID}.ok`,
       exitCode: 0,
-      data: { ...promoted, agentsIndex },
+      data: { ...promoted, ...(destination === undefined ? {} : { destination }), agentsIndex },
     };
   } catch (error) {
     if (!(error instanceof SkillDraftError)) throw error;
@@ -436,7 +517,7 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
         exitCode: 1,
         message: error.message,
         ...(error.details === undefined ? {} : { details: error.details }),
-        recovery: "Choose a new --target directory, or rerun mstar skill-draft promote <draft-dir> --force to overwrite the existing target.",
+        recovery: "Choose a new --target directory or --to destination, or rerun mstar skill-draft promote <draft-dir> --force to overwrite the existing target.",
       });
     }
     if (error.code === "skill-draft.target-invalid") {
@@ -447,7 +528,18 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
         exitCode: 1,
         message: error.message,
         ...(error.details === undefined ? {} : { details: error.details }),
-        recovery: "Remove or relocate the conflicting entry, or choose another --target directory, then rerun mstar skill-draft promote <draft-dir>.",
+        recovery: "Remove or relocate the conflicting entry, or choose another --target directory or --to destination, then rerun mstar skill-draft promote <draft-dir>.",
+      });
+    }
+    if (error.code === "skill-draft.lint-failed") {
+      return refusalEnvelope({
+        command: PROMOTE_ID,
+        status: "refused",
+        code: error.code,
+        exitCode: 1,
+        message: error.message,
+        ...(error.details === undefined ? {} : { details: error.details }),
+        recovery: "Fix the draft SKILL.md so it carries no local .mstar/ paths and balanced code fences, then rerun mstar skill-draft promote <draft-dir> --to precedent.",
       });
     }
     return refusalEnvelope({
@@ -481,8 +573,9 @@ const promoteCli: CommandDefinition["cli"] = {
   path: ["skill-draft", "promote"],
   arguments: [{ key: "draft", required: true, variadic: false }],
   options: [
-    { key: "target", flags: "--target <dir>", required: false, help: "Exact destination skill directory instead of the default <project>/.agents/skills/<name>/." },
-    { key: "force", flags: "--force", required: false, help: "Overwrite an existing destination skill directory." },
+    { key: "to", flags: "--to <precedent|knowledge|workflow-skill>", required: false, help: "Built-in promotion destination: precedent writes {DECISIONS_DIR}/precedents/<yyyy-mm-dd>-<slug>.md; knowledge writes {KNOWLEDGE_DIR}/<category>/<slug>.md; workflow-skill writes .agents/skills/<slug>/SKILL.md and refreshes AGENTS.md markers." },
+    { key: "target", flags: "--target <dir>", required: false, help: "Exact destination skill directory instead of the default <project>/.agents/skills/<name>/ (mutually exclusive with --to)." },
+    { key: "force", flags: "--force", required: false, help: "Overwrite an existing destination skill directory or promoted file." },
   ],
 };
 
@@ -503,7 +596,7 @@ export function getSkillDraftCommandDefinitions(): readonly CommandDefinition[] 
       input: promoteInputSchema,
       output: commandEnvelopeSchema,
       effects: ["write"],
-      description: "Re-lint and budget-check a draft SKILL.md, copy the draft directory into <project>/.agents/skills/<name>/ or an explicit --target directory without following symlinks or touching host configuration, and refresh existing AGENTS.md repo-skill markers (never CLAUDE.md).",
+      description: "Re-lint and budget-check a draft SKILL.md, then promote it to an explicit destination: --to precedent ({DECISIONS_DIR}/precedents/), --to knowledge ({KNOWLEDGE_DIR}/), --to workflow-skill (<project>/.agents/skills/<name>/ plus AGENTS.md marker refresh), or an explicit --target directory, without following symlinks or touching host configuration.",
       execute: executePromote,
     },
   ];

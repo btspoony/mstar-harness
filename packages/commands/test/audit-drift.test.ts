@@ -935,7 +935,7 @@ describe("audit.drift contract", () => {
     });
     expect(override?.note).not.toContain("supersecretvalue123");
     expect(override?.note).toContain("[REDACTED]");
-    expect(override?.targetSketch).toContain("design-principles/SKILL.md");
+    expect(override?.targetSketch).toContain("{DECISIONS_DIR}/precedents/");
 
     const revise = included.decisionOverrides?.find((item) => item.receiptId === "OD-004");
     expect(revise).toMatchObject({

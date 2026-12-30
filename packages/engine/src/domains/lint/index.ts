@@ -9,6 +9,7 @@ export * from "./skill-authoring.js";
 export * from "./markdown-links.js";
 export * from "./markdown-wrap.js";
 export * from "./compound.js";
+export * from "./decisions.js";
 export * from "./repo-skills.js";
 export * from "./version-pin.js";
 export * from "./arch-boundary.js";

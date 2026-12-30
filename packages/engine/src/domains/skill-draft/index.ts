@@ -11,6 +11,7 @@ export {
   type SkillDraftInputKind,
   type SkillDraftKind,
   type SkillDraftMetadata,
+  type SkillDraftPromoteDestination,
   type SkillDraftRedactionCounts,
   type SkillDraftSample,
 } from "./types.js";
@@ -30,8 +31,12 @@ export {
   promoteSkillDraft,
   readSkillDraft,
   refreshAgentsRepoSkillsIndex,
+  renderKnowledgeFromDraft,
+  renderPrecedentFromDraft,
+  writePromotedDocumentFile,
   type AgentsIndexRefreshResult,
   type PromotedSkillDraft,
+  type RenderedPromotedDocument,
   type SkillDraftInspection,
 } from "./promote.js";
 export {

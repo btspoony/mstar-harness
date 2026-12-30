@@ -38,6 +38,7 @@ import {
   hasHarnessRootDeclaration,
   resolveAdrDir,
   resolveAssignmentDir,
+  resolveDecisionsDir,
   resolveHarnessDir,
   resolveIterationDir,
   resolveKnowledgeDir,
@@ -894,6 +895,30 @@ describe("resolveKnowledgeDir (plan-conventions § 路径符号 / tracked-result
       mkdirSync(join(root, "docs"), { recursive: true });
       writeFileSync(join(root, "docs", "knowledge"), "not a directory\n");
       expect(resolveKnowledgeDir(join(root, ".mstar"))).toBe(join(root, "docs", "knowledge"));
+    });
+  });
+});
+
+describe("resolveDecisionsDir (tracked-results chain)", () => {
+  test("declared decisions_dir is authoritative and fallback chain is .agents/decisions then docs/decisions", () => {
+    withRoot("path-decisions-chain-", (root) => {
+      const harness = join(root, ".mstar");
+      mkdirSync(join(root, "docs", "decisions"), { recursive: true });
+      writeFileSync(join(root, "docs", "decisions", "principles.md"), "# principles\n");
+      expect(resolveDecisionsDir(harness, { create: false })).toBe(join(root, "docs", "decisions"));
+      expect(trackedDirCandidates(harness, "decisionsDir", root).candidates).toEqual([
+        join(root, ".agents", "decisions"),
+        join(root, "docs", "decisions"),
+      ]);
+
+      mkdirSync(join(root, ".agents", "decisions"), { recursive: true });
+      writeFileSync(join(root, ".agents", "decisions", "principles.md"), "# principles\n");
+      expect(resolveDecisionsDir(harness, { create: false })).toBe(join(root, ".agents", "decisions"));
+
+      writeFileSync(join(root, ".mstarc"), "[config]\ndecisions_dir=custom/decisions\n", "utf8");
+      expect(trackedDirCandidates(harness, "decisionsDir", root).declared).toBe(join(root, "custom", "decisions"));
+      expect(trackedDirCandidates(harness, "decisionsDir", root).candidates).toEqual([join(root, "custom", "decisions")]);
+      expect(resolveDecisionsDir(harness, { create: false })).toBe(join(root, "custom", "decisions"));
     });
   });
 });

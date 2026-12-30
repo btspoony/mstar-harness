@@ -41,15 +41,16 @@ function ctx(cwd: string): InvocationContext {
   };
 }
 
-function writeSkill(root: string, name: string, content: string): void {
-  const dir = path.join(root, ".agents", "skills", name);
+function writeDecision(root: string, name: string, content: string): void {
+  const dir = path.join(root, ".agents", "decisions");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, "SKILL.md"), content);
+  writeFileSync(path.join(dir, name), content);
 }
 
 type HealthData = {
   projectDir: string;
-  compasses: Array<{
+  decisionsDir: string;
+  decisions: Array<{
     id: string;
     path: string;
     exists: boolean;
@@ -67,6 +68,7 @@ type HealthData = {
     status?: string;
     target?: string;
   }>;
+  precedents: { active: number; total: number };
   findings: Array<{ code: string; severity: string; path: string; message: string }>;
   decisionOverrideSummary: { scanned: boolean; decisionsScanned: number; overrideCount: number };
   planboardSummary: { present: boolean; openCandidates: number; capturedCount: number; grammarFindingsCount: number } | null;
@@ -95,60 +97,61 @@ function snapshotTree(root: string): string[] {
 }
 
 describe("audit.health contract", () => {
-  test("refuses with audit.health.compass-missing and literal recovery when neither compass exists", async () => {
+  test("refuses with audit.health.decisions-missing and literal recovery when the corpus is absent", async () => {
     const { root } = tempRepo();
     const result = await executeCommand("audit.health", { projectDir: root }, ctx(root));
-    expect(result).toMatchObject({ status: "refused", code: "audit.health.compass-missing", exitCode: 1 });
+    expect(result).toMatchObject({ status: "refused", code: "audit.health.decisions-missing", exitCode: 1 });
     if (result.status !== "ok") {
-      expect(String(result.details?.recovery)).toContain("mstar harness init --compass");
-      expect(result.message).toContain("mstar harness init --compass");
+      expect(String(result.details?.recovery)).toContain("mstar harness init --decisions");
+      expect(result.message).toContain("mstar harness init --decisions");
     }
   });
 
-  test("succeeds when only one compass exists and reports the missing companion", async () => {
+  test("succeeds when only one decision file exists and reports missing files and router advisory", async () => {
     const { root, sha } = tempRepo();
-    writeSkill(root, "design-principles", [
+    writeDecision(root, "principles.md", [
       "---",
-      "name: design-principles",
+      'kind: "principles"',
       `sync_commit: "${sha}"`,
       "covered_paths:",
       "  - README.md",
       "---",
       "",
-      "# Design Principles",
+      "# Principles",
       "",
-      "## Autonomy Tiers",
-      "",
-      "- L0: owner-gated",
+      "## P1",
+      "- Scope: decisions.",
       "",
     ].join("\n"));
 
     const data = okData(await executeCommand("audit.health", { projectDir: root }, ctx(root)));
-    expect(data.compasses.find((item) => item.id === "design-principles")?.exists).toBe(true);
-    expect(data.compasses.find((item) => item.id === "project-goals")?.exists).toBe(false);
-    expect(data.findings.some((item) => item.code === "compass.companion-missing")).toBe(true);
-    expect(data.planboardCandidates.some((item) => item.suggestedCommand === "mstar harness init --compass")).toBe(true);
+    expect(data.decisions.find((item) => item.id === "principles")?.exists).toBe(true);
+    expect(data.decisions.find((item) => item.id === "goals")?.exists).toBe(false);
+    expect(data.decisions.find((item) => item.id === "autonomy")?.exists).toBe(false);
+    expect(data.findings.some((item) => item.code === "decisions.file-missing")).toBe(true);
+    expect(data.findings.some((item) => item.code === "decisions.router-missing")).toBe(true);
+    expect(data.planboardCandidates.some((item) => item.suggestedCommand === "mstar harness init --decisions")).toBe(true);
   });
 
-  test("reports stale sync_commit drift, advisory warnings, extended subsystem rows, overrides, and planboard counts with zero writes", async () => {
+  test("reports stale sync_commit drift, advisories, subsystem rows, precedents, overrides, and planboard counts with zero writes", async () => {
     const { root, sha } = tempRepo();
     const extraLines = Array.from({ length: 82 }, (_, i) => `- Principle detail ${i + 1}`);
-    writeSkill(root, "design-principles", [
+    writeDecision(root, "principles.md", [
       "---",
-      "name: design-principles",
+      'kind: "principles"',
       `sync_commit: "${sha}"`,
       "covered_paths:",
       "  - README.md",
       "---",
       "",
-      "# Design Principles",
+      "# Principles",
       "",
       ...extraLines,
       "",
     ].join("\n"));
-    writeSkill(root, "project-goals", [
+    writeDecision(root, "goals.md", [
       "---",
-      "name: project-goals",
+      'kind: "goals"',
       `sync_commit: "${sha}"`,
       "covered_paths:",
       "  - README.md",
@@ -161,6 +164,37 @@ describe("audit.health contract", () => {
       "| Subsystem | Goal | Guardrail / Signal | Gate / Eval Pointer | Status | Target |",
       "| --- | --- | --- | --- | --- | --- |",
       "| Engine | Deterministic authority | Pure core | `bun test` | active | v7 |",
+      "",
+    ].join("\n"));
+    writeDecision(root, "autonomy.md", [
+      "---",
+      'kind: "autonomy"',
+      `sync_commit: "${sha}"`,
+      "covered_paths:",
+      "  - README.md",
+      "---",
+      "",
+      "# Autonomy",
+      "",
+      "## L0",
+      "",
+      "## L1",
+      "",
+      "## Single-override revocation ledger",
+      "",
+    ].join("\n"));
+    mkdirSync(path.join(root, ".agents", "decisions", "precedents"), { recursive: true });
+    writeFileSync(path.join(root, ".agents", "decisions", "precedents", "2026-12-30-merge-policy.md"), [
+      "---",
+      "status: active",
+      "principles:",
+      "  - P1",
+      "subsystems: []",
+      'reconsider_trigger: "When merge policy changes."',
+      "source_type: owner-decision",
+      "---",
+      "",
+      "# Merge policy",
       "",
     ].join("\n"));
     const harness = path.join(root, ".mstar");
@@ -200,11 +234,12 @@ describe("audit.health contract", () => {
     const data = okData(await executeCommand("audit.health", { projectDir: root, harness }, ctx(root)));
     expect(snapshotTree(root)).toEqual(before);
 
-    const dp = data.compasses.find((item) => item.id === "design-principles");
-    expect(dp?.syncStatus).toBe("stale");
-    expect(dp?.stalePaths).toEqual(["README.md"]);
-    expect(data.findings.some((item) => item.code === "compass.design-principles.length-advisory" && item.severity === "advisory")).toBe(true);
-    expect(data.findings.some((item) => item.code === "compass.design-principles.autonomy-tiers-missing" && item.severity === "advisory")).toBe(true);
+    const principles = data.decisions.find((item) => item.id === "principles");
+    expect(principles?.syncStatus).toBe("stale");
+    expect(principles?.stalePaths).toEqual(["README.md"]);
+    expect(data.findings.some((item) => item.code === "decisions.length-advisory" && item.severity === "advisory")).toBe(true);
+    expect(data.findings.some((item) => item.code === "decisions.router-missing" && item.severity === "advisory")).toBe(true);
+    expect(data.precedents).toEqual({ active: 1, total: 1 });
     expect(data.subsystems).toEqual([{
       subsystem: "Engine",
       goal: "Deterministic authority",
@@ -216,18 +251,17 @@ describe("audit.health contract", () => {
     expect(data.decisionOverrideSummary).toEqual({ scanned: true, decisionsScanned: 1, overrideCount: 1 });
     expect(data.planboardSummary).toEqual({ present: true, openCandidates: 1, capturedCount: 0, grammarFindingsCount: 0 });
     for (const candidate of data.planboardCandidates) {
-      expect(candidate.suggestedCommand.startsWith("mstar planboard add ") || candidate.suggestedCommand === "mstar harness init --compass").toBe(true);
+      expect(candidate.suggestedCommand.startsWith("mstar planboard add ") || candidate.suggestedCommand === "mstar harness init --decisions").toBe(true);
       expect(candidate.suggestedCommand).not.toContain("--candidate");
     }
   });
 
-  test("refuses symlinked compass paths with audit.health.symlink-refused", async () => {
+  test("refuses symlinked decisions paths with audit.health.symlink-refused", async () => {
     const { root } = tempRepo();
-    const target = path.join(root, "outside.md");
-    writeFileSync(target, "---\nname: design-principles\n---\n\n# External\n");
-    const dir = path.join(root, ".agents", "skills", "design-principles");
-    mkdirSync(dir, { recursive: true });
-    symlinkSync(target, path.join(dir, "SKILL.md"));
+    const outside = mkdtempSync(path.join(nodeOs.tmpdir(), "audit-health-outside-"));
+    roots.push(outside);
+    mkdirSync(path.join(root, ".agents"), { recursive: true });
+    symlinkSync(outside, path.join(root, ".agents", "decisions"));
 
     const result = await executeCommand("audit.health", { projectDir: root }, ctx(root));
     expect(result).toMatchObject({ status: "refused", code: "audit.health.symlink-refused", exitCode: 1 });
