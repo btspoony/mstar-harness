@@ -537,7 +537,7 @@ function parseCoveredPathsFromFeaturesReadme(readmePath: string): string[] {
     const col0 = cols[0]!.toLowerCase();
     const col1 = cols[1]!;
     if (col0 === "feature" || /^[-:\s]+$/.test(col1)) continue;
-    for (const part of col1.split(",")) {
+    for (const part of splitGlobBraceAlternatives(col1)) {
       const cleaned = part.trim().replace(/^`|`$/g, "").replace(/^\.\//, "").replace(/\/+$/, "");
       if (cleaned === "" || isPlaceholder(cleaned)) continue;
       if (!seen.has(cleaned)) {

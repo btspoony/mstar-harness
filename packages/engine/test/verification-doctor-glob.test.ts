@@ -103,4 +103,46 @@ describe("verify doctor covered-path globs under the Node CLI", () => {
     const checks = result.checks ?? [];
     expect(checks.find((check) => check.id === "covered-paths")).toMatchObject({ id: "covered-paths", ok: true });
   });
+
+  test("preserves brace alternatives in the features/README.md covered-path column", () => {
+    const root = makeTempDir("project-readme-brace");
+    const harness = join(root, ".mstar");
+    git(root, "init", "-q", "-b", "main");
+    mkdirSync(join(root, "src", "only-tsx"), { recursive: true });
+    writeFileSync(join(root, "src", "only-tsx", "widget.tsx"), "export const Widget = () => null;\n");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "initial");
+    const boot = bootstrapVerification({ harnessRoot: harness, projectDir: root, app: "demo-app" });
+    const readmePath = join(boot.target_dir, "features", "README.md");
+    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    const writeReadme = (covered: string): void => {
+      writeFileSync(
+        readmePath,
+        [
+          "---",
+          `sync_commit: ${head}`,
+          "---",
+          "",
+          "# Demo App Verification Feature Map",
+          "",
+          "| Feature | Covered paths | Journey scenario | Probe command |",
+          "| --- | --- | --- | --- |",
+          `| TSX widget | \`${covered}\` | smoke | none |`,
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+    };
+    writeReadme("src/only-tsx/*.{ts,tsx}");
+    const positive = doctorVerification({ harnessRoot: harness, projectDir: root, app: "demo-app" });
+    expect(positive.ok).toBe(true);
+    expect(positive.checks.find((check) => check.id === "covered-paths")).toMatchObject({ id: "covered-paths", ok: true });
+    writeReadme("src/only-tsx/*.{py,rs}");
+    const negative = doctorVerification({ harnessRoot: harness, projectDir: root, app: "demo-app" });
+    expect(negative.ok).toBe(false);
+    const missing = negative.checks.find((check) => check.id === "covered-paths-missing");
+    expect(missing?.ok).toBe(false);
+    expect(missing?.detail).toContain("src/only-tsx/*.{py,rs}");
+    expect(missing?.detail).not.toContain("src/only-tsx/*.{py, rs}");
+  });
 });
