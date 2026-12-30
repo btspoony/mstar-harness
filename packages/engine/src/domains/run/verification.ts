@@ -245,6 +245,7 @@ export type RecordVerificationInput = {
   gap?: string;
   scope?: string;
   abilityToFail?: string;
+  viaJourney?: boolean;
   goal?: string;
   goalFile?: string;
   prototypeRevision?: string;
@@ -362,7 +363,7 @@ const WAIVER_ACTIONS: Record<string, true> = {
 const FIXTURE_UNTRACKED_WARNING =
   "verify.fixture-untracked: visual verification has no tracked --fixture-file; mstar-design-system Rule 1/2 unverified.";
 const TRACKED_FIXTURE_MISSING_LINE = "- tracked_fixture: missing (mstar-design-system Rule 1/2 unverified)";
-const SOURCE_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs)$/i;
+const SOURCE_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|swift|c|cpp|h|cs|rb|php|sh|css|scss|vue|svelte|sql|html)$/i;
 const HARD_CONTAMINATED_BASENAME_PATTERNS: readonly RegExp[] = [
   /\.diff$/i,
   /\.patch$/i,
@@ -370,9 +371,9 @@ const HARD_CONTAMINATED_BASENAME_PATTERNS: readonly RegExp[] = [
   /^task-.+-review\.md$/i,
   /^qc-.*\.md$/i,
   /^pm-acceptance\.md$/i,
+  /^code-review\.md$/i,
 ];
 const SOFT_CONTAMINATED_TEXT_MARKERS: ReadonlyArray<{ label: string; test: (text: string) => boolean }> = [
-  { label: "@@ -", test: (text) => text.includes("@@ -") },
   { label: "## Findings", test: (text) => /(?:^|\r?\n)## Findings\b/.test(text) },
   { label: "mstar-feedback", test: (text) => text.includes("mstar-feedback") },
   { label: "PM Acceptance Report", test: (text) => text.includes("PM Acceptance Report") },
@@ -1655,15 +1656,20 @@ function checkObservationTextRules(
       { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: "diff --git " },
     );
   }
-  if (packetGuards) {
-    for (const marker of HARD_PRIOR_VERDICT_TEXT_MARKERS) {
-      if (marker.pattern.test(content)) {
-        throw new VerificationError(
-          "verify.packet-contaminated",
-          `Observation content is contaminated with a prior verdict/score marker ("${marker.label}"). ${recovery}`,
-          { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: marker.label, recovery_authoritative: true },
-        );
-      }
+  if (content.includes("@@ -")) {
+    throw new VerificationError(
+      "verify.packet-contaminated",
+      `Observation content is contaminated with a diff hunk marker ("@@ -"). ${recovery}`,
+      { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: "@@ -", recovery_authoritative: true },
+    );
+  }
+  for (const marker of HARD_PRIOR_VERDICT_TEXT_MARKERS) {
+    if (marker.pattern.test(content)) {
+      throw new VerificationError(
+        "verify.packet-contaminated",
+        `Observation content is contaminated with a prior verdict/score marker ("${marker.label}"). ${recovery}`,
+        { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: marker.label, recovery_authoritative: true },
+      );
     }
   }
   for (const marker of SOFT_CONTAMINATED_TEXT_MARKERS) {
@@ -1671,12 +1677,26 @@ function checkObservationTextRules(
       warnings.push(`Observation content contains borderline marker "${marker.label}"; double-check blind-packet cleanliness.`);
     }
   }
-  if (!packetGuards && content.includes("QC Verdict:")) {
-    warnings.push('Observation content contains borderline marker "QC Verdict:"; double-check blind-packet cleanliness.');
-  }
   if (packetGuards && !TEST_OUTPUT_EVIDENCE_PATTERNS.some((pattern) => pattern.test(content))) {
     warnings.push(MISSING_TEST_OUTPUT_WARNING);
   }
+}
+
+const CANONICAL_PACKET_METADATA_MARKERS = [
+  "\n- run_id: ",
+  "\n- plan_id: ",
+  "\n- cp: ",
+  "\n- attempt_id: ",
+  "\n- verification_cadence: ",
+  "\n## Goal Contract",
+  "\n## Live Feature Invariants (Preserve Over Mock Data)",
+  "\n## Observations",
+] as const;
+
+function hasCanonicalPacketProvenance(content: string): boolean {
+  const firstLine = content.split(/\r?\n/, 1)[0] ?? "";
+  if (!/^# Verification Packet: .+ \([^)]+\)$/.test(firstLine)) return false;
+  return CANONICAL_PACKET_METADATA_MARKERS.every((marker) => content.includes(marker));
 }
 
 function inspectObservationFile(
@@ -2608,15 +2628,15 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     const baseObs = inspectObservationFile(input.baseObservationPath!, "baseObservationPath", sddCtx, true);
     const cpObs = inspectObservationFile(input.cpObservationPath!, "cpObservationPath", sddCtx, true);
     warnings.push(...baseObs.warnings, ...cpObs.warnings);
-    observations.push({ heading: "### Base Observation Bundle", content: baseObs.content });
-    observations.push({ heading: "### CP Observation Bundle", content: cpObs.content });
+    observations.push({ heading: "### Base Observation Bundle", content: redactVerificationSecrets(baseObs.content) });
+    observations.push({ heading: "### CP Observation Bundle", content: redactVerificationSecrets(cpObs.content) });
   } else if (hasObsFile) {
     const obs = inspectObservationFile(input.observationPath!, "observationPath", sddCtx, true);
     warnings.push(...obs.warnings);
-    observations.push({ heading: "### Producer Observation", content: obs.content });
+    observations.push({ heading: "### Producer Observation", content: redactVerificationSecrets(obs.content) });
   } else if (hasObsText) {
     checkObservationTextRules(input.observationText!, "observationText", null, null, warnings, true);
-    observations.push({ heading: "### Producer Observation", content: input.observationText! });
+    observations.push({ heading: "### Producer Observation", content: redactVerificationSecrets(input.observationText!) });
   } else {
     throw new VerificationError(
       "verify.invalid-input",
@@ -2864,7 +2884,8 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
           },
         );
       }
-      const waiverPhrase = detectPrototypeWaiverPhrase(inSliceClaims);
+      const waiverPhrase =
+        detectPrototypeWaiverPhrase(inSliceClaims) ?? detectPrototypeWaiverPhrase(deferredExclusions);
       if (effectivePrototypeFile !== null && waiverPhrase !== null) {
         const decisionFiles = [
           ...(ownerDecisionFile === null ? [] : [ownerDecisionFile]),
@@ -2890,7 +2911,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
             "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then pass --owner-waiver-receipt <OD-NNN|dec-...> (optionally with --owner-decision-file <abs-path>), or remove the waiver claim from --in-slice.";
           throw new VerificationError(
             "verify.prototype-waiver-unattested",
-            `In-slice claims contain prototype waiver intent ("${waiverPhrase}") without an active Owner decision receipt. ${recovery}`,
+            `Packet claims or deferred exclusions contain prototype waiver intent ("${waiverPhrase}") without an active Owner decision receipt. ${recovery}`,
             {
               verification_surface: "visual",
               matched_phrase: waiverPhrase,
@@ -3101,6 +3122,15 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       "packets_dir",
     );
     ensureReadableFile(packetPath, "packetPath");
+    const packetRecovery = `Regenerate the blind packet with mstar verify packet --run ${input.runId} --cp ${cp} --observation <abs-path> (or --observation-text <text>), then retry mstar verify record --run ${input.runId} --cp ${cp} --verdict ${input.verdict} --packet <packet-path>.`;
+    const inspectedPacket = inspectObservationFile(packetPath, "packetPath", sddCtx, true);
+    if (!hasCanonicalPacketProvenance(inspectedPacket.content)) {
+      throw new VerificationError(
+        "verify.packet-contaminated",
+        `Packet is missing canonical mstar verify packet provenance (header or metadata markers); hand-authored packets are refused. ${packetRecovery}`,
+        { field: "packetPath", path: packetPath, recovery: packetRecovery },
+      );
+    }
   }
   const obsWarnings: string[] = [];
   const trimmedBaseObs = input.baseObservationPath?.trim() ?? "";
@@ -3192,6 +3222,18 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         warnings.push("Auto-initialized ad-hoc verification workspace.");
       }
     }
+    const requiresPacketSurface =
+      manifest.verification_surface === "visual" || manifest.verification_surface === "behavioral";
+    if (input.verdict === "on-track" && packetPath === null && requiresPacketSurface && input.viaJourney !== true) {
+      const planFlag = manifest.plan_id !== "ad-hoc" ? ` --plan ${manifest.plan_id}` : "";
+      const recovery = `Build a canonical blind packet with mstar verify packet --run ${input.runId}${planFlag} --cp ${cp} --observation <abs-path> (or --observation-text <text>), then retry mstar verify record --run ${input.runId}${planFlag} --cp ${cp} --verdict on-track --packet <packet-path>.`;
+      throw new VerificationError(
+        "verify.packet-contaminated",
+        `on-track verdict on ${manifest.verification_surface} surface requires --packet from mstar verify packet. ${recovery}`,
+        { field: "packetPath", verification_surface: manifest.verification_surface, recovery },
+      );
+    }
+
     const attemptId =
       input.attemptId !== undefined
         ? safeComponent(input.attemptId, "attemptId")

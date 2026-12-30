@@ -429,11 +429,11 @@ describe("verification runtime", () => {
       writeText(join(harness, "obs", "marked.txt"), "header\n## Findings\n- bug\n"),
       writeText(join(harness, "obs", "fb.txt"), "see mstar-feedback bundle\n"),
       writeText(join(harness, "obs", "acc.txt"), "PM Acceptance Report\n"),
-      writeText(join(harness, "obs", "hunk.txt"), "@@ -1 +1 @@\n"),
     ];
     for (const softPath of softWarnings) {
       expect(buildVerificationPacket({ harnessRoot: harness, runId: "wf-pkt", planId: "p-sync", cp: "CP2", observationPath: softPath }).warnings.length).toBeGreaterThan(0);
     }
+    expectVerificationError(() => buildVerificationPacket({ harnessRoot: harness, runId: "wf-pkt", planId: "p-sync", cp: "CP2", observationPath: writeText(join(harness, "obs", "hunk.txt"), "@@ -1 +1 @@\n") }), "verify.packet-contaminated");
   });
 
   test("recordVerification supports optional report/cpSha/summary and forgiving memo resolution", () => {
@@ -857,11 +857,11 @@ describe("verification runtime", () => {
     expect(recordVerification({ harnessRoot: harness, runId: "wf-rec-hygiene", cp: "CP3", verdict: "on-track", packetPath: pkt.packet_path, cwd: harness }).attempt.packet_path).toBe(realpathSync(pkt.packet_path));
   });
 
-  test("recordVerification keeps prior observation behavior without packet-only verdict guards or test-output advisory", () => {
+  test("recordVerification refuses observations carrying prior verdict or score markers", () => {
     const harness = makeTempDir("record-prior-observation");
     const docBase = writeText(join(harness, "obs", "doc-base.txt"), "Reviewed documentation layout notes.\n");
     const verdictLikeCp = writeText(join(harness, "obs", "verdict-like.txt"), "Verdict: on-track\n**Verdict**: Approve\nscore: 5/5\n");
-    const recorded = recordVerification({
+    expectVerificationError(() => recordVerification({
       harnessRoot: harness,
       runId: "wf-rec-prior-observation",
       cp: "CP1",
@@ -869,13 +869,10 @@ describe("verification runtime", () => {
       baseObservationPath: docBase,
       cpObservationPath: verdictLikeCp,
       cwd: harness,
-    });
-    expect(recorded.attempt).toMatchObject({ cp: "CP1", verdict: "on-track" });
-    expect(recorded.attempt.cp_observation_path).not.toBeNull();
-    expect(recorded.warnings.some((warning) => warning.includes("Observation contains no test output"))).toBe(false);
+    }), "verify.packet-contaminated");
 
     const qcVerdictObs = writeText(join(harness, "obs", "qc-verdict.txt"), "QC Verdict: Approve\n");
-    const qcRecorded = recordVerification({
+    expectVerificationError(() => recordVerification({
       harnessRoot: harness,
       runId: "wf-rec-prior-observation",
       cp: "CP2",
@@ -883,10 +880,7 @@ describe("verification runtime", () => {
       baseObservationPath: docBase,
       cpObservationPath: qcVerdictObs,
       cwd: harness,
-    });
-    expect(qcRecorded.attempt).toMatchObject({ cp: "CP2", verdict: "on-track" });
-    expect(qcRecorded.warnings.some((warning) => warning.includes('borderline marker "QC Verdict:"'))).toBe(true);
-    expect(qcRecorded.warnings.some((warning) => warning.includes("Observation contains no test output"))).toBe(false);
+    }), "verify.packet-contaminated");
   });
 
   test("root-level unscoped memos, recovery --plan hints, inspect basename alignment, and reserved planIds (QC-2 F-001..F-006)", () => {
@@ -1041,8 +1035,8 @@ describe("verification runtime", () => {
     expect(buildVerificationPacket({ harnessRoot: harness, runId: "wf-lazy-empty-cp", planId: "p-lazy-empty-cp", cp: "CP1", observationPath: obsPath }).warnings).toContain("sync-checkpoint plan has no CP<N> records under ## Verification Checkpoints; initialized workspace with empty checkpoint list.");
 
     initVerification({ harnessRoot: harness, runId: "wf-passive-visual", planId: "p-visual-sync", planFilePath: visualSyncPlan });
-    recordVerification({ harnessRoot: harness, runId: "wf-passive-visual", planId: "p-visual-sync", cp: "CP1", cpSha: "sha-1", verdict: "on-track" });
-    recordVerification({ harnessRoot: harness, runId: "wf-passive-visual", planId: "p-visual-sync", cp: "CP2", cpSha: "sha-2", verdict: "on-track" });
+    recordVerificationJourney({ harnessRoot: harness, runId: "wf-passive-visual", planId: "p-visual-sync", scenario: "CP1", outcome: "passed" });
+    recordVerificationJourney({ harnessRoot: harness, runId: "wf-passive-visual", planId: "p-visual-sync", scenario: "CP2", outcome: "passed" });
     expect(evaluateVerificationGate({ harnessRoot: harness, runId: "wf-passive-visual", planId: "p-visual-sync", planFilePath: visualSyncPlan })).toMatchObject({ ok: true, open_memos: [] });
   });
 
@@ -1057,10 +1051,11 @@ describe("verification runtime", () => {
     const pre = inspectVerification({ harnessRoot: harness, runId: "wf-sync-diff", planId: "p-vs" });
     expect(pre).toMatchObject({ base_status: null, paired_attempts_count: 0 });
     expect(pre.warnings.some((w) => w.includes("feature-absent baseline"))).toBe(true);
+    for (const [runId, planId, cpDir, attId] of [["wf-sync-diff", "p-vs", "cp-1", "att-001"], ["wf-sync-diff", "p-vs", "cp-2", "att-002"], ["wf-async-diff", "p-va", "cp-1", "att-001"]] as const) writePng(join(harness, "evidence", runId, planId, cpDir, attId, "captures", "cp.png"));
 
-    const syncRec = recordVerification({ harnessRoot: harness, runId: "wf-sync-diff", planId: "p-vs", cp: "CP1", cpSha: "sha-sync-1", verdict: "on-track", baseObservationPath: baseObs, cpObservationPath: cpObs });
+    const syncRec = recordVerification({ harnessRoot: harness, runId: "wf-sync-diff", planId: "p-vs", cp: "CP1", cpSha: "sha-sync-1", verdict: "on-track", baseObservationPath: baseObs, cpObservationPath: cpObs, packetPath: buildVerificationPacket({ harnessRoot: harness, runId: "wf-sync-diff", planId: "p-vs", cp: "CP1", baseObservationPath: baseObs, cpObservationPath: cpObs }).packet_path });
     expect(readFileSync(syncRec.diff_index_path!, "utf8")).toContain("sha-sync-1");
-    recordVerification({ harnessRoot: harness, runId: "wf-sync-diff", planId: "p-vs", cp: "CP2", cpSha: "sha-sync-2", verdict: "on-track" });
+    recordVerification({ harnessRoot: harness, runId: "wf-sync-diff", planId: "p-vs", cp: "CP2", cpSha: "sha-sync-2", verdict: "on-track", packetPath: buildVerificationPacket({ harnessRoot: harness, runId: "wf-sync-diff", planId: "p-vs", cp: "CP2", baseObservationPath: baseObs, cpObservationPath: cpObs }).packet_path });
 
     const syncStatus = inspectVerification({ harnessRoot: harness, runId: "wf-sync-diff", planId: "p-vs" });
     expect(syncStatus).toMatchObject({ base_status: "captured", paired_attempts_count: 1, diff_index_path: syncRec.diff_index_path });
@@ -1068,7 +1063,7 @@ describe("verification runtime", () => {
     expectContainsAll(readFileSync(syncStatus.digest_path, "utf8"), ["- base_status: captured", "- base_reason: N/A", "- paired_captures: 1 / 2"]);
 
     initVerification({ harnessRoot: harness, runId: "wf-async-diff", planId: "p-va", planFilePath: visualAsyncPlan });
-    const asyncRec = recordVerification({ harnessRoot: harness, runId: "wf-async-diff", planId: "p-va", cp: "CP1", cpSha: "sha-async-1", verdict: "on-track", baseObservationPath: baseObs, cpObservationPath: cpObs });
+    const asyncRec = recordVerification({ harnessRoot: harness, runId: "wf-async-diff", planId: "p-va", cp: "CP1", cpSha: "sha-async-1", verdict: "on-track", baseObservationPath: baseObs, cpObservationPath: cpObs, packetPath: buildVerificationPacket({ harnessRoot: harness, runId: "wf-async-diff", planId: "p-va", cp: "CP1", baseObservationPath: baseObs, cpObservationPath: cpObs }).packet_path });
     expect(readFileSync(asyncRec.diff_index_path!, "utf8")).toContain("sha-async-1");
   });
 
@@ -1411,8 +1406,8 @@ describe("behavioral anti-downgrade, bootstrap, doctor, and journey", () => {
       expect(res.warnings.some((w) => w.includes("CP1") && w.includes("mstar verify journey"))).toBe(true);
     }
 
-    expect(recordVerification({ harnessRoot: harness, runId: "wf-v3", planId: "plan-v3", cp: "CP1", verdict: "on-track", summary: "ran bun test src/foo.test.ts" }).warnings.some((w) => w.includes("CP1") && w.includes("mstar verify journey"))).toBe(true);
-    expect(recordVerification({ harnessRoot: harness, runId: "wf-v3", planId: "plan-v3", cp: "CP1", verdict: "on-track", summary: "verified CLI help output" }).warnings.some((w) => w.includes("downgraded probe"))).toBe(false);
+    expect(recordVerification({ harnessRoot: harness, runId: "wf-v3", planId: "plan-v3", cp: "CP1", verdict: "impl-drift", summary: "ran bun test src/foo.test.ts" }).warnings.some((w) => w.includes("CP1") && w.includes("mstar verify journey"))).toBe(true);
+    expect(recordVerification({ harnessRoot: harness, runId: "wf-v3", planId: "plan-v3", cp: "CP1", verdict: "impl-drift", summary: "verified CLI help output" }).warnings.some((w) => w.includes("downgraded probe"))).toBe(false);
 
     const cliPlanPath = writeText(
       join(harness, "plans", "plan-real-cli.md"),
