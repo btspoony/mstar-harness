@@ -305,7 +305,7 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     expect(scanRunOpenSteeringMemos(harness, "run")).toContain("memo-001");
   });
 
-  test("owner-waived memo from an older revision does not satisfy a later revision", () => {
+  test("owner-waived memo binds to the revision it was approved at", () => {
     const harness = makeTempDir("waiver-revision");
     const planPath = writeText(
       join(harness, "plans", "p-rev.md"),
@@ -319,29 +319,54 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     manifest.memos = [
       {
         memo_id: "memo-001",
-        status: "resolved",
+        status: "open",
         cp: "CP1",
         cp_sha: "sha-1",
         attempt_id: "att-001",
         verdict: "impl-drift",
-        memo_path: writeText(join(harness, "evidence", "run-rev", "p-rev", "steering", "memo-001.md"), "---\nmemo_id: memo-001\nstatus: resolved\n---\n"),
+        memo_path: writeText(join(harness, "evidence", "run-rev", "p-rev", "steering", "memo-001.md"), "---\nmemo_id: memo-001\nstatus: open\n---\n"),
         counterexample: null,
-        disposition: "owner-waived",
+        disposition: null,
         recovery_cp_sha: null,
         recovery_attempt_id: null,
-        recovery_note: "waived at r1/p1",
+        recovery_note: null,
         goal_contract_revision: "r1",
         prototype_revision: "p1",
         created_at: "2026-01-01T00:00:00.000Z",
-        resolved_at: "2026-01-01T00:00:00.000Z",
+        resolved_at: null,
       },
     ];
     writeText(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+    const r2Plan = "---\nplan_id: p-rev\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r2\nprototype_revision: p2\n---\n\n## Goal Contract\n- G1: Rev\n\n## Verification Checkpoints\n- CP1: probe=ok\n";
+    writeText(planPath, r2Plan);
+    const beforeResolve = inspectVerification({ harnessRoot: harness, runId: "run-rev", planId: "p-rev", planFilePath: planPath });
+    expect(beforeResolve.gate?.missing_checkpoints ?? []).toContain("CP1");
+    const decisionsPath = join(harness, "evidence", "run-rev", "p-rev", "owner-decisions.md");
+    writeText(
+      decisionsPath,
+      "# Owner Decisions\n\n## Owner decision\n\n```yaml\ndecision_id: \"dec-1\"\nreceipt_id: \"OD-001\"\naction: \"owner-waive\"\ndecision_key: \"steering:memo-001\"\ntarget_revision: \"r2+p2\"\nbundle_id: \"evidence:run-rev/p-rev\"\ndecided_at: \"2026-01-01T00:00:00.000Z\"\n```\n\n",
+    );
+    resolveSteeringMemo({
+      harnessRoot: harness,
+      runId: "run-rev",
+      planId: "p-rev",
+      memoId: "memo-001",
+      disposition: "owner-waived",
+      reason: "owner waived at r2/p2",
+      ownerWaiverReceipt: "OD-001",
+      ownerDecisionFile: decisionsPath,
+    });
+    const afterResolve = inspectVerification({ harnessRoot: harness, runId: "run-rev", planId: "p-rev", planFilePath: planPath });
+    expect(afterResolve.gate?.missing_checkpoints ?? []).not.toContain("CP1");
+    const afterManifest = readManifestFile(manifestPath);
+    afterManifest.goal_contract_revision = "r3";
+    afterManifest.prototype_revision = "p3";
+    writeText(manifestPath, `${JSON.stringify(afterManifest, null, 2)}\n`);
     writeText(
       planPath,
-      "---\nplan_id: p-rev\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r2\nprototype_revision: p2\n---\n\n## Goal Contract\n- G1: Rev\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
+      "---\nplan_id: p-rev\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r3\nprototype_revision: p3\n---\n\n## Goal Contract\n- G1: Rev\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
     );
-    const result = inspectVerification({ harnessRoot: harness, runId: "run-rev", planId: "p-rev", planFilePath: planPath });
-    expect(result.gate?.missing_checkpoints ?? []).toContain("CP1");
+    const later = inspectVerification({ harnessRoot: harness, runId: "run-rev", planId: "p-rev", planFilePath: planPath });
+    expect(later.gate?.missing_checkpoints ?? []).toContain("CP1");
   });
 });

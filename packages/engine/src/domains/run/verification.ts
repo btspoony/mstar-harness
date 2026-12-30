@@ -3896,6 +3896,10 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
     const now = new Date().toISOString();
     memo.status = "resolved";
     memo.disposition = input.disposition;
+    if (input.disposition === "owner-waived") {
+      memo.goal_contract_revision = manifest.goal_contract_revision;
+      memo.prototype_revision = manifest.prototype_revision;
+    }
     memo.recovery_attempt_id = recoveryAttemptId;
     memo.recovery_cp_sha = recoveryCpSha;
     memo.recovery_note = recoveryNote;
