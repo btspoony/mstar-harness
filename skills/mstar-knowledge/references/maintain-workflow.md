@@ -16,7 +16,7 @@ For each doc, check:
 2. **Referenced conventions still match?** — check against current `AGENTS.md`, `CONCEPTS.md`, lint configs.
 3. **Solution still the recommended approach?** — has a newer pattern superseded it?
 4. **Overlap with other docs?** — search for same module/tags to find duplicates.
-5. **Future decision value?** — the Maintain criterion above decides Keep versus the Delete candidate pool; apply it to the decision in the body, not to age or word count.
+5. **Future decision value?** — the Maintain criterion above decides Keep versus Delete candidate pool; apply it to the body decision, not age or word count.
 
 #### Phase 3: Classify and act
 
@@ -24,7 +24,9 @@ Classify each doc → Keep / Update / Consolidate / Replace / Delete. Apply chan
 
 #### Phase 4: Verify document placement (no registration)
 
-1. Every kept/updated/consolidated/replaced document lives under the resolved `{KNOWLEDGE_DIR}` so `listDocuments` / `getDocument` discover it. A doc deleted outside the Phase 1 §1.6 archive gate leaves git history as its record — there is no row that could dangle.
+Validator `mstar lint --type knowledge` emits non-blocking `compound.knowledge.stale`/`sync-commit-invalid`/`reference-missing` advisories; `--diff-base <ref>` escalates explicit-repo-path `reference-missing` on changed lines to exit 1.
+
+1. Every kept/updated/consolidated/replaced doc lives under resolved `{KNOWLEDGE_DIR}` (discoverable via `listDocuments`/`getDocument`); deleted docs leave git history — no row dangles.
 2. Knowledge frontmatter has no `lifecycle` field and the validator does not require one. README tables are **not** maintained as a register — README is prose; fix document placement directly.
 3. Provenance and supersession are prose source references in the body. Snapshot `plans[].metadata.knowledge_refs` and root status knowledge metadata are migration-source read-only, not write targets.
 

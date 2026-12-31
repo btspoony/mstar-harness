@@ -1,6 +1,6 @@
 # DESIGN.md Normative Spec
 
-Normative contract for a `DESIGN.md`: file format, frontmatter token schema, section meaning, token naming, dual-theme rules, and the completeness levels. These are the rules `validateDesignTokenFrontmatter`, `assertLightDarkParity` and `completenessLevel` enforce; the itemized audit lives in `references/completeness-checklist.md`, the working shape in `templates/DESIGN.md.template`.
+Normative contract for `DESIGN.md`: format, token schema, sections, naming, dual-theme rules and completeness (`validateDesignTokenFrontmatter`, `assertLightDarkParity`, `completenessLevel`). Audit items → `references/completeness-checklist.md`; shape → `templates/DESIGN.md.template`.
 
 ## 1. File format
 
@@ -140,6 +140,7 @@ Dual theme means the **same token names with different values** in two separate 
 4. `DESIGN.md` is always the SSOT for token names; `DESIGN.dark.md` copies the structure.
 5. A token with no dark-mode role (a light-only accent, say) still appears in `DESIGN.dark.md` with a sensible dark-equivalent value.
 6. The `DESIGN.md` Overview names the `DESIGN.dark.md` path.
+7. Single-file dark parity: `designSystem.generatedStylesheet` CSS dark-selector blocks covering semantic colors can evidence `dark-exists`/`dark-parity` without requiring `DESIGN.dark.md`; it also resolves `:root`/`var(--alias)` chains for WCAG AA contrast (unresolved pairs in `skipped[]`).
 
 The dark file MUST be named `DESIGN.dark.md` — not `design-dark.md` or `DESIGN_DARK.md`.
 
@@ -172,12 +173,12 @@ Resolving references is the consuming agent's job, not DESIGN.md's: the document
 
 A DESIGN.md is at **Level N** when every item at Level N and below passes. Only concrete frontmatter values count — a commented-out key, a `"[...]"` placeholder, or a value missing its required properties is not a pass. `completeness-checklist.md` § Level 1–3 is the normative item list and holds the exact thresholds; this section defines what each level certifies.
 
-- **Level 1 — MVP**: the minimum that lets an agent build UI without inventing color, type or spacing — a frontmatter declaring `version`, `name` and `description`; a palette (a background, primary and secondary text, one accent, plus error and warning); at least one complete `copy-*` and one complete `heading-*` typography token; a spacing scale on `base`; a small radius; and the breakpoints stated in the body.
-- **Level 2 — Standard**: consistent reusable components — the full background, solid, alpha and accent scales; the full typography role set; the complete spacing and radius scales; Button (primary, secondary, small) and Input component tokens; and, in the body, four breakpoints plus the component states and the spacing rhythm.
-- **Level 3 — Production**: a complete design system — a component library (Card, Modal, Tooltip, Menu/Dropdown), `DESIGN.dark.md` at full token parity, and Elevation, Motion, Shapes and Voice & Content documented in the body.
+- **Level 1 — MVP**: frontmatter with `version`/`name`/`description`; palette (background, primary/secondary text, accent, error/warning — or semantic `bg-canvas`/`bg-surface`, `text-primary`/`text-secondary`/`text-muted`, `accent`, `success`/`warning`/`danger`); one complete `copy-*`/`body` and `heading-*`/`page-title` token; spacing on `base`; small radius; body breakpoints.
+- **Level 2 — Standard**: full background/solid/alpha/accent scales; typography role set; spacing/radius scales; Button (primary/secondary/small) and Input tokens; body four breakpoints, component states, spacing rhythm.
+- **Level 3 — Production**: full system: component library (Card, Modal, Tooltip, Menu/Dropdown), `DESIGN.dark.md` full parity (or `generatedStylesheet` dark blocks), and body Elevation/Motion/Shapes/Voice.
 
 **Verdict vocabulary.** The audit reports `BELOW_MVP` (Level 1 items missing), `MVP`, `Standard` or `Production`.
 
-**Body confirmation.** Level 3 is dominated by body and dual-theme items, which no frontmatter scan can certify: an audit that passes no body checklist tops out at Level 2.
+**Body confirmation.** Level 3 needs body and dual-theme items no frontmatter scan can certify; without a body checklist the audit tops out at Level 2.
 
 **Upgrade path.** A `LEVEL2_PLACEHOLDER` / `LEVEL3_PLACEHOLDER` marker (§5) is an intentional deferral, not a defect; the audit names the level each marker would unlock.

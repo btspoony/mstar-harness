@@ -27,14 +27,14 @@ Extends `mstar-delivery/references/pr-delivery.md`, which owns publish, push cad
 
 - One tracker per plan observes checks and review, returning `Settled` (head/checks/verdict/findings) or `Blocked` (specific recovery). It has no dispatch, merge, authorization, waiver or chain-write authority.
 - Prefer a native background carrier when available; otherwise observe at rescheduling triggers. Carrier failure means the coordinator observes directly, not that the tracker gains authority.
-- Dispatch independent ready work continuously; only real dependencies and stack order serialize it. Use `mstar pr checks --pr <n>` and `mstar pr merge-gate --pr <n>`.
+- Dispatch independent ready work continuously; only real dependencies and stack order serialize it. Use `mstar pr checks --pr <n>` and `mstar pr merge-gate --pr <n> [--run <id>]` (open Steering Memo refuses `coordination.steering-unresolved`; unreadable ledger refuses `pr.merge-gate.run-unreadable`).
 
 ## Landing
 
 - Land the contiguous ready prefix bottom-up. Each layer must be safe on `branch.target` alone; use merge commits unless project policy explicitly resolves another method.
 - Before merge, re-read live head/base/candidate. Changed head, unexpected base transition or non-equivalent candidate invalidates review/CI/authorization evidence until refreshed.
 - One `owner-gated` written approval may name a ready prefix (repo, PRs, exact heads, observed bases/SHAs, intended target); any changed tuple needs fresh authorization. Do not require a retargeted base SHA to equal predecessor head.
-- After merge, fetch target and run `mstar run land --run <id> --track <track-id> [--merge-commit <sha>]`. Pure Git `proveLandedDelivery` checks accepted content on target; only success records `landed` in the run ledger. Fill merge/landed evidence in the row.
+- After merge, fetch target and run `mstar run land --run <id> --track <track-id> [--merge-commit <sha>]`. Pure Git `proveLandedDelivery` checks accepted content on target; only success records `landed` in the run ledger; open Steering Memos refuse `coordination.steering-unresolved`. Fill merge/landed evidence in the row.
 
 ## Propagation
 
@@ -52,5 +52,5 @@ Extends `mstar-delivery/references/pr-delivery.md`, which owns publish, push cad
 - Seal the expected rows and final accepted content. Every row needs real PR/merge evidence and every track needs `mstar run land` success. Retracted rows are excluded in favor of the absorbing layer.
 - Compare target with the final accepted chain over affected paths: removed required content is loss and must be landed again; replacement by an accepted later layer is not loss.
 - A partly merged chain returns to Landing; never close it out or create empty PRs.
-- After Phase 3 close-delta lands (if any), record the final proof. Then follow `mstar-artifacts/references/plan-files-and-reports.md` § Run Close Out: `mstar run archive --run <id> --outcome <completed|failed|stopped> --reason <text>`, projection alignment and cleanup handoff.
+- After Phase 3 close-delta lands (if any), record the final proof. Then follow `mstar-artifacts/references/plan-files-and-reports.md` § Run Close Out: `mstar run archive --run <id> --outcome <completed|failed|stopped> --reason <text>` (open Steering Memos refuse `coordination.steering-unresolved`), projection alignment and cleanup handoff.
 - Cleanup only after terminal archive. Reconcile each actual local/remote ref and head with `PR stack` before deletion; retain missing, moved, unmatched, open-PR-base or unverifiable refs as residue. Local deletion requires ancestor proof or exact squash-merge incarnation proof; remote deletion requires merged PR evidence. Never force-delete.

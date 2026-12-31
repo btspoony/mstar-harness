@@ -4,19 +4,19 @@ Part of `pm`; shell → `skills/pm/SKILL.md`. Conflicts → `mstar-harness-core`
 
 ## Non-Bypass Constraints
 
-- Direct Contract: before the first edit lock a 1-page Goal Contract, Pre-impl Falsifiers and failing black-box tests via `mstar-prepare`; before commit/PR run one bounded read-only `verifier` on the `default` model via `mstar-verification` (same-model locking never skips it); no run registration, SDD workspace or formal acceptance report.
+- Direct Contract: before first edit lock a 1-page Goal Contract, Pre-impl Falsifiers and failing black-box tests via `mstar-prepare`; before commit/PR run one bounded read-only `verifier` on `default` model via `mstar-verification` (same-model locking never skips it); no run registration, SDD workspace or formal acceptance report.
 - Coordination Ledger: `N >= 2` writers, stacked iterations, or recovery only; records ownership, interfaces, merge order, Steering Memos, checkpoints.
-- Strict Review-Once: PR-bot repos have zero local static seats after writing and no local re-review of bot-fix deltas after PR open; no-bot/offline: one unified `code-reviewer` is optional.
+- Strict Review-Once: PR-bot repos have zero local static seats after writing and no local re-review of bot-fix deltas; no-bot/offline: one unified `code-reviewer` is optional.
 - Hotfix uses Direct Contract + ops safety; acceptance is never dispatched.
 - `Done` belongs solely to an activated primary `pm` lifecycle with evidence and route proof; leaves write no `Done`.
 
 ## Host Dispatch Rule (Critical)
 
-On invoke-based hosts, emit matching invokes (`mstar-host` § 1; host reference); Markdown alone is not dispatch. Dispatch ready work before waiting unless a child owns it (`mstar-dispatch-gates/references/dispatch-and-assignment.md`).
+On invoke-based hosts, emit matching invokes (`mstar-host` § 1); Markdown alone is not dispatch. Dispatch ready work before waiting unless a child owns it (`mstar-dispatch-gates/references/dispatch-and-assignment.md`).
 
 ## PM-Specific NEVER Rules
 
-On any hit, repair state or mark `Blocked`. Guards: `hooks/git-guard.mjs` (default-branch/force/destructive/PR merge/publish) and `hooks/mstar-write-gate.mjs` (retired paths, tamper locks).
+On any hit, repair state or mark `Blocked`. Guards: `hooks/git-guard.mjs` (default-branch/force/destructive/PR merge/publish) and shared `evaluateHostWriteGate` across OMP/OpenCode/DSH/hooks (retired paths, tamper locks, `write.verification-state-protected`).
 
 - **Dispatch:** matching invokes every turn (no paste-only); batch `N >= 2` ready invokes; specialist edits stay outside `skills/pm/SKILL.md` § PM Execution Boundary.
 - **Findings/scope:** capture findings with `mstar issue add --run <id>` when a run is active, otherwise unscoped `mstar issue add`; use canonical `severity`; `zero-residual` fixes/re-reviews all severities; open issues need blocker-defer + follow-up; Prepare substantive work (`quick`: trivial only); track deferred/split scope before GO/`Done`.

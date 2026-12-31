@@ -1,5 +1,4 @@
 # Per-task SDD loop
-
 ## Dispatch and implementer report
 
 1. Record `BASE_SHA` when the task may be reviewed or reverted; never use `HEAD~1`.
@@ -35,6 +34,7 @@ The author owns fixes and appends a new verification round to any durable report
 
 ## Release and close
 
-Release dependents only after prerequisite commits are in their base and gating checkpoints are `on-track`. Record optional row progress via `mstar run track --run <id>` and plan checkboxes in `{PLAN_DIR}`; never raw-write state. After all tasks, run one bounded read-only `verifier` (default model), check `mstar verify status --run <id>`, resolve memos with `mstar verify resolve-memo --run <id>`, then follow Strict Review-Once and activated PM Acceptance. Open undisposed Steering Memos hard-stop; incomplete optional verification is disclosed, never treated as approval.
+Release dependents only after prerequisite commits are in their base and gating checkpoints are `on-track`. Record optional row progress via `mstar run track --run <id>` and plan checkboxes in `{PLAN_DIR}`; never raw-write state. After all tasks, run one bounded read-only `verifier` (default model), check `mstar verify status --run <id>`, resolve memos with `mstar verify resolve-memo --run <id> [--plan <id>]`
+  (coordinator seat only; leaf `verify.leaf-seat-forbidden`; `fixed-and-reverified` needs the latest post-failure `on-track` for the CP, `owner-waived` non-empty `--reason` + active Owner receipt, `plan-reopened` does not waive the CP), then follow Strict Review-Once and activated PM Acceptance. Open undisposed Steering Memos hard-stop; incomplete optional verification is disclosed, never treated as approval.
 
 **Never:** share a worktree/ownership/session across parallel implementers; paste full plans/diffs/history; dispatch a reviewer without a diff; use `HEAD~1`; pre-judge or skip a selected review; accept a verdict from chat alone; re-dispatch completed work; resume without `host_agent_id`; let PM implement outside the bounded-lead rule.

@@ -19,7 +19,7 @@ Reuse evidence only with original input identity, provenance and applicability r
 - **E2E:** outcome `passed | failed | not-run | blocked` with build/env identity, actions/artifact links (`mstar-e2e` owns auth/report).
 - **Unit/component/integration:** exact command/selector/observed result, no scenario block or visual claim.
 
-Unrun build/test/runtime claims (incl. from a shell-less verifier lacking exec tools) stay `missing`/unverified limitations — never `on-track`/`match` or silent `PASS` — and are returned to the coordinator so an authorized producer runs them (verifiers stay read-only and never delegate or run tests/builds). Full SDD/E2E reports are never blind packets.
+Unrun build/test/runtime claims (incl. shell-less verifier) stay `missing`/unverified limitations — never `on-track`/`match` or silent `PASS` — and return to the coordinator for an authorized producer (verifiers stay read-only and never delegate or run tests/builds). Full SDD/E2E reports are never blind packets.
 
 ## Cell-level citations
 
@@ -40,14 +40,15 @@ Canonical hard-blocker list (referenced by `SKILL.md` and `evaluation/methodolog
 
 ## Verification checkpoints
 
-Defaults: 1-2-task UI/contract/pivot plans (`verification_cadence: sync-checkpoint` + `## Verification Checkpoints`; no-channel fallback `async-sidecar`); `final` for docs/small fixes/unit-only. Evidence: `{HARNESS_DIR}/evidence/<workflow-id>/{base,cp-<k>}/<attempt>/` (`captures/<scenario-id>.png`), never `{SDD_DIR}/`, via `mstar verify init|status` (MCP `mstar_verify`). Gates → `mstar-phase-gates/references/verification.md`.
+Defaults: 1-2-task UI/contract/pivot (`verification_cadence: sync-checkpoint` + `## Verification Checkpoints`; no-channel fallback `async-sidecar`); `final` for docs/small fixes/unit-only. Evidence: `{HARNESS_DIR}/evidence/<run-id>[/<plan-id>]/{base,cp-<k>}/<attempt>/` (`captures/<scenario-id>.png`; bundle id `evidence:<run>` or multi-plan `evidence:<run>/<plan>`), never `{SDD_DIR}/`, via `mstar verify init|status` (MCP `mstar_verify`). Gates → `mstar-phase-gates/references/verification.md`.
 
 Each checkpoint declares: slice boundary (`delivery.head_ref` inter-plan); first-tested `G<N>`/Assumptions; one discriminating dev-layer probe (expected + disproving observation; no mock-only rerun, live provider, deploy, real device or auth account); gated dependents; In-slice claims; Deferred-to-later-CP exclusions.
 
-Capture Base before Task 1 (detached worktree if needed) into `base/<attempt>/`; if absent, pass `--base-status feature-absent --base-reason "<proof>"` (`visual` refuses `verify.base-missing`). On landing, capture `cp-<k>/<attempt>/`. Blind packet supplies Goal Contract rev, prototype slice/`N/A`, probe observation, In-slice/Deferred claims (no self-assessment, source, diff, symlinks or `{SDD_DIR}/`); paired Base+CP yield `diff-index.md`. Coordinator orchestration → `mstar-phase-gates/references/verification.md` + `mstar-dispatch-gates/SKILL.md` (`skills/mgr/references/async-shadow-verification.md`). Deferred ≠ drift; missing → `evidence-missing`.
+Capture Base before Task 1 (detached worktree if needed) into `base/<attempt>/`; if absent, pass `--base-status feature-absent --base-reason "<proof>"` (`visual` refuses `verify.base-missing`). On landing, capture `cp-<k>/<attempt>/`. Blind packet supplies Goal Contract rev, prototype slice/`N/A`, probe observation, In-slice/Deferred claims (no self-assessment, source, diff, symlinks or `{SDD_DIR}/`); paired Base+CP yield `diff-index.md`. Coordinator orchestration → `mstar-phase-gates/references/verification.md`, `mstar-dispatch-gates/SKILL.md`, `mgr/references/async-shadow-verification.md`. Deferred ≠ drift; missing → `evidence-missing`.
+Canonical `mstar verify packet` provenance: on `visual`/`behavioral`, `record --verdict on-track` requires `--packet <abs>` from it (journey exempt); forged/replayed/stale packets and contaminated observations (`code-review.md`, source extensions, `diff --git `, `@@ -`, prior verdict/score markers) refuse `verify.packet-contaminated`; `--in-slice`/`--deferred` waivers refuse `verify.prototype-waiver-unattested` without active Owner receipt.
 
 States and recovery:
-- `on-track`: auto-proceed; tag observation reusable L4 evidence for its CP scope (invalidated if later commit touches scope).
+- `on-track`: auto-proceed; tag observation reusable L4 for its CP scope (attempts stamp revisions; prior-revision passes/`owner-waived` memos and later commits touching scope invalidate).
 - `impl-drift`: halt gated dependents, surgical fix, re-run affected probe (see § Hard blockers above).
 - `goal-or-assumption-break`: halt affected work, reopen via `mstar-phase-gates` §B / `mstar-prepare`; escalate only for material changes to the 5 owner-confirmed Goal Contract fields or `Blocked`.
 - `evidence-missing`: halt dependent scope; producer repairs/re-runs probe.
@@ -56,4 +57,4 @@ Unrelated work stays parallel. Inter-plan checkpoints check cumulative `delivery
 
 ## Async shadow sidecar
 
-→ `mstar-verification/references/shared/async-sidecar.md`: `mgr` runs paired sanitized Base vs CP-k/`diff-index.md` under `{HARNESS_DIR}/evidence/<workflow-id>/` and dispatches fresh read-only verifier with the four-input packet, sharing § Producer observation and § Blind packet.
+→ `mstar-verification/references/shared/async-sidecar.md`: `mgr` runs paired sanitized Base vs CP-k/`diff-index.md` under `{HARNESS_DIR}/evidence/<run-id>[/<plan-id>]/` and dispatches fresh read-only verifier with the four-input packet, sharing § Producer observation and § Blind packet.

@@ -32,7 +32,7 @@ Development ACs and gates stay in the change's layer: never require live API/pro
 | Documentation | "run all docs checks" | `rg -n 'new-target' docs/setup.md` → changed reference matches verified target; record actual output |
 | Removal | "scan the source tree" | `rg -n 'oldPattern' src/orders.ts tests/test_orders.py` → no matches in affected files |
 
-Resolve real selectors before locking; no scoped entry → report the gap (never substitute a suite). Docs/policy use `Verification mode: scoped-check` evidence per `mstar-sdd/SKILL.md` with before/after criteria for policy. Lock pre-written black-box tests via `.mstar/locked-paths.json` / `MSTAR_LOCKED_PATHS` (`hooks/mstar-write-gate.mjs`) or `mstar verify lock-tests --paths <p1,p2>`; unlock outside the turn via `mstar verify unlock-tests --paths <path> --reason "<why>"`.
+Resolve real selectors before locking; no scoped entry → report the gap (never substitute a suite). Docs/policy use `Verification mode: scoped-check` evidence per `mstar-sdd/SKILL.md` with before/after criteria for policy. Lock pre-written black-box tests via `.mstar/locked-paths.json` / `MSTAR_LOCKED_PATHS` or `mstar verify lock-tests --paths <p1,p2>`; shared `evaluateHostWriteGate` (OMP/OpenCode/DSH/hooks) enforces tamper-lock and `write.verification-state-protected`; unlock outside the turn via coordinator-only `mstar verify unlock-tests --paths <path> --reason "<why>"` (leaf `verify.leaf-seat-forbidden`).
 
 Surface map — every code-surface Files entry names its check or `lint.plan-quality.verification-set` fires. Only paths right after the Files label count:
 

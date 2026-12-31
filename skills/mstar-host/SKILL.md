@@ -37,11 +37,11 @@ Detect from explicit session identity, live tool schemas, and commands — never
 
 Inspect live schemas before acting; full rules → **`references/capability-protocol.md`**:
 
-1. **Delegation & Role Binding:** Envelope-first invokes (`execute_as` role field or built-in + C5b prompt binding with materialized Assignment file); `1 Assignment ⇒ 1 invoke`; batch `N >= 2` ready seats; prefer live native invoke tool, else external carrier, else `Blocked` (unless explicitly overridden this turn); in-engine anti-recursion on `dsh`/`opencode-v2`/`omp` (`omp` caller from `ctx.agent`). Disclosure → `references/run-origin-disclosure.md`.
+1. **Delegation & Role Binding:** Envelope-first invokes (`execute_as` role field or built-in + C5b prompt binding with materialized Assignment file); `1 Assignment ⇒ 1 invoke`; batch `N >= 2` ready seats; prefer live native invoke tool, else external carrier, else `Blocked` (unless overridden this turn); in-engine anti-recursion on `dsh`/`opencode-v2`/`omp`. Disclosure → `references/run-origin-disclosure.md`.
 2. **Clarify:** Use structured multi-choice tool when exposed, else concise Markdown; plan approval uses native exit/resolve control.
 3. **Plan & `/goal` Projections:** Never invoke host Todo tools. Execution state is `{RUNS_DIR}/<run-id>/ledger.json` via `mstar run`; short-term pointers use `mstar planboard`; authored plans live in `{PLAN_DIR}`. Bind `/goal` (except `dsh`) to full lifecycle. Plan mode → `references/plan-mode-bridge.md`.
 4. **Host Hooks:** Four frozen anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `rescheduling-trigger`); call only when exposed, else no-op. Keep capability wording outside `mstar-host`.
-5. **Skill Root, Runtime & Install:** Resolve via skill name or `mstar host skill-root --host <id> --skill <name>` (`resolveSkillRoot`); Node entrypoints require `engines.node` + `node:sqlite`; MCP via `npx @mstar-harness/cli mcp`; health via `mstar-harness doctor --target <host>`.
+5. **Skill Root, Runtime & Install:** Resolve via skill name or `mstar host skill-root --host <id> --skill <name>`; Node entrypoints require `engines.node` + `node:sqlite`; 0-MCP default, MCP opt-in `--with-mcp [--mcp-profile runtime|full]` (`npx @mstar-harness/cli mcp`); health via `mstar-harness doctor --target <host>`.
 
 ## Decision Rules
 

@@ -11,7 +11,7 @@
 ## Leaf 可执行命令契约（leaf 无 coordinator 席位）
 
 leaf 命令集 = `getCommandDefinitions()` 减去 `packages/commands/src/coordinator-seat.ts` 的 `isSeatDefinition(def)`。席位集单点定义，CLI `--seat leaf` 与宿主 `tools/pre-execute` 均从它派生，勿另抄拒绝名单。
-当前 `coordinator-seat.ts` 的 `SEAT_FAMILIES` 与 `SEAT_ACTIONS` 为空集（无额外命令族被 `isSeatDefinition` 扣除）；leaf 可达的存活公开族包括 `issue`、`milestone`、`planboard`、`worktree`（仅 verify）、`verify`、`review`、`roles`、`host`、`schema`、`lint`、`status` 等，仍受各命令自身 actor/参数校验与 Assignment 边界约束。
+当前 `coordinator-seat.ts` 的 `SEAT_FAMILIES` 为空，`SEAT_ACTIONS` 扣除 `verify.resolve-memo`、`verify.unlock-tests`、`run.archive`、`view.decide`（leaf 调用被 `verify.leaf-seat-forbidden` / `run.leaf-seat-forbidden` / `view.leaf-seat-forbidden` 拒绝，含 `MSTAR_LEAF_SEAT=1` / `DSH_MSTAR_LEAF_SEAT=1`）；leaf 可达的存活公开族包括 `issue`、`milestone`、`planboard`、`worktree`（仅 verify）、`verify`、`review`、`roles`、`host`、`schema`、`lint`、`status` 等，仍受各命令自身 actor/参数校验与 Assignment 边界约束。
 **CLI/MCP 一致性：** CLI `--seat leaf`、MCP `--seat leaf` 与宿主 `tools/pre-execute` 共用 `isSeatDefinition(def)` 单点推导，不维护手写第二份名单，也不引用已退役命令族。
 契约由 `packages/commands/src/coordinator-seat.test.ts` 现算断言钉住（席位集与命令目录同步派生）。
 

@@ -5,10 +5,10 @@ Itemized audit for a `DESIGN.md`: check every item at the target level and below
 ## How to use
 
 1. Read `DESIGN.md` (and `DESIGN.dark.md` if it exists)
-2. **Parse the YAML frontmatter** for structured token values — the frontmatter is the SSOT for colors, typography, spacing, rounded and components
-3. Review the Markdown body for documented rules, rhythm and usage intent
-4. Check each item in the target level and in all lower levels
-5. An item is **complete** only when a concrete value exists in the frontmatter (an uncommented key whose value is not a `"[...]"` placeholder) — YAML comments and `[LEVEL*]` placeholder values do not count
+2. Parse YAML frontmatter for tokens — the SSOT for colors, typography, spacing, rounded, components
+3. Review body for rules, rhythm and usage intent
+4. Check each item in the target level and below
+5. An item is complete only with a concrete uncommented frontmatter value (not a `"[...]"` placeholder; YAML comments and `[LEVEL*]` placeholders do not count)
 6. Record the result in a comment at the top of DESIGN.md:
 
 ```
@@ -21,16 +21,16 @@ Definition and gate → `references/design-md-spec.md` §7.
 
 ### Checklist
 
-- [ ] **Frontmatter exists** — YAML frontmatter block with `---` delimiters present and parseable
-- [ ] **Frontmatter `version`** — `version` declared (the format version)
-- [ ] **Frontmatter `name` and `description`** — design system name and description filled (non-placeholder)
-- [ ] **Overview** — design system name and aesthetic principles stated in body
-- [ ] **Colors — Background** — frontmatter has `colors.background-100` with a concrete hex value
-- [ ] **Colors — Text** — frontmatter has `colors.gray-1000` and `colors.gray-900` with concrete hex values
-- [ ] **Colors — Accent** — frontmatter has `colors.blue-700` (or brand equivalent) with a concrete hex value
-- [ ] **Colors — Semantic** — frontmatter has `colors.red-700` (error) and `colors.amber-700` (warning) with concrete hex values
-- [ ] **Typography — Body** — frontmatter has at least one `typography.copy-*` token with all five properties filled
-- [ ] **Typography — Heading** — frontmatter has at least one `typography.heading-*` token with all five properties filled
+- [ ] **Frontmatter exists** — parseable `---` YAML block
+- [ ] **Frontmatter `version`** — declared
+- [ ] **Frontmatter `name` and `description`** — filled (non-placeholder)
+- [ ] **Overview** — name and aesthetic principles in body
+- [ ] **Colors — Background** — `colors.background-100` (or semantic `bg-canvas`/`bg-surface`) with concrete hex
+- [ ] **Colors — Text** — `colors.gray-1000` + `gray-900` (or semantic `text-primary`/`text-secondary`/`text-muted`)
+- [ ] **Colors — Accent** — `colors.blue-700` (or brand / `accent`) with concrete hex
+- [ ] **Colors — Semantic** — `colors.red-700` + `amber-700` (or semantic `success`/`warning`/`danger`)
+- [ ] **Typography — Body** — at least one `typography.copy-*` (or `body`/`emphasis`) token with all five properties
+- [ ] **Typography — Heading** — at least one `typography.heading-*` (or `page-title`/`screen-title`) token with all five properties
 - [ ] **Spacing** — frontmatter has `spacing.base` declared and at least 5 numbered steps with pixel values
 - [ ] **Rounded** — frontmatter has `rounded.sm` with a concrete pixel value
 - [ ] **Breakpoints** — at least 2 responsive breakpoints documented in body
@@ -62,8 +62,8 @@ Definition and gate → `references/design-md-spec.md` §7.
 ### Checklist
 
 - All Level 1 and Level 2 items complete
-- [ ] **DESIGN.dark.md exists** — dark theme file with `---` YAML frontmatter present, same key structure as DESIGN.md
-- [ ] **Dark theme frontmatter parity** — every token in DESIGN.md frontmatter (`colors`, `typography`, `spacing`, `rounded`, `components`) has a corresponding active entry in DESIGN.dark.md frontmatter with dark-appropriate values
+- [ ] **DESIGN.dark.md exists** — dark file with `---` YAML and same key structure; `designSystem.generatedStylesheet` CSS dark-selector blocks covering semantic colors may also evidence `dark-exists` without `DESIGN.dark.md`
+- [ ] **Dark theme frontmatter parity** — every token in DESIGN.md frontmatter (`colors`, `typography`, `spacing`, `rounded`, `components`) has an active dark counterpart (in DESIGN.dark.md or `generatedStylesheet` dark blocks)
 - [ ] **Elevation — Shadows** — at least 3 elevation levels (card, popover, modal) with explicit `box-shadow` values in body
 - [ ] **Motion — Easing** — easing curve declared in body
 - [ ] **Motion — Durations** — at least state change, popover and modal durations in body
