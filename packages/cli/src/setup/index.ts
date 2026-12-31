@@ -2,6 +2,15 @@ import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync 
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { collectLocalRepoSkillEntries, syncAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
+import {
+  resolveAdrDir,
+  resolveCollaborationLocationNoProbe,
+  resolveDecisionsDir,
+  resolveKnowledgeDir,
+  resolveScaffoldDirs,
+  resolveSpecsDir,
+} from "@mstar-harness/engine/kernel";
 import { HOST_PRESENCE_BINARIES } from "../adapters/host-presence";
 import { checkGitHooks, installGitHooks, resolveGitRoot, uninstallGitHooks, type GitHooksCheck } from "../git-hooks";
 import { SUPPORTED_TARGETS, type McpProfile, type Target } from "../types";
@@ -282,6 +291,72 @@ function check(id: string, label: string, status: SetupCheckStatus, detail: stri
   return { id, label, status, detail, nextStep };
 }
 
+function repoArtifactChecks(repoRoot: string): SetupCheck[] {
+  const checks: SetupCheck[] = [];
+  const { harnessDir } = resolveScaffoldDirs(repoRoot);
+  const relDisplay = (dir: string): string => path.relative(repoRoot, dir).split(path.sep).join("/") || ".";
+  const corpora = [
+    { key: "knowledge", dir: resolveKnowledgeDir(harnessDir, { create: false, repoRoot }) },
+    { key: "specs", dir: resolveSpecsDir(harnessDir, { create: false, repoRoot }) },
+    { key: "adr", dir: resolveAdrDir(harnessDir, { create: false, repoRoot }) },
+    { key: "decisions", dir: resolveDecisionsDir(harnessDir, { create: false, repoRoot }) },
+  ];
+  const missingCorpora = corpora
+    .filter(({ dir }) => {
+      try {
+        return !existsSync(dir) || !statSync(dir).isDirectory();
+      } catch {
+        return true;
+      }
+    })
+    .map(({ key, dir }) => `${key} (${relDisplay(dir)})`);
+  checks.push(missingCorpora.length === 0
+    ? check("tracked-corpora", "Tracked corpora", "pass", `Tracked corpora present: ${corpora.map(({ key, dir }) => `${key}=${relDisplay(dir)}`).join(", ")}.`, null)
+    : check("tracked-corpora", "Tracked corpora", "missing", `Missing tracked corpora: ${missingCorpora.join(", ")}.`, "Run `mstar harness init` (add `--decisions` to seed `{DECISIONS_DIR}`) to create the tracked corpora."));
+
+  const skills = collectLocalRepoSkillEntries(repoRoot);
+  if (skills.symlinkRefused) {
+    checks.push(check("agents-skills", "Project-local .agents/skills/", "fail", `Refusing symlinked skill path: ${skills.refusedPath ?? ".agents/skills"}.`, "Replace the symlinked `.agents` or `.agents/skills` entry with a regular directory, then run `mstar harness init`."));
+  } else if (skills.entries.length === 0) {
+    checks.push(check("agents-skills", "Project-local .agents/skills/", "missing", "No project-local skills found under .agents/skills/.", "Run `mstar harness init` to seed `.agents/skills/corpus-discovery/SKILL.md`."));
+  } else {
+    checks.push(check("agents-skills", "Project-local .agents/skills/", "pass", `Project-local skills: ${skills.entries.map((entry) => entry.slug).join(", ")}.`, null));
+  }
+
+  const agentsPath = path.join(repoRoot, "AGENTS.md");
+  const agentsSync = syncAgentsRepoSkillsIndex(repoRoot);
+  if (agentsSync.reason === "symlink-refused") {
+    checks.push(check("agents-index", "Root AGENTS.md repo-skills index", "fail", `Refusing symlinked path: ${agentsSync.targetPath}.`, "Replace the symlinked root `AGENTS.md` or `.agents/skills` with a regular file or directory, then run `mstar harness sync-agents --apply`."));
+  } else if (agentsSync.reason === "markers-invalid") {
+    checks.push(check("agents-index", "Root AGENTS.md repo-skills index", "fail", "Root AGENTS.md has invalid mstar:repo-skills markers.", "Fix the `<!-- mstar:repo-skills:start -->` / `<!-- mstar:repo-skills:end -->` marker pair in root AGENTS.md, then run `mstar harness sync-agents --apply`."));
+  } else if (!existsSync(agentsPath)) {
+    checks.push(check("agents-index", "Root AGENTS.md repo-skills index", "missing", "Root AGENTS.md not found.", "Run `mstar harness sync-agents --apply` to create root AGENTS.md with the repo-skills index."));
+  } else if (agentsSync.changed) {
+    checks.push(check("agents-index", "Root AGENTS.md repo-skills index", "fail", `Root AGENTS.md repo-skills index is out of sync (mode ${agentsSync.mode}).`, "Run `mstar harness sync-agents --apply` to refresh the root AGENTS.md repo-skills index."));
+  } else {
+    checks.push(check("agents-index", "Root AGENTS.md repo-skills index", "pass", "Root AGENTS.md repo-skills index is in sync.", null));
+  }
+
+  const verifySkills = skills.entries
+    .map((entry) => entry.slug)
+    .filter((slug) => /^verify-[a-z0-9][a-z0-9-]*$/.test(slug));
+  checks.push(verifySkills.length > 0
+    ? check("verify-skill", "Project-local verify-<app> cockpit", "pass", `Verification skills: ${verifySkills.join(", ")}.`, null)
+    : check("verify-skill", "Project-local verify-<app> cockpit", "missing", "No .agents/skills/verify-<app>/ harness found.", `Run \`mstar verify bootstrap --project-dir ${repoRoot}\` to scaffold the verification cockpit.`));
+
+  try {
+    const location = resolveCollaborationLocationNoProbe({ harnessDir, checkoutRoot: repoRoot });
+    if (existsSync(location.dbPath)) {
+      checks.push(check("collaboration-db", "Collaboration store (collaboration.db)", "pass", `collaboration.db present (${location.mode} mode): ${location.dbPath}`, null));
+    } else {
+      checks.push(check("collaboration-db", "Collaboration store (collaboration.db)", "missing", `No collaboration.db at ${location.dbPath} (${location.mode} mode).`, "Run `mstar store upgrade --operator <name>` to create the collaboration authority for this scope."));
+    }
+  } catch (error) {
+    checks.push(check("collaboration-db", "Collaboration store (collaboration.db)", "missing", `collaboration.db could not be resolved: ${error instanceof Error ? error.message : String(error)}`, "Configure an `origin` remote or `[collaboration] repo_id` in `.mstarc`, then run `mstar store upgrade --operator <name>`."));
+  }
+  return checks;
+}
+
 function buildChecks(input: {
   repoRoot: string | null;
   level: SetupLevel;
@@ -297,13 +372,13 @@ function buildChecks(input: {
     : check("git-root", "Git repository root", "pass", `Git repository root: ${repoRoot}`, null));
 
   if (repoRoot === null) {
-    checks.push(check("mstar-dir", ".mstar/ harness directory", "missing", "No git repository root detected.", "Initialize git first, then create `.mstar/` with `mkdir -p .mstar`."));
+    checks.push(check("mstar-dir", ".mstar/ harness directory", "missing", "No git repository root detected.", "Initialize git first, then run `mstar harness init` to create `.mstar/`."));
     checks.push(check("mstarc", ".mstarc layout declaration", "missing", "No git repository root detected.", "Initialize git first, then create `.mstarc` for the harness layout."));
     checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "missing", "No git repository root detected.", "Initialize git first, then create `.gitignore` with `.mstar/`."));
   } else {
     const mstarDir = path.join(repoRoot, ".mstar");
     if (!existsSync(mstarDir)) {
-      checks.push(check("mstar-dir", ".mstar/ harness directory", "missing", ".mstar/ not found.", "Create `.mstar/` with `mkdir -p .mstar` or run `mstar setup --hooks` to install hooks."));
+      checks.push(check("mstar-dir", ".mstar/ harness directory", "missing", ".mstar/ not found.", "Run `mstar harness init` to create `.mstar/` and the harness directories."));
     } else if (!statSync(mstarDir).isDirectory()) {
       checks.push(check("mstar-dir", ".mstar/ harness directory", "fail", ".mstar exists but is not a directory.", "Replace the `.mstar` file with a directory, then re-run `mstar setup`."));
     } else {
@@ -333,6 +408,7 @@ function buildChecks(input: {
         : `Git effective ignore rules do not cover .mstar/ (uncovered probe: ${gitignoreCoverageResult.uncovered}).`;
       checks.push(check("gitignore-mstar", ".gitignore covers .mstar/", "fail", detail, "Add `.mstar/` to `.gitignore` (for example: `printf '.mstar/\\n' >> .gitignore`)."));
     }
+    checks.push(...repoArtifactChecks(repoRoot));
   }
 
   if (repoRoot === null) {

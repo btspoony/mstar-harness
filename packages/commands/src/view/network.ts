@@ -88,7 +88,10 @@ export function resolveBindAddress(
   bind: string | undefined,
   interfaces: Record<string, NetworkInterfaceInfo[] | undefined>,
 ): BindResolution {
-  if (bind === undefined || bind === "") return { ok: true, host: "127.0.0.1" };
+  if (bind === undefined || bind === "" || bind === "auto") {
+    const tailscale = ipv4Entries(interfaces).find((entry) => isTailscaleAddress(entry.address))?.address;
+    return { ok: true, host: tailscale ?? "127.0.0.1" };
+  }
   if (bind === "tailscale") {
     const tailscale = ipv4Entries(interfaces).find((entry) => isTailscaleAddress(entry.address))?.address;
     if (!tailscale) {
@@ -124,15 +127,15 @@ export function resolveBindAddress(
       ok: false,
       code: "view.wildcard-bind-refused",
       reason: "wildcard binding is refused; choose a specific address",
-      recovery: "pass --bind 127.0.0.1, --bind tailscale, --bind lan, or a specific host IP address",
+      recovery: "pass --bind 127.0.0.1, --bind auto, --bind tailscale, --bind lan, or a specific host IP address",
     };
   }
   if (!ipv4Octets(bind) && !/^[0-9a-fA-F:]+$/.test(bind)) {
     return {
       ok: false,
       code: "view.invalid-bind",
-      reason: "bind must be a specific IP address",
-      recovery: "pass --bind 127.0.0.1, --bind tailscale, --bind lan, or a specific host IP address",
+      reason: "bind must be auto, tailscale, lan, 127.0.0.1, or a specific IP address",
+      recovery: "pass --bind 127.0.0.1, --bind auto, --bind tailscale, --bind lan, or a specific host IP address",
     };
   }
   return { ok: true, host: bind };

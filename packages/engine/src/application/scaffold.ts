@@ -61,16 +61,22 @@ export async function scaffoldHarness(
   seedAdrTree(adrDir);
   seedCorpusDiscoverySkill(repoRoot, corpusSymlinkCode, refreshSkills);
   if (hasDesignSystemSurface(repoRoot)) {
-    seedDesignSystemSkill(repoRoot, { force: refreshSkills });
+    seedDesignSystemSkill(repoRoot, { force: refreshSkills, pinUnpinned: true });
   }
   if (decisionsDir !== null) {
     seedProjectDecisionSkill(repoRoot, { force: refreshSkills });
     seedDecisionsCorpus(decisionsDir, resolveSyncCommit(repoRoot));
+  } else if (refreshSkills) {
+    const existingDecisionsDir = resolveDecisionsDir(harness, { create: false, repoRoot });
+    if (existsSync(join(repoRoot, ".agents", "skills", "project-decision")) || existsSync(existingDecisionsDir)) {
+      seedProjectDecisionSkill(repoRoot, { force: true });
+    }
   }
+  refreshAgentsRepoSkillsIndex(repoRoot);
   return harnessDir;
 }
 
-export { refreshAgentsRepoSkillsIndex, REPO_SKILLS_INDEX_END, REPO_SKILLS_INDEX_START };
+export { collectLocalRepoSkillEntries, refreshAgentsRepoSkillsIndex, REPO_SKILLS_INDEX_END, REPO_SKILLS_INDEX_START };
 export type { RefreshAgentsIndexResult };
 
 function hasDesignSystemSurface(repoRoot: string): boolean {
@@ -220,7 +226,7 @@ function seedRepoSkillFile(
  */
 export function seedDesignSystemSkill(
   repoRoot: string,
-  options: { force?: boolean; syncCommit?: string } = {},
+  options: { force?: boolean; syncCommit?: string; pinUnpinned?: boolean } = {},
 ): SeedDesignSystemSkillResult {
   return seedRepoSkillFile(repoRoot, "design-system", renderDesignSystemSkill, "design-md.init-skill.symlink-refused", options);
 }

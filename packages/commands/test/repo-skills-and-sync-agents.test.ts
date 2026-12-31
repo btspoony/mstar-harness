@@ -782,6 +782,54 @@ describe("opt-in decisions corpus (harness.init --decisions + lint --type decisi
   });
 });
 
+describe("cold-start closure (harness init index refresh, project-decision refresh, design-system pin)", () => {
+  test("harness init refreshes an existing root AGENTS.md repo-skills marker block and never creates a missing one", async () => {
+    const repo = makeTempRepo("mstar-init-agents-index-");
+    writeFile(repo, "README.md", "# Index\n");
+    writeFile(repo, "AGENTS.md", "<!-- mstar:repo-skills:start -->\n## stale entry\n<!-- mstar:repo-skills:end -->\n");
+    commitAll(repo, "init");
+    const res = await executeCommand("harness.init", { path: repo }, makeContext(repo));
+    expect(res.exitCode).toBe(0);
+    const text = fs.readFileSync(path.join(repo, "AGENTS.md"), "utf8");
+    expect(text).toContain("[`corpus-discovery`](.agents/skills/corpus-discovery/SKILL.md)");
+    expect(text).not.toContain("## stale entry");
+
+    const bareRepo = makeTempRepo("mstar-init-agents-absent-");
+    writeFile(bareRepo, "README.md", "# Bare\n");
+    commitAll(bareRepo, "init");
+    expect((await executeCommand("harness.init", { path: bareRepo }, makeContext(bareRepo))).exitCode).toBe(0);
+    expect(fs.existsSync(path.join(bareRepo, "AGENTS.md"))).toBe(false);
+  });
+
+  test("--refresh-skills without --decisions refreshes an existing project-decision router only", async () => {
+    const repo = makeTempRepo("mstar-init-refresh-project-decision-");
+    writeFile(repo, "README.md", "# Refresh\n");
+    writeFile(repo, ".agents/skills/project-decision/SKILL.md", "---\nname: project-decision\ndescription: stale\n---\n\n# stale router\n");
+    commitAll(repo, "init");
+    const res = await executeCommand("harness.init", { path: repo, refreshSkills: true }, makeContext(repo));
+    expect(res.exitCode).toBe(0);
+    const content = fs.readFileSync(path.join(repo, ".agents/skills/project-decision/SKILL.md"), "utf8");
+    expect(content).toContain("read-only static router");
+    expect(content).not.toContain("# stale router");
+    expect(fs.existsSync(path.join(repo, ".agents/decisions/principles.md"))).toBe(false);
+  });
+
+  test("rerunning harness init pins an unpinned design-system sync_commit once HEAD exists", async () => {
+    const repo = makeTempRepo("mstar-init-design-pin-");
+    writeFile(repo, "DESIGN.md", "# Design\n");
+    const first = await executeCommand("harness.init", { path: repo }, makeContext(repo));
+    expect(first.exitCode).toBe(0);
+    const skillPath = path.join(repo, ".agents/skills/design-system/SKILL.md");
+    expect(fs.readFileSync(skillPath, "utf8")).toContain('sync_commit: "unpinned"');
+    const headSha = commitAll(repo, "first commit");
+    const rerun = await executeCommand("harness.init", { path: repo }, makeContext(repo));
+    expect(rerun.exitCode).toBe(0);
+    const content = fs.readFileSync(skillPath, "utf8");
+    expect(content).toContain(`sync_commit: "${headSha}"`);
+    expect(content).not.toContain('sync_commit: "unpinned"');
+  });
+});
+
 describe("repo-local .agents/skills dogfood drift", () => {
   const repoRoot = path.resolve(import.meta.dir, "../../..");
 

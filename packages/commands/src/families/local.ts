@@ -439,6 +439,8 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; deci
     return hasUnpinnedFrontmatterSyncCommit(text) ? "unpinned" : "pinned";
   };
   const routerTarget = path.join(workspaceRootForDecisions, ".agents", "skills", "project-decision", "SKILL.md");
+  const agentsIndexTarget = path.join(workspaceRootForDecisions, "AGENTS.md");
+  const designSystemTarget = path.join(workspaceRootForDecisions, ".agents", "skills", "design-system", "SKILL.md");
   const decisionsTargets: string[] = decisionsDir === null
     ? []
     : [
@@ -451,6 +453,9 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; deci
   const decisionsBefore = decisions
     ? new Map(decisionsTargets.map((target) => [target, decisionsStateOf(target)]))
     : null;
+  const agentsIndexBefore = readRegularDecisionsFile(agentsIndexTarget);
+  const designSystemBefore = readRegularDecisionsFile(designSystemTarget);
+  const projectDecisionBefore = readRegularDecisionsFile(routerTarget);
   const harnessDir = await scaffoldHarness(root, {
     ...(decisions ? { decisions: true } : {}),
     ...(input.refreshSkills === true ? { refreshSkills: true } : {}),
@@ -492,6 +497,26 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; deci
     fs.writeFileSync(agentsPath, agentsTemplate, "utf8");
     created.push(".agents/AGENTS.md");
   } else skipped.push(".agents/AGENTS.md (already present)");
+  const agentsIndexAfter = readRegularDecisionsFile(agentsIndexTarget);
+  if (agentsIndexBefore !== null && agentsIndexAfter !== null && agentsIndexAfter !== agentsIndexBefore) {
+    created.push("AGENTS.md (repo-skills index refreshed)");
+  }
+  const designSystemAfter = readRegularDecisionsFile(designSystemTarget);
+  if (designSystemBefore !== null && designSystemAfter !== null && designSystemAfter !== designSystemBefore) {
+    created.push(
+      hasUnpinnedFrontmatterSyncCommit(designSystemBefore) && !hasUnpinnedFrontmatterSyncCommit(designSystemAfter)
+        ? ".agents/skills/design-system/SKILL.md (pinned sync_commit)"
+        : ".agents/skills/design-system/SKILL.md (refreshed)",
+    );
+  }
+  if (!decisions && input.refreshSkills === true) {
+    const projectDecisionAfter = readRegularDecisionsFile(routerTarget);
+    if (projectDecisionAfter !== null) {
+      if (projectDecisionBefore === null) created.push(".agents/skills/project-decision/SKILL.md");
+      else if (projectDecisionAfter !== projectDecisionBefore) created.push(".agents/skills/project-decision/SKILL.md (refreshed)");
+      else skipped.push(".agents/skills/project-decision/SKILL.md (already current)");
+    }
+  }
   const warnings: string[] = [];
   if (decisionsBefore !== null) {
     for (const target of decisionsTargets) {
