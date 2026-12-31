@@ -276,6 +276,33 @@ describe("recordVerification canonical packet observation scope", () => {
     expect(res.attempt.verdict).toBe("on-track");
   });
 
+  test("accepts a canonical packet whose live feature invariants embed a fenced Observations example", () => {
+    const harness = freshHarness("invariants-fenced-observations");
+    initVerification({ harnessRoot: harness, runId: "test-run", goal: "Synthetic goal." });
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+      liveFeatureInvariants: [
+        "```md",
+        "## Observations",
+        "",
+        "- example @@ -1,3 +1,3 @@ and diff --git a/x b/x",
+        "```",
+      ].join("\n"),
+    });
+    const res = recordVerification({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "on-track",
+      packetPath: packet.packet_path,
+    });
+    expect(res.attempt.verdict).toBe("on-track");
+  });
+
   test("refuses a packet whose Observations section carries diff or prior-verdict markers", () => {
     const markers = ["@@ -1,3 +1,3 @@", "diff --git a/x b/x", "QC Verdict: PASS"];
     for (const [index, marker] of markers.entries()) {

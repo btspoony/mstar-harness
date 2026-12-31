@@ -1763,26 +1763,37 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   if (invariantsLine === -1) return null;
   const headings: Array<{ index: number; title: string; inFence: boolean }> = [];
   const inFence = fencedCodeTracker();
+  let fencedObservationBundle = false;
   for (let index = invariantsLine + 1; index < lines.length; index += 1) {
     const line = lines[index]!;
     const fenced = inFence(line);
     const match = /^ {0,3}##\s+(.*?)\s*#*\s*$/.exec(line);
-    if (match !== null) headings.push({ index, title: match[1]!.trim(), inFence: fenced });
+    if (match !== null) {
+      headings.push({ index, title: match[1]!.trim(), inFence: fenced });
+      continue;
+    }
+    if (!fenced) continue;
+    const bundleMatch = /^ {0,3}###\s+(.*?)\s*#*\s*$/.exec(line);
+    if (bundleMatch === null) continue;
+    const bundleTitle = bundleMatch[1]!.trim();
+    if (
+      bundleTitle === "Producer Observation" ||
+      bundleTitle === "Base Observation Bundle" ||
+      bundleTitle === "CP Observation Bundle"
+    ) {
+      fencedObservationBundle = true;
+    }
   }
-  const observationsHeadingIndex = headings.findIndex((heading) => heading.title === "Observations");
-  if (observationsHeadingIndex === -1) return null;
-  if (headings[observationsHeadingIndex]!.inFence) return null;
-  const prototypeHeadingIndices: number[] = [];
-  for (let index = 0; index < observationsHeadingIndex; index += 1) {
-    if (headings[index]!.title === "Prototype Baseline") prototypeHeadingIndices.push(index);
+  if (fencedObservationBundle) return null;
+  let prototypeIndex = -1;
+  for (let index = 0; index < headings.length; index += 1) {
+    if (headings[index]!.title === "Prototype Baseline" && !headings[index]!.inFence) {
+      prototypeIndex = index;
+      break;
+    }
   }
-  if (prototypeHeadingIndices.length === 0) return null;
-  for (let index = 0; index < prototypeHeadingIndices.length - 1; index += 1) {
-    if (!headings[prototypeHeadingIndices[index]!]!.inFence) return null;
-  }
-  const prototypeIndex = prototypeHeadingIndices[prototypeHeadingIndices.length - 1]!;
+  if (prototypeIndex === -1) return null;
   const prototype = headings[prototypeIndex]!;
-  if (prototype.inFence) return null;
   const prototypeNext = headings[prototypeIndex + 1] ?? null;
   if (prototypeNext === null || prototypeNext.inFence) return null;
   const isCanonicalBulletBlock = (startLine: number, endLine: number, firstBulletPrefix: string): boolean => {
