@@ -9,26 +9,27 @@ When the Morning Star harness plugin or the `pm` entry is active and Cursor **Pl
 
 ## SSOT vs CreatePlan
 
-- Under ACTIVE, execution authority is `{HARNESS_DIR}/store.db` (fixed `.mstar/`). The main plan `{PLAN_DIR}/<plan-id>-<name>.md` remains an authored artifact; specs under `{SPECS_DIR}` when used. Read state via `mstar status validate` / `mstar plan status`; mutate only through public workflow/plan verbs. `.agents/` holds tracked corpora only and is never a harness root.
+- Direct Contract is the default for one bounded unit: no run ledger, SDD workspace, or formal acceptance report is required. For multi-track, stacked, or cross-session delivery, execution state lives in the file-native run ledger `{RUNS_DIR}/<run-id>/ledger.json` (`ledger.md` is its rendered view). The main plan `{PLAN_DIR}/<plan-id>-<name>.md` remains an authored artifact with front matter `status`; specs under `{SPECS_DIR}` when used.
+- Read run state via `mstar run status --run <id>` or the read-only `mstar status snapshot`; write run state only through `mstar run init|track|status|land|archive`, and write plan state only through front matter `status`. `.agents/` holds tracked corpora only and is never a harness root.
 - **CreatePlan** is a **session mirror** only; do not treat the Cursor plan file URI as the only plan record.
-- A control root with no ACTIVE store has no execution authority: bootstrap it with `mstar harness init` + `mstar store init` (for file-era inputs, use the published 5.x release line bridge in `docs/migration-6.0.md` first), or track the work in conversation (no-plan mode). Root `status.json`, workflow snapshots, and session envelopes are read-only migration inputs — the retired file route refuses reads and writes (`execution.consumer-not-ready` / `execution.direct-write-refused`).
+- A control root with no run ledger has no tracked run: bootstrap it with `mstar harness init`, or track the work in conversation (no-plan mode). Multi-track, stacked, or cross-session delivery registers its ledger with `mstar run init --id <id> --base <base> --target <target> --plan <plan-id>`.
 
 ## CreatePlan plan steps (mandatory prefix)
 
-Before any implementation step, `CreatePlan` **must** list these three bootstrap plan steps (in order) and complete them on disk/store; track execution progress in Morning Star's own `{HARNESS_DIR}/store.db`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md` without invoking host Todo tools:
+Before any implementation step, `CreatePlan` **must** list these three bootstrap plan steps (in order) and complete them on disk; track execution progress in Morning Star's own `{RUNS_DIR}/<run-id>/ledger.{json,md}`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md` without invoking host Todo tools:
 
-1. **`harness-init`** — `{HARNESS_DIR}/`, `{PLAN_DIR}/`, process-artifact gitignore via `mstar harness init`, then `mstar store init` for the ACTIVE store (for file-era inputs, use the published 5.x release line bridge in `docs/migration-6.0.md` first)
+1. **`harness-init`** — `{HARNESS_DIR}/`, `{PLAN_DIR}/`, process-artifact gitignore via `mstar harness init`; multi-track, stacked, or cross-session delivery initializes the run ledger with `mstar run init --id <id> --base <base> --target <target> --plan <plan-id>`
 2. **`mirror-plan`** — write the SSOT main plan markdown under `.mstar/plans/` (or resolved `{PLAN_DIR}`)
-3. **`spec-register`** — ACTIVE registry/workflow/plan rows via `mstar plan run`; prepared inputs via `mstar plan prepare`
+3. **`spec-register`** — register tracks via `mstar run track` when a run ledger exists; single-track Direct Contract needs no run registration
 
 ## Implement step completion gate
 
-Do **not** mark an implementation step complete in `{PLAN_DIR}` / `store.db` until:
+Do **not** mark an implementation step complete in `{PLAN_DIR}` or `{RUNS_DIR}/<run-id>/ledger.{json,md}` until:
 
 - `git commit` on the authorized Working branch for that **task id** (no end-of-plan batch commit unless PM allowed)
   Each task's commit uses the configured identity; missing/failing identity is Blocked, never fabricate or use `-c` identity overrides → `mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER (repo writes).
 - matching checkbox `- [x]` in the SSOT plan file
-- execution state (PM only): the appropriate public `mstar plan` verb for store-backed status
+- execution state (PM only): `mstar run track` / `mstar run land` when a run ledger exists, or plan front matter `status`
 - evidence: real `git log -1 --format='%h %an <%ae>'`
 
 ## Drift and paths
@@ -54,7 +55,7 @@ When the user clicks **Build** or Cursor switches from Plan mode to Agent mode:
 - Treat Build as **resume**, not as a replay of the `pm` entry.
 - Before editing product files, reload the Morning Star entry: `mstar-harness-core` → `mstar-host` (`mstar-host/references/hosts/cursor.md`) → `mstar-host/references/plan-mode-bridge.md`.
 - If the plan belongs to Morning Star, route through the `pm` entry: plan/status upkeep is allowed; implementation, tests, review, and ops execution must be dispatched.
-- Do not start an implementation step until the SSOT plan exists, `mstar status validate` / `mstar plan status` confirms the registered workflow/plan row, and the task has a PM Assignment with `execute_as`, `delegation`, `working_branch` or `branch_policy`, and SSOT `plan_path`.
+- Do not start an implementation step until the SSOT plan exists, the ledger track is registered (`mstar run status --run <id>`) when a run ledger is active, and the task has a PM Assignment with `execute_as`, `delegation`, `working_branch` or `branch_policy`, and SSOT `plan_path`.
 - If any field is missing, report **Blocked** and restore the harness state before implementation.
 - For Phase 1 Build: resume the **same** open CreatePlan carrier. Do not replay approved feedback; if the current prototype is unconfirmed, finish its checkpoint **before** formal authoring. Then follow the bridge's selected Review & Edit (mandatory writer last), PM lock and integration sequence. **Design approval is not implementation authorization; Build cannot substitute for current-prototype approval.**
 

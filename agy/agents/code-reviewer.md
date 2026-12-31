@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: "Code Reviewer - SDD per-task review (L2) + codebase audit execution (audit). Read-only seat: does not implement, fix, or occupy a QC seat."
+description: "Code Reviewer - the unified static review role: SDD per-task review (L2) + codebase audit execution (audit) + PR review seats. Read-only seat: does not implement or fix."
 subagent: true
 mainAgent: false
 model: inherit

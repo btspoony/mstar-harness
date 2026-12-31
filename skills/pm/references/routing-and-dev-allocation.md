@@ -11,7 +11,7 @@ Set one `Primary` route in Assignment; others are additional gates. Priority:
 3. High-risk production/shared-environment ops
 4. Report-only investigation
 5. High-ambiguity/intermittent bug
-6. Bounded single-issue/single-module low-risk fix (one issue, one module, no RCA) → `mstar-core`; else Bug fix
+6. Bounded single-issue/single-module low-risk fix (one issue, one module, no RCA) → `Direct Contract`; else Bug fix
 7. Bug fix
 8. Refactor
 9. Feature size bucket

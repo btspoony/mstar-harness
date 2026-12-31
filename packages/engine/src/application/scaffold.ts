@@ -394,6 +394,7 @@ subsystems:
   - engine
 reconsider_trigger: "<observable condition that reopens this ruling>"
 source_type: owner-decision
+superseded_by: "<replacement precedent file or reference; required when status: superseded>"
 sync_commit: "<optional pinned commit>"
 covered_paths:
   - "<optional path glob>"
@@ -405,7 +406,8 @@ covered_paths:
 - \`subsystems\`: string array matching \`goals.md\` subsystem rows (may be empty).
 - \`reconsider_trigger\`: non-empty condition that reopens the ruling.
 - \`source_type\`: \`owner-decision | override | adr | pr-disagreement\`
-- \`sync_commit\` / \`covered_paths\`: optional; when \`sync_commit\` is present, \`mstar lint --type decisions\` checks covered-path drift.
+- \`superseded_by\`: required non-empty replacement file or reference when \`status: superseded\`; \`mstar lint --type decisions\` reports \`decisions.precedent-superseded-without-replacement\` without it.
+- \`sync_commit\` / \`covered_paths\`: optional; when \`sync_commit\` is present, \`mstar lint --type decisions\` checks covered-path drift and reports stale \`sync_commit\` as advisory.
 
 Keep each precedent concise: ruling, context, counter-example, and links to the receipt or ADR.
 `;

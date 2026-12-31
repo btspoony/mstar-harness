@@ -48,10 +48,10 @@ permission:
     "mstar roles dispatch *": allow
     "mstar-harness roles dispatch": allow
     "mstar-harness roles dispatch *": allow
-    "mstar status validate": allow
-    "mstar status validate *": allow
-    "mstar-harness status validate": allow
-    "mstar-harness status validate *": allow
+    "mstar status snapshot": allow
+    "mstar status snapshot *": allow
+    "mstar-harness status snapshot": allow
+    "mstar-harness status snapshot *": allow
     # Audit read-only checks (matches mstar-audit Hard Rule 2)
     # Deny mutating variants before the exact read-only allows
     "npm audit fix*": deny

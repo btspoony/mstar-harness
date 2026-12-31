@@ -179,6 +179,13 @@
  * `*.md`) against `RETIRED_TERMINOLOGY_RULES`. Historical records
  * (`CHANGELOG*`, `.changes/`, `docs/adr/`, historical migration docs) are
  * excluded, and `CONCEPTS.md`'s `### Retired terms` section is exempt.
+ * 23. retired CLI/store instructions (`checkRetiredCliStoreInstructions`):
+ * scans Markdown/MDC files under `skills/`, `rules/`, `agents/`,
+ * `agy/agents/`, `codex/agents/`, `commands/`, `.agents/skills/` plus
+ * `scripts/package-qoder-plugin.ts`, and fails active `mstar(-harness)?
+ * status validate`, `mstar(-harness)? store init`, `mstar(-harness)? plan
+ * run|prepare|status|done`, and active `store.db` authority/write lines.
+ * Explicit retirement or negation clauses on the same line are exempt.
  *
  * The forward callout citation check also validates the **binary prefix**
  * of every backticked CLI
@@ -3806,6 +3813,332 @@ export function checkTerminologyConsistency(
   return { filesScanned: files.length, failures };
 }
 
+/* see scripts/drift-lint.ts § 23 — roots scanned for retired CLI/store instructions. */
+export const RETIRED_CLI_STORE_ROOTS = [
+  "skills/",
+  "rules/",
+  "agents/",
+  "agy/agents/",
+  "codex/agents/",
+  "commands/",
+  ".agents/skills/",
+] as const;
+const RETIRED_CLI_STORE_FILES = ["scripts/package-qoder-plugin.ts"] as const;
+const RETIRED_CLI_STORE_COMMAND = /\bmstar(?:-harness)?\s+(?:status\s+validate|store\s+init|plan\s+(?:run|prepare|status|done))\b/;
+const RETIRED_CLI_STORE_DATABASE = /\bstore\.db\b/;
+/* see skills/mstar-harness-core/references/execution-contract.md — retirement and negation clauses exempt explicit warnings. */
+const RETIRED_CLI_STORE_RETIREMENT = /(?:已彻底退役|\bretired\b|\bnever write directly\b|\bdo not use\b|不要|不得|禁止|不再)/i;
+
+export interface RetiredCliStoreResult {
+  filesScanned: number;
+  failures: string[];
+}
+
+/* see scripts/drift-lint.ts § 23 — Guard 23 corpus read: active roots tolerate a missing directory. */
+export function readRetiredCliStoreCorpus(repoRoot: string): {
+  files: Array<{ rel: string; text: string }>;
+  readFailures: string[];
+} {
+  const files: Array<{ rel: string; text: string }> = [];
+  const readFailures: string[] = [];
+  const addFile = (rel: string): void => {
+    try {
+      files.push({ rel, text: readFileSync(join(repoRoot, rel), "utf8") });
+    } catch (error) {
+      readFailures.push(`Guard 23 retired-CLI/store corpus read: ${rel} - ${(error as Error).message}`);
+    }
+  };
+  const walk = (relDir: string): void => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(join(repoRoot, relDir), { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      readFailures.push(`Guard 23 retired-CLI/store corpus read: ${relDir} - ${(error as Error).message}`);
+      return;
+    }
+    for (const entry of entries) {
+      const rel = `${relDir}${entry.name}`;
+      if (entry.isDirectory()) walk(`${rel}/`);
+      else if (entry.isFile() && /\.(?:md|mdc)$/.test(entry.name)) addFile(rel);
+    }
+  };
+  for (const rootDir of RETIRED_CLI_STORE_ROOTS) walk(rootDir);
+  for (const rel of RETIRED_CLI_STORE_FILES) {
+    if (existsSync(join(repoRoot, rel))) addFile(rel);
+  }
+  return { files, readFailures };
+}
+
+/* see scripts/drift-lint.ts § 23 — Guard 23 flags active retired instructions and accepts explicit retirement clauses. */
+export function checkRetiredCliStoreInstructions(corpus: {
+  files: Array<{ rel: string; text: string }>;
+}): RetiredCliStoreResult {
+  const failures: string[] = [];
+  for (const file of corpus.files) {
+    const lines = file.text.split(/\r\n|\r|\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i]!;
+      if (RETIRED_CLI_STORE_RETIREMENT.test(line)) continue;
+      const commandHit = RETIRED_CLI_STORE_COMMAND.exec(line)?.[0];
+      if (commandHit !== undefined) {
+        failures.push(
+          `Guard 23 retired CLI instruction: ${file.rel}:${i + 1} "${commandHit}" - use mstar run, mstar status snapshot, or the live CLI inventory`,
+        );
+      } else if (RETIRED_CLI_STORE_DATABASE.test(line)) {
+        failures.push(
+          `Guard 23 retired store authority: ${file.rel}:${i + 1} "store.db" - use {RUNS_DIR}/<run-id>/ledger.json or {PLAN_DIR}`,
+        );
+      }
+    }
+  }
+  return { filesScanned: corpus.files.length, failures };
+}
+
+/* see skills/mstar-roles/references/capability-declarations.json — task-selected targets excluded from role preset menus. */
+const ROLE_PRESET_EXCLUDED_TARGETS = new Set([
+  "mstar-harness-core",
+  "mstar-dispatch-gates",
+  "mstar-host",
+  "mstar-feedback",
+]);
+const ROLE_PRESET_CAPABILITIES = "skills/mstar-roles/references/capability-declarations.json";
+const ROLE_PRESET_ROLES_SKILL = "skills/mstar-roles/SKILL.md";
+const ROLE_PRESET_REQUEST_KINDS = "skills/drt/references/closure-and-request-kinds.md";
+const ROLE_PRESET_SKILL = /^mstar-[a-z0-9-]+/;
+
+type RolePresetDeclaration = {
+  role_id?: string;
+  load_class?: string;
+  target?: string;
+};
+
+type RolePresetDeclarations = {
+  roleOwnedPrefix?: string;
+  declarations?: RolePresetDeclaration[];
+  requestKinds?: Record<string, { roleId?: string }>;
+};
+
+function rolePresetBackticks(text: string): string[] {
+  return [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]!.trim());
+}
+
+function rolePresetSkillNames(text: string): string[] {
+  return rolePresetBackticks(text).flatMap((token) => {
+    const match = ROLE_PRESET_SKILL.exec(token);
+    return match === null ? [] : [match[0]];
+  });
+}
+
+function rolePresetCompare(
+  rel: string,
+  label: string,
+  expected: Set<string>,
+  actual: Set<string>,
+  failures: string[],
+): void {
+  const missing = [...expected].filter((skill) => !actual.has(skill)).sort();
+  const extra = [...actual].filter((skill) => !expected.has(skill)).sort();
+  if (missing.length > 0) {
+    failures.push(`Guard 24 role preset parity: ${rel} ${label} missing ${missing.join(", ")}`);
+  }
+  if (extra.length > 0) {
+    failures.push(`Guard 24 role preset parity: ${rel} ${label} unexpected ${extra.join(", ")}`);
+  }
+}
+
+function parseRolePresetRows(markdown: string): Array<{ roles: string[]; menu: Set<string> }> {
+  const rows: Array<{ roles: string[]; menu: Set<string> }> = [];
+  let inSection = false;
+  for (const line of markdown.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (/^###\s+Role\b.*skill presets/i.test(trimmed)) {
+      inSection = true;
+      continue;
+    }
+    if (inSection && /^#{1,3}\s+/.test(trimmed)) {
+      inSection = false;
+      continue;
+    }
+    if (!inSection || !trimmed.startsWith("|")) continue;
+    if (/^\|[\s\-:|]+\|$/.test(trimmed)) continue;
+    const cells = trimmed
+      .slice(1, -1)
+      .split("|")
+      .map((cell) => cell.trim());
+    if (cells.length < 2 || /^role$/i.test(cells[0]!)) continue;
+    const roles = rolePresetBackticks(cells[0]!);
+    const menuCell = cells[1]!.replace(/\([^)]*(?:not\b|except\b|excluding\b|without\b|不含|除)[^)]*\)/gi, "");
+    rows.push({
+      roles: roles.length > 0 ? roles : cells[0]!.split(",").map((role) => role.trim()).filter(Boolean),
+      menu: new Set(rolePresetSkillNames(menuCell)),
+    });
+  }
+  return rows;
+}
+
+function rolePresetSection(markdown: string): string | null {
+  const lines = markdown.split(/\r?\n/);
+  let start = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const trimmed = lines[i]!.trim();
+    if (/^##\s+Skill Preset\b/i.test(trimmed)) {
+      start = i + 1;
+      continue;
+    }
+    if (start !== -1 && /^#{1,2}\s+/.test(trimmed)) {
+      return lines.slice(start, i).join("\n");
+    }
+  }
+  return start === -1 ? null : lines.slice(start).join("\n");
+}
+
+function parseRequestKinds(markdown: string): Map<string, string> {
+  const kinds = new Map<string, string>();
+  let inSection = false;
+  for (const line of markdown.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (/^##\s+Request kinds\b/i.test(trimmed)) {
+      inSection = true;
+      continue;
+    }
+    if (inSection && /^#{1,2}\s+/.test(trimmed)) {
+      inSection = false;
+      continue;
+    }
+    if (!inSection || !trimmed.startsWith("- ")) continue;
+    const match = /^-\s+(.*?)\s*(?:→|->)\s*(.*)$/.exec(trimmed);
+    if (match === null) continue;
+    const left = rolePresetBackticks(match[1]!);
+    const right = rolePresetBackticks(match[2]!);
+    const roleId = right[0] ?? "";
+    for (const kind of left) kinds.set(kind, roleId);
+  }
+  return kinds;
+}
+
+/* see scripts/drift-lint.ts § 24 — Guard 24 compares role preset docs against capability-declarations.json. */
+export function checkRolePresetParity(repoRoot: string): {
+  filesScanned: number;
+  failures: string[];
+} {
+  const failures: string[] = [];
+  let filesScanned = 0;
+  let declarations: RolePresetDeclarations;
+  try {
+    declarations = JSON.parse(readFileSync(join(repoRoot, ROLE_PRESET_CAPABILITIES), "utf8")) as RolePresetDeclarations;
+    filesScanned += 1;
+  } catch (error) {
+    return {
+      filesScanned,
+      failures: [`Guard 24 role preset parity: cannot read ${ROLE_PRESET_CAPABILITIES} - ${(error as Error).message}`],
+    };
+  }
+
+  const roleOwnedPrefix = typeof declarations.roleOwnedPrefix === "string" ? declarations.roleOwnedPrefix : "references/";
+  const expectedByRole = new Map<string, Set<string>>();
+  const roleRefByRole = new Map<string, string>();
+  for (const row of declarations.declarations ?? []) {
+    const roleId = typeof row.role_id === "string" ? row.role_id : "";
+    const target = typeof row.target === "string" ? row.target : "";
+    if (roleId === "" || target === "") continue;
+    if (row.load_class === "task-selected" && target.startsWith("mstar-") && !ROLE_PRESET_EXCLUDED_TARGETS.has(target)) {
+      let expected = expectedByRole.get(roleId);
+      if (expected === undefined) {
+        expected = new Set();
+        expectedByRole.set(roleId, expected);
+      }
+      expected.add(target);
+    }
+    if (
+      row.load_class === "identity-owned" &&
+      target.startsWith(roleOwnedPrefix) &&
+      !target.startsWith(`${roleOwnedPrefix}_shared/`) &&
+      !roleRefByRole.has(roleId)
+    ) {
+      roleRefByRole.set(roleId, target);
+    }
+  }
+
+  let rolesSkill = "";
+  try {
+    rolesSkill = readFileSync(join(repoRoot, ROLE_PRESET_ROLES_SKILL), "utf8");
+    filesScanned += 1;
+  } catch (error) {
+    failures.push(`Guard 24 role preset parity: cannot read ${ROLE_PRESET_ROLES_SKILL} - ${(error as Error).message}`);
+  }
+  if (rolesSkill !== "") {
+    const rows = parseRolePresetRows(rolesSkill);
+    for (const [roleId, expected] of expectedByRole) {
+      const matched = rows.filter((row) =>
+        row.roles.some((label) => (label.endsWith("*") ? roleId.startsWith(label.slice(0, -1)) : label === roleId)),
+      );
+      if (matched.length === 0) {
+        failures.push(`Guard 24 role preset parity: ${ROLE_PRESET_ROLES_SKILL} role "${roleId}" has no preset menu row`);
+        continue;
+      }
+      const actual = new Set(matched.flatMap((row) => [...row.menu]));
+      rolePresetCompare(ROLE_PRESET_ROLES_SKILL, `role "${roleId}" preset menu`, expected, actual, failures);
+    }
+  }
+
+  const refCache = new Map<string, string | null>();
+  for (const [roleId, expected] of expectedByRole) {
+    const ref = roleRefByRole.get(roleId);
+    if (ref === undefined) continue;
+    const rel = `skills/mstar-roles/${ref}`;
+    if (!refCache.has(rel)) {
+      try {
+        refCache.set(rel, readFileSync(join(repoRoot, rel), "utf8"));
+        filesScanned += 1;
+      } catch (error) {
+        failures.push(`Guard 24 role preset parity: cannot read ${rel} - ${(error as Error).message}`);
+        refCache.set(rel, null);
+      }
+    }
+    const markdown = refCache.get(rel);
+    if (markdown === null || markdown === undefined) continue;
+    const section = rolePresetSection(markdown);
+    if (section === null) {
+      failures.push(`Guard 24 role preset parity: ${rel} role "${roleId}" has no Skill Preset section`);
+      continue;
+    }
+    rolePresetCompare(rel, `role "${roleId}" skill preset section`, expected, new Set(rolePresetSkillNames(section)), failures);
+  }
+
+  let requestKindDoc = "";
+  try {
+    requestKindDoc = readFileSync(join(repoRoot, ROLE_PRESET_REQUEST_KINDS), "utf8");
+    filesScanned += 1;
+  } catch (error) {
+    failures.push(`Guard 24 role preset parity: cannot read ${ROLE_PRESET_REQUEST_KINDS} - ${(error as Error).message}`);
+  }
+  if (requestKindDoc !== "") {
+    const expectedKinds = declarations.requestKinds ?? {};
+    const actualKinds = parseRequestKinds(requestKindDoc);
+    for (const [kind, definition] of Object.entries(expectedKinds)) {
+      if (!actualKinds.has(kind)) {
+        failures.push(`Guard 24 role preset parity: ${ROLE_PRESET_REQUEST_KINDS} missing request kind "${kind}"`);
+        continue;
+      }
+      const expectedRole = typeof definition.roleId === "string" ? definition.roleId : "";
+      const actualRole = actualKinds.get(kind) ?? "";
+      if (expectedRole !== actualRole) {
+        failures.push(
+          `Guard 24 role preset parity: ${ROLE_PRESET_REQUEST_KINDS} request kind "${kind}" maps to "${actualRole}" but capability-declarations.json declares "${expectedRole}"`,
+        );
+      }
+    }
+    for (const kind of actualKinds.keys()) {
+      if (!(kind in expectedKinds)) {
+        failures.push(`Guard 24 role preset parity: ${ROLE_PRESET_REQUEST_KINDS} unexpected request kind "${kind}"`);
+      }
+    }
+  }
+
+  return { filesScanned, failures };
+}
+
 function reportOversizedTests(): void {
   for (const { file, lines } of findOversizedTestFiles(root)) {
     console.warn(`advisory: oversized test file ${file} (${lines} lines; threshold 2000)`);
@@ -4402,6 +4735,12 @@ if (import.meta.main) {
   const terminology = checkTerminologyConsistency(root);
   for (const row of terminology.failures) fail(row);
 
+  /* see scripts/drift-lint.ts § 23 — retired CLI/store instructions */
+  const retiredCliStoreCorpus = readRetiredCliStoreCorpus(root);
+  for (const row of retiredCliStoreCorpus.readFailures) fail(row);
+  const retiredCliStore = checkRetiredCliStoreInstructions(retiredCliStoreCorpus);
+  for (const row of retiredCliStore.failures) fail(row);
+
 /* ------------------------------------------------------------------ */
 /* Guard 14: gate-surface self-approval (allowlists + budget manifest) */
 /* ------------------------------------------------------------------ */
@@ -4507,6 +4846,11 @@ if (import.meta.main) {
       ? "OK"
       : `FAIL (${terminology.failures.length} violation${terminology.failures.length === 1 ? "" : "s"})`
   }`;
+  const retiredCliStoreSummary = `Guard 23 retired CLI/store instructions ${retiredCliStore.filesScanned} files scanned, ${
+    retiredCliStore.failures.length === 0
+      ? "OK"
+      : `FAIL (${retiredCliStore.failures.length} violation${retiredCliStore.failures.length === 1 ? "" : "s"})`
+  }`;
   reportOversizedTests();
   reportRuleDuplication(ruleDuplication);
   reportParagraphAnchoring(paragraphAnchoring);
@@ -4514,12 +4858,12 @@ if (import.meta.main) {
     console.error(`drift-lint: ${failures.length} violation(s) found\n`);
     for (const f of failures) console.error(`  ✗ ${f}`);
     console.error(
-      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${gateSurfaceSummary}`,
+      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${retiredCliStoreSummary}; ${gateSurfaceSummary}`,
     );
     process.exit(1);
   }
 
   console.log(
-    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${gateSurfaceSummary}`,
+    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${retiredCliStoreSummary}; ${gateSurfaceSummary}`,
   );
 }

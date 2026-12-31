@@ -62,6 +62,6 @@ generated_at: <ISO-8601 date-time>
 
 ## Public completion and recovery
 
-Completion records `acceptance: {gate: "pm-acceptance", decision: "pass", report: "<real report path>"}` only for a passing report/decision. Pre-rename completions carry `qa` through one read-side acknowledgement; writes emit only `acceptance`. Absent/non-pass/imperfect reports soft-land as `recovery.warnings[]`; open `coordination.steering-unresolved` and safety guards hard-refuse.
+Completion lands the verdict in the plan's `## PM Acceptance Summary`, sets front matter `status: Done`, and closes the ledger with `mstar run archive`. Absent/non-pass/imperfect reports soft-land as `recovery.warnings[]`; open `coordination.steering-unresolved` and safety guards hard-refuse.
 
 Acceptance defaults to `pm-acceptance`; `acceptanceGate`/`--acceptance-gate` are retired and acceptance is never an owner selector. The execution-state mandatory-row recovery mode is retired: recover through the run ledger and `mstar run track --run <id>`, preserve readable historical QA evidence, and never recreate store-backed completion rows or aliases.
