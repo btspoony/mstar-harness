@@ -22,8 +22,8 @@ tags:
 
 > **SUPERSEDED (2026-08-20)** — this document records the peer-stubs → link-farm
 > history only. Since `0.0.1-rc.5` the `@deepseek-ai/dsh-*` seams resolve from the
-> public npm registry (bun auto-installs peers; no root `.npmrc`, no
-> `peerDependenciesMeta.optional` workaround). `scripts/setup-dsh-links.ts` and the
+> public npm registry (bun auto-installs peers; no root .npmrc, no
+> peerDependenciesMeta.optional workaround). scripts/setup-dsh-links.ts and the
 > `dsh:link` / `dsh:link:check` scripts were removed; CI runs the dsh suite
 > unconditionally (the source-tree availability gate is gone). The bun-specific
 > runtime shims below (native-code normalization, post-execute delegation, client
@@ -38,19 +38,19 @@ Building a dsh plugin OUTSIDE the dsh-private workspace (in the mstar-workflow m
 Dev-time the REAL `@deepseek-ai/dsh-*` packages are linked from a local dsh source tree by a **link farm** (the former link-farm script under `packages/dsh/scripts/`, since removed, ported from the dsh-advisor link-farm script):
 
 - Source-root resolution: `$DSH_SOURCE_DIR` → $DSH_HOME/source/current → `~/.dsh/source/current` (the standard DSH_HOME location).
-- Every `@deepseek-ai/*` package declared under the tree's two-level `packages/**` (and vendor/) is symlinked by its declared name into the repo-root `node_modules/@deepseek-ai/` — bin-declaring packages are skipped (their bins would be linked into `.bin`, writing into the shared dsh tree). Idempotent: entries already resolving to the correct target are untouched; `--check` mode verifies without writing.
+- Every `@deepseek-ai/*` package declared under the tree's two-level `packages/**` (and vendor/) is symlinked by its declared name into the repo-root node_modules/@deepseek-ai/ — bin-declaring packages are skipped (their bins would be linked into `.bin`, writing into the shared dsh tree). Idempotent: entries already resolving to the correct target are untouched; `--check` mode verifies without writing.
 - `peerDependencies` stay declared (the host provides them at runtime) and are marked **optional** (`peerDependenciesMeta`) — bun 1.2 hard-resolves every non-optional peer manifest (verified in bun source: `install_peer = true` is hardcoded in the peer-resolution phase; `install.peer = false` only affects lockfile saving), so private peers would 404 on the npm registry. Optional peers are skipped by the resolver.
-- **cordis shim**: the tree's vendored cordis is shimmed into `node_modules/cordis` whenever a source tree resolves. Module identity drives the `Context`/`Events` augmentations the real packages declare: their d.ts files resolve `cordis` from the TREE, and the shim points at the vendored files so `import 'cordis'` resolves to the SAME module. With the npm cordis copy the real packages' augmentations silently fail to merge (ctx.tools/ctx.commands/fs/write-intent … missing at typecheck).
+- **cordis shim**: the tree's vendored cordis is shimmed into node_modules/cordis whenever a source tree resolves. Module identity drives the `Context`/`Events` augmentations the real packages declare: their d.ts files resolve `cordis` from the TREE, and the shim points at the vendored files so `import 'cordis'` resolves to the SAME module. With the npm cordis copy the real packages' augmentations silently fail to merge (ctx.tools/ctx.commands/fs/write-intent … missing at typecheck).
 - Wired into `prepare` (`setup-dsh-links.ts && build`), standalone as `bun run dsh:link` (re-run after `$DSH_HOME`/`$DSH_SOURCE_DIR` changes) and `bun run dsh:link:check`.
-- Failure semantics: locally (non-CI) a missing source tree HARD-FAILS with a `set DSH_SOURCE_DIR=...` hint; under a `CI` env var it warns and skips (exit 0) — at the time, CI did not run dsh (dsh steps were gated by source-tree availability in `.github/workflows/ci.yml`). Both the gate and the gate's reason are gone: CI now runs `bun run --cwd packages/dsh test` + `typecheck:tests` unconditionally (`.github/workflows/ci.yml:911,917`), and the install e2e specs self-skip without a `dsh` bin on PATH.
+- Failure semantics: locally (non-CI) a missing source tree HARD-FAILS with a `set DSH_SOURCE_DIR=...` hint; under a `CI` env var it warns and skips (exit 0) — at the time, CI did not run dsh (dsh steps were gated by source-tree availability in `.github/workflows/ci.yml`). Both the gate and the gate's reason are gone: CI now runs bun run --cwd packages/dsh test + `typecheck:tests` unconditionally (.github/workflows/ci.yml:911,917), and the install e2e specs self-skip without a `dsh` bin on PATH.
 
 ## Bun-specific runtime compatibility (still current, independent of the link farm)
 
 The REAL packages are built for Node/V8 + the dsh web loader; under bun the tests need three small compatibility measures, and only the first and third remain test-harness code:
 
 - `Function.prototype.toString` native-code normalization (`packages/dsh/tests/harness.ts:80`): the real packages' lossless-JSON guards (`snapshotJsonValue`, schema validation) detect intrinsic prototypes by comparing against V8's exact `function Object() { [native code] }`; JavaScriptCore (bun) prints newlines, so every plain object would be rejected.
-- tools/post-execute delegation (the `SETTLE_SEAM` listener in `packages/dsh/src/gates/agent-flow.ts:2021,2176` — SHIPPED code, not a test shim): the real registry ALWAYS dispatches the seam; a listener that returns without calling `next()` bails the waterfall and breaks every tool call — the defensive settle listener delegates via `next()` on every path.
-- Browser client bundles: the real client packages' `/client` subpaths are window.__ModuleLoader__ browser bundles, not Node ESM — `packages/dsh/tests/client-bundles.ts` installs a minimal loader, captures the factories, and executes them with a `require` shim (plus an English navigator face, localStorage, and an inert document whose `timeline` the `ui-primitives` animation clock reads). Since alpha.4 a main factory may require a chunk-named factory (`<package id>#<chunk>`), so the loader records main and chunk entries separately and resolves relative `./<chunk>.js` requires through the requiring package's chunks.
+- tools/post-execute delegation (the `SETTLE_SEAM` listener in packages/dsh/src/gates/agent-flow.ts:2021,2176 — SHIPPED code, not a test shim): the real registry ALWAYS dispatches the seam; a listener that returns without calling `next()` bails the waterfall and breaks every tool call — the defensive settle listener delegates via `next()` on every path.
+- Browser client bundles: the real client packages' `/client` subpaths are window.__ModuleLoader__ browser bundles, not Node ESM — `packages/dsh/tests/client-bundles.ts` installs a minimal loader, captures the factories, and executes them with a `require` shim (plus an English navigator face, localStorage, and an inert document whose `timeline` the `ui-primitives` animation clock reads). Since alpha.4 a main factory may require a chunk-named factory (`<package id>#<chunk>`), so the loader records main and chunk entries separately and resolves relative ./{chunk}.js requires through the requiring package's chunks.
 
 ## What Didn't Work (history)
 
@@ -67,8 +67,8 @@ The REAL packages are built for Node/V8 + the dsh web loader; under bun the test
 
 ## When to Apply
 
-- **Not for dev-time peer resolution any more.** Since `0.0.1-rc.5` the seams resolve from the public npm registry; the current baseline is `packages/dsh/tests/peer-deps.spec.ts` (registry peer contract) and the lock-regeneration checklist in `tooling-decisions/dsh-peer-corridor-lock-regen-and-phantom-deps.md`.
-- Read the historical sections only to understand *why* the shapes below exist — e.g. why `peerDependenciesMeta.optional` was once attractive and is now forbidden (its absence is a live assertion in `peer-deps.spec.ts`).
+- **Not for dev-time peer resolution any more.** Since `0.0.1-rc.5` the seams resolve from the public npm registry; the current baseline is `packages/dsh/tests/peer-deps.spec.ts` (registry peer contract) and the lock-regeneration checklist in `docs/knowledge/tooling-decisions/dsh-peer-corridor-lock-regen-and-phantom-deps.md`.
+- Read the historical sections only to understand *why* the shapes below exist — e.g. why peerDependenciesMeta.optional was once attractive and is now forbidden (its absence is a live assertion in `packages/dsh/tests/peer-deps.spec.ts`).
 - P3-style e2e that needs real `dsh plugin --profile add` — run with isolated DSH_HOME=/tmp/... and verify reconcile + `--dump-config` (still live advice).
 
 ## Examples

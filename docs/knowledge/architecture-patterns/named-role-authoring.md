@@ -1,32 +1,46 @@
 ---
 module: mstar-roles
 date: 2026-08-11
+last_updated: 2026-12-31
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
 plan_id: <plan-id>
 applies_when:
-  - adding a named role to the Morning Star role system (especially read-only review/audit seats)
+  - adding a named leaf role to the Morning Star role system (especially read-only review/audit seats)
   - auditing an existing agent shell permission profile
   - wiring a role across host references and the engine role map
 tags:
   - role-authoring
   - code-reviewer
   - permission-profile
-  - sdd-reviewer
-  - audit
+  - role-mapping
+  - leaf-roles
   - wiring
-  - bundle
   - allowlist
-last_updated: 2026-11-09
+sync_commit: df2acb7716f286fb6ae131c306e695099d9d4c15
+affected_paths:
+  - packages/engine/src/kernel/contracts.ts
+  - packages/engine/src/domains/lint/role-inventory.ts
+  - packages/engine/src/domains/lint/roles.ts
+  - packages/engine/test/roles.test.ts
+related_components:
+  - packages/engine/src/kernel/contracts.ts
+  - packages/engine/src/domains/lint/roles.ts
+  - skills/mstar-roles/SKILL.md
 ---
 
-# Adding a named role to the Morning Star role system (review/audit seats)
-
+# Adding a named leaf role to the Morning Star role system
 
 ## Context
 
-Morning Star's SDD loop defines a per-task reviewer (L2) and the `audit` task category defines a read-only audit executor — but until v2.1.0 neither had a named role. Host generics (`generalPurpose`, omp `reviewer`/`task`) carried identity, NEVER rules, and load contracts scattered across `mstar-sdd` templates and host mappings, with no SSOT reference file. v2.1.0 introduced **`code-reviewer`**: one role, dual duty — default SDD per-task reviewer (L2), `Task category: audit` = full `mstar-audit` carrier. This doc captures the reusable method and the traps the QC waves caught.
+Morning Star separates Layer 0 session entry identities (`LAYER0_IDENTITIES` = `orche`, `mgr`, `pm`, `drt` in `packages/engine/src/kernel/contracts.ts`) from **canonical leaf roles**. There are **10 canonical leaf roles** today, defined once in `ROLE_MAPPING` (`CANONICAL_ROLE_IDS` is derived from `ROLE_MAPPING.map(row => row.agentId)`):
+
+`prototyper`, `verifier`, `architect`, `code-reviewer`, `fullstack-dev`, `fullstack-dev-2`, `frontend-dev`, `ops-engineer`, `writing-specialist`, `prompt-engineer`.
+
+The retired `qc-specialist` family (and its tri-identity assertion helper) is gone — do not resurrect QC-tri seat assumptions in new role wiring. `fullstack-dev` and `fullstack-dev-2` are one `SHARED_FAMILIES` entry sharing `skills/mstar-roles/references/fullstack-dev-shared.md`. The 10 role shells on disk match the 10 mapping entries in `agents/` and `codex/agents/` (Markdown and TOML respectively).
+
+This doc captures the reusable method for adding or auditing a leaf role, using `code-reviewer` (unified read-only seat with Mode A SDD task review when selected, Mode B `audit` task-category execution, and Mode C PR review) as the reference example.
 
 ## Guidance
 
@@ -34,55 +48,43 @@ Morning Star's SDD loop defines a per-task reviewer (L2) and the `audit` task ca
 
 | Artifact | Content |
 |----------|---------|
-| `agents/<role>.md` | Shell: `mode: subagent` + least-privilege permission profile (below) + role-binding stub (`mstar-roles` reference + mandatory first steps) |
-| `skills/mstar-roles/references/<role>.md` | Identity, modes, load contract (Required Skill Dependencies), NEVER section |
-| `skills/mstar-roles/SKILL.md` | Role Reference Mapping row + Role → typical topic skills matrix row |
+| agents/<role>.md (role shell path pattern) (and host shell counterparts such as codex/agents/<role>.toml (Codex shell path pattern)) | Thin shell: least-privilege permission profile + role-binding stub pointing at the `mstar-roles` reference and its mandatory first steps |
+| skills/mstar-roles/references/<role>.md (reference path pattern) | Identity, modes, load contract, NEVER section (shared family files like `skills/mstar-roles/references/fullstack-dev-shared.md` serve parameterized slots) |
+| `skills/mstar-roles/SKILL.md` | Row in § Role Reference Mapping and in the role preset / topic-skill table |
 
 ### 2. Permission profile (least privilege)
 
-- `edit`: deny all; allow only the role's own write scope — `{SDD_DIR}` review reports (`<harness-root>/sdd/*.md`, `sdd/**/*.md`) and audit plan outputs (`<harness-root>/plans/*.md`, `plans/**/*.md`) — **for every harness-root variant in use** (`{HARNESS_DIR}/`, `.agents/`, `{HARNESS_DIR}/` + `.worktrees/**/` equivalents).
-- `bash`: deny all; allow read-only git (`diff/log/show/blame/shortlog/stash list/branch <read-only forms>/status/rev-parse`) + lightweight analysis (`wc/rg/cloc/scc/tokei`) + audit read-only checks (`tsc --noEmit`, `npm audit`, `pnpm audit`).
-- `task`: deny all; a leaf executor never dispatches `explore` / `scout` or any subagent; parallel audit seats are dispatched by the owning `mgr` / `pm`.
+- File edits: deny by default; allow only the role's declared output scope — for `code-reviewer` Mode A that is the SDD review report (`{SDD_DIR}/task-N-review.md`), and for Mode B audit slices the review report path under the review output root declared in the reference. Audit read-only roles never write product code.
+- Shell commands: deny by default; allow read-only git inspection and exact-form read-only checks. **Prefix wildcards on bash allows admit mutating variants**: an allow ending in `*` for a package-audit or typecheck prefix also matches its `fix` subcommand or `--noEmit=false` overrides. Use exact forms for mutating-capable tools and put explicit deny rows before allows (for example denying branch deletion flags on `git branch`).
+- Subagent dispatch: leaf roles never dispatch subagents. Fan-out belongs to the owning orchestration identity (`mgr` or `pm`); a role shell granting `task` or subagent tools turns a leaf into an accidental dispatcher.
 
-### 3. Wiring checklist (every surface, or the role is only half-wired)
+### 3. Wiring checklist (every surface, or the role is half-wired)
 
-1. `skills/mstar-sdd/SKILL.md` per-task loop + `references/task-reviewer-prompt.md` — name the role as L2 reviewer (not `qc-specialist*`), keep fresh-per-task / no-sticky / no-full-suite semantics
-2. `skills/mstar-dispatch-gates/SKILL.md` — informal per-task review role line
-3. **All** host references: `omp.md` + `cursor.md` + `kimi.md` + `zcode.md` + `opencode.md` — one host only is a cross-host gap
-4. `skills/mstar-harness-core/SKILL.md` Task category routing (if the role owns a category, e.g. `audit`)
-5. `commands/*.md` routing body (entry frontmatter may stay with PM — entry shim vs executor is a deliberate split)
-6. `packages/engine/src/domains/lint/roles.ts` `ROLE_MAPPING` + `packages/engine/test/roles.test.ts` (count-agnostic assertions; real-corpus integration test validates entry → on-disk reference)
-7. `README.md` + `README_CN.md` role tables (bilingual, same round)
-8. `.changes/unreleased/<slug>.md` fragment — include **every** package that ships the change (`packages: root, opencode, engine` when engine data changes)
+1. skills/mstar-roles/references/<role>.md (reference path pattern) + `skills/mstar-roles/SKILL.md` mapping row and preset menu.
+2. Role shells: agents/<role>.md (role shell path pattern) and codex/agents/<role>.toml (Codex shell path pattern) — keep them thin and consistent with the reference identity. Note there are 10 leaf shells; Layer 0 entries (`pm`, `pm-iteration`, `mgr`, `drt`, `orche`) live under `commands/` / `skills/` entry surfaces rather than the 10 leaf role shells.
+3. Engine role data and validators: `ROLE_MAPPING`, `CANONICAL_ROLE_IDS` and `SHARED_FAMILIES` in `packages/engine/src/kernel/contracts.ts` (re-exported by `packages/engine/src/domains/lint/role-inventory.ts` and `packages/engine/src/domains/lint/roles.ts`). `validateRoleMapping` in `packages/engine/src/domains/lint/roles.ts` checks the mapping, shared-family single-reference rule and parameter tables against the on-disk skill layout and hub table. Cover changes with `packages/engine/test/roles.test.ts` — assert relationships against the derived inventory, never a hard-coded role count.
+4. Role capability declarations (`skills/mstar-roles/references/capability-declarations.json`) when capabilities or skill presets change.
+5. Host reference docs and routing surfaces that enumerate roles (`skills/mstar-host/references/`, `skills/mstar-harness-core/` routing tables, `README.md` and `README_CN.md` role tables in the same round, paired semantically).
+6. a .changes/unreleased/ fragment file fragment naming every shipped package the change touches (engine data changes include `engine`).
 
-### 4. Gotchas (learned via QC tri, two fix waves)
+### 4. Gotchas that still bite
 
-- **Prefix-wildcard bash allows admit mutating variants.** `"npm audit*"` matches `npm audit fix`; `"npm audit --json*"` matches `npm audit --json fix`. Use **exact forms** (`"npm audit"`, `"npm audit --json"` — no trailing `*`) and add **explicit deny rows before the allows** (`"npm audit fix*": deny`). Same for `tsc --noEmit` (deny `tsc --noEmit false*` / `--noEmit=*`) and `git branch` (deny `-d/-D/-m/-M/-c/-C`; allow only `--show-current*`, `--list*`, exact `-a`, exact `-r`).
-- **Permission globs must cover the actual harness root.** Discovery documents `.mstar → .agents`; this repo's own root is `{HARNESS_DIR}/`. An allowlist with only `.mstar`/`.agents` silently blocks the role's own report/plan writes in `.mstar`-rooted repos. Cover all variants in use.
-- **Generated bundles go stale silently.** The generated `harness-agents/` mirror inside `packages/opencode-v2` is gitignored and regenerated by `bun run opencode-v2:bundle-assets`. Editing `agents/<role>.md` in a later fix wave without re-bundling leaves the publish artifact stale — QA's `diff agents/<role>.md harness-agents/<role>.md` gate caught it. Re-run bundle after **every** source edit; treat bundle==source diff as a DoD gate.
-- **Engine `ROLE_MAPPING` order should mirror the SKILL.md mapping table** — auditors diff SSOT vs engine data row by row.
-- **Host live agent lists refresh only on plugin reload.** A new role id is absent from the live `task.agent` schema until reload; document the generic fallback (omp `reviewer`/`task`, Cursor `generalPurpose` + C5b binding) in the wiring text.
-- **Real-corpus engine tests can go red pre-merge** when the control checkout is on the base branch (new `references/<role>.md` not yet merged): deterministic, not a regression — document the `MSTAR_CONTROL_SKILLS` override in the test source.
-- **L2 ≠ L3.** The task-reviewer role never occupies a QC seat: `assertTriIdentity` (qc-specialist/-2/-3), QC single/targeted re-review, and `review-responsibility-boundaries` L3/L4 semantics stay untouched; the L2 row names the new role as default.
-
-### 5. Audit-mode delegation discipline
-
-- Fan-out of read-only audit seats belongs to the owning orchestration identity (`mgr` for persistent non-delivery audit, `pm` for delivery preparation); the audit leaf executor is single-seat and returns `Blocked` when parallel seats are needed. Tool availability (task allow) ≠ delegation grant — the reference must say so, and leaf anti-recursion red lines still apply.
-
-## Retired role: `qa-engineer` (PR #681)
-
-`qa-engineer` was removed from this system: the QA role was replaced by **PM Acceptance**, and the engine's `ROLE_MAPPING` / `agents/` / `skills/mstar-roles/references/` no longer carry it (`.changes/unreleased/remove-qa-role.md`). The method above still holds for live roles — the retired 13→14 example below (QA-era counts) is history, not a template: a new role is one `agents/<role>.md` + one `references/<role>.md` + one `ROLE_MAPPING` row, verified against the current corpus rather than against a remembered count. Historical `mandatory` rows (stored prepare key `qa_gate`) recover through ordinary prepare with `--acceptance-gate pm-acceptance`; the L2 reviewer (`code-reviewer`) and independent QC seats are unaffected.
+- **Permission globs must cover the configured roots, not one hard-coded directory spelling.** Path placeholders like `{HARNESS_DIR}` / `{SDD_DIR}` / `{REVIEW_DIR}` can be configured via `.mstarc` or default layouts; a shell profile that only matches one literal prefix silently blocks the role's own report writes elsewhere.
+- **Generated mirrors go stale silently.** Host packages generate gitignored mirrors of skills and agents at build time (e.g. the generated host harness-agents mirror directory, the generated host harness-skills mirror directory via `bundle-assets`). Editing canonical agents/<role>.md (role shell path pattern) or `skills/` without re-bundling leaves an installed plugin serving stale role text. Edit canonical sources only and regenerate before verifying packaged output.
+- **Engine mapping order mirrors the SKILL.md mapping table.** Reviewers and `validateRoleMapping` compare hub rows with engine rows; keep them in the same order.
+- **Host live agent lists refresh only on plugin reload.** A newly added role id is absent from a running host's live agent schema until reload; document the generic fallback and reload requirement rather than promising hot pickup.
+- **L2 task review ≠ PM Acceptance ≠ verification.** `code-reviewer` supplies static review (Mode A SDD task review when selected, Mode B audit, Mode C PR review) and does not own runtime behavioral verification (`verifier`), PM Acceptance (the primary `pm`), or formal merge gates. Strict Review-Once (`skills/mstar-roles/references/code-reviewer.md`) forbids re-opening static review rounds on bot-fix deltas.
 
 ## Why This Matters
 
-A named role makes dispatch identity, boundaries, and load contracts a single-file SSOT instead of prose scattered across host fallbacks — and the shell permission profile makes the read-only contract structural, not just prompt-level. The wiring list is the drift surface: missing one host reference or one generated artifact silently degrades the role on that surface.
+A named role makes dispatch identity, boundaries and load contracts a single-file source of truth instead of prose scattered across host fallbacks. The wiring list is the drift surface: missing one mapping table, generated mirror, or role shell silently degrades the role on that surface.
 
 ## When to Apply
 
-- Adding any new role to `mstar-roles` (the mapping lives in engine `ROLE_MAPPING`: 12 canonical leaf roles today, one per agent shell under `agents/`, with `fullstack-dev*` and `qc-specialist*` sharing one reference file each; the count is deliberately not asserted).
-- Reviewing an existing role shell (check exact-form allowlists, harness-root variants, bundle sync).
-- Wiring a role across hosts or routing a task category to a named executor.
+- Adding a new leaf role to `mstar-roles` (check `ROLE_MAPPING` and `agents/` on disk for the current roster — today 10 canonical leaf roles, with only `fullstack-dev` and `fullstack-dev-2` sharing a reference file).
+- Reviewing an existing role shell (exact-form allowlists, path globs, regenerated bundles, leaf anti-recursion).
+- Routing a `Task category` to a named executor.
 
 ## Examples
 
-`code-reviewer` (iteration v2.1.0, plan `<plan-id>`): dual-mode role — SDD L2 per-task reviewer + `mstar-audit` carrier; 8-surface wiring; engine `ROLE_MAPPING` 13→14; two QC fix waves caught the `--json*` wildcard hole, the `.mstar` edit-glob gap, and the stale bundle (all fixed; final tri Approve 0/0/0, QA Pass). Source spec: `{HARNESS_DIR}/iterations/v2.1.0/specs/code-reviewer-role.md` (promoted from iteration package).
+`code-reviewer` (`skills/mstar-roles/references/code-reviewer.md`): one role with three explicit modes (L2 SDD task reviewer when selected; `audit` category executor; `pr` PR-review variant), thin shells in `agents/code-reviewer.md` and `codex/agents/code-reviewer.toml`, shared mapping in `ROLE_MAPPING` (`skills/mstar-roles/SKILL.md` § Role Reference Mapping), and `ROLE_MAPPING` parity checked by `packages/engine/src/domains/lint/roles.ts` with tests in `packages/engine/test/roles.test.ts`.

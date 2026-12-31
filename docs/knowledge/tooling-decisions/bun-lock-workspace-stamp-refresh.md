@@ -45,17 +45,17 @@ related_components:
 
 ### 2026-11-09 复核：结论随 bun 版本反转
 
-CI 与 release workflow 现钉 **bun 1.4.x**（`.github/workflows/ci.yml`、`release-prep.yml`、`release.yml` 的 `bun-version`；2026-11-09 复核时为 1.4.0，2026-11-14 起与 `packageManager` 一并统一为 1.4.4，本机同版本），该版本**会**为真实仓库布局重写 stamps：`scripts/prepare-release.ts` `syncLockfile()`（:427-476）把刷新委托给 `bun install --lockfile-only --ignore-scripts`，然后**证明它确实动了**（`lockfileWorkspaceDrift` + `lockfileRootRangeDrift`，`scripts/release-surfaces.ts:320,342`）。三个 release commit（`11c3a8f7` v4.3.0、`570d0adf` v4.2.1、`dac1c781` v4.2.0）都是 `bun.lock | 18 +++++-----`：8 个 stamp + 1 条 root range，**零 graph churn**。当前锁状态：8 个 released workspace 全部等于 manifest `4.3.0`，`lockfileVersion 2` / `configVersion 1`。
+CI 与 release workflow 现钉 **bun 1.4.x**（`.github/workflows/ci.yml`、`.github/workflows/release-prep.yml`、`.github/workflows/release.yml` 的 `bun-version`；2026-11-09 复核时为 1.4.0，2026-11-14 起与 `packageManager` 一并统一为 1.4.4，本机同版本），该版本**会**为真实仓库布局重写 stamps：`scripts/prepare-release.ts` `syncLockfile()`（:427-476）把刷新委托给 `bun install --lockfile-only --ignore-scripts`，然后**证明它确实动了**（`lockfileWorkspaceDrift` + `lockfileRootRangeDrift`，`scripts/release-surfaces.ts`）。三个 release commit（`11c3a8f7` v4.3.0、`570d0adf` v4.2.1、`dac1c781` v4.2.0）都是 `bun.lock | 18 +++++-----`：8 个 stamp + 1 条 root range，**零 graph churn**。当前锁状态：8 个 released workspace 全部等于 manifest `4.3.0`，`lockfileVersion 2` / `configVersion 1`。
 
 所以「只有手编辑才能无 churn 对齐」只在 bun 1.2.x 成立；在 1.4.x 上 **`release:prepare` 是 stamps 的唯一 owner**，不该手编辑。
 
 ## Guidance
 
-- **让 `bun run release:prepare` 刷 stamps**（bun 1.4.x）。它委托 bun 写锁，再断言 workspace stamps 与 root ranges 都到位；断言失败会打印 `oven-sh/bun#18906` 与 `--force`/升级 bun 的恢复路径——不要绕过它手编辑。
-- **零退出码不是「已重写」的证明**：`oven-sh/bun#18906` 会让 bun 在「只有版本变了」的锁上跳过 workspace metadata（`scripts/prepare-release.ts:452` 的注释即此教训，`scripts/prepare-release.test.ts:360-408` 用真实 bun 钉住「确实重写」这一行为）。永远按**读回的值**判定，不按退出码。
-- **手编辑只作为残余窗口的兜底**：若某次 bun 拒绝重写且 `--force` 无效，直接改 `workspaces[].version` 仍是安全的——该字段是数据不是结构，`packages` graph 里 workspace 走 `@mstar-harness/<name>@workspace:packages/<dir>` **path 协议 key**（无 version/integrity 绑定），stamp 对齐不会 desync resolution。
+- **让 `bun run release:prepare` 刷 stamps**（bun 1.4.x）。它委托 bun 写锁，再断言 workspace stamps 与 root ranges 都到位；断言失败会打印 oven-sh/bun#18906 与 `--force`/升级 bun 的恢复路径——不要绕过它手编辑。
+- **零退出码不是「已重写」的证明**：oven-sh/bun#18906 会让 bun 在「只有版本变了」的锁上跳过 workspace metadata（`scripts/prepare-release.ts:452` 的注释即此教训，`scripts/prepare-release.test.ts:360-408` 用真实 bun 钉住「确实重写」这一行为）。永远按**读回的值**判定，不按退出码。
+- **手编辑只作为残余窗口的兜底**：若某次 bun 拒绝重写且 `--force` 无效，直接改 `workspaces[].version` 仍是安全的——该字段是数据不是结构，`packages` graph 里 workspace 走 @mstar-harness/{name}@workspace:packages/{dir} **path 协议 key**（无 version/integrity 绑定），stamp 对齐不会 desync resolution。
 - **整锁重生成只在能接受 graph churn 时做**（如依赖统一升级轮）：重生成会顺带刷新 root dep spec 快照，也可能夹带传递依赖升级。
-- 校验 bun.lock 要按 **JSONC** 处理（trailing commas）——`Bun.file().json()` 直接炸 SyntaxError；先 text 读 + 去尾逗号再 `JSON.parse`，或按仓内既有做法做文本扫描（`workspaceVersionsFromLockfile` 用 text + `matchBrace`，不 JSON.parse）。
+- 校验 bun.lock 要按 **JSONC** 处理（trailing commas）——`Bun.file().json()` 直接炸 SyntaxError；先 text 读 + 去尾逗号再 JSON.parse，或按仓内既有做法做文本扫描（`workspaceVersionsFromLockfile` 用 text + `matchBrace`，不 JSON.parse）。
 - 验收脚本模式：遍历 `workspaces[]` 非 root 成员，lock stamp vs 成员 `package.json` version 逐一比对，输出 OK/MISMATCH 表（现行实现即 `lockfileWorkspaceDrift`）。
 
 ## Why This Matters

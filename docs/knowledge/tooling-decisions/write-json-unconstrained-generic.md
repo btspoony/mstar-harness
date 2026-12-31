@@ -21,7 +21,7 @@ tags:
 
 ## Context
 
-Engine core persisted docs through `writeJson(filePath, value: Record<string, unknown>)`, forcing every call site with a typed doc (`StatusV2Doc`, `WorkflowSnapshot`, register `data`) to cast `as unknown as Record<string, unknown>` — 6 sites across `status.ts` (2), `migrate.ts` (2), `workflow.ts` (1), `audit.ts` (1). Each cast bypassed the static type check at the persistence boundary; a future doc-shape change that dropped a field would be silently accepted.
+Engine core persisted docs through `writeJson(filePath, value: Record<string, unknown>)`, forcing every call site with a typed doc (`StatusV2Doc`, `WorkflowSnapshot`, register `data`) to cast `as unknown as Record<string, unknown>` — 6 sites across status.ts (2), migrate.ts (2), workflow.ts (1), audit.ts (1). Each cast bypassed the static type check at the persistence boundary; a future doc-shape change that dropped a field would be silently accepted.
 
 The audit-2026-08-21 f4 finding listed the cast sites but the residual scope predated `promoteAuditPlans` — the true count was **6**, including `audit.ts:649` (architect confirmed; the register was not rewritten, closure evidence was the four-file grep).
 
@@ -40,7 +40,7 @@ writeJson(statusPath, plan.rootV2.data);        // StatusV2Doc
 writeJson(snapshotPath, snapshot);              // WorkflowSnapshot
 ```
 
-Do **not** write `T extends Record<string, unknown>` — `StatusV2Doc` / `WorkflowSnapshot` have no index signature, so a `Record` bound would force the casts right back. The constraint is unnecessary: the write path only needs `JSON.stringify`-able values.
+Do **not** write `T extends Record<string, unknown>` — `StatusV2Doc` / `WorkflowSnapshot` have no index signature, so a `Record` bound would force the casts right back. The constraint is unnecessary: the write path only needs JSON.stringify-able values.
 
 ## Why This Matters
 
@@ -56,7 +56,7 @@ Do **not** write `T extends Record<string, unknown>` — `StatusV2Doc` / `Workfl
 ## Verification
 
 - `grep -rn "writeJson(.*as unknown as Record<string, unknown>" packages/engine/src` → zero matches: every call site passes its typed doc directly (`execution-recovery.ts:2122`, `store-activation.ts:1764`, `store.ts:242`). The pattern still appears elsewhere in the engine for `assertExactKeys`/`isPlainObject` inputs, which this decision deliberately leaves alone.
-- Engine suite `841 pass / 0 fail`; `bun run typecheck` clean; drift-lint OK.
+- Engine suite 841 pass / 0 fail; `bun run typecheck` clean; drift-lint OK.
 
 ## Examples
 

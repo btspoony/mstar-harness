@@ -19,11 +19,11 @@ tags:
 
 # Problem
 
-The published MCP surface is enforced as one exact character count over every folded tool's description plus its input JSON schema, read back from `tools/list` in `packages/cli/test/mcp-fold.test.ts`. Measuring it from the primary checkout with a throwaway probe reported 33,564 while the suite in a feature worktree reported 33,629 — a 65-character gap that was briefly mistaken for the tree's real surface and used to attribute a ceiling change to the wrong field pair.
+The published MCP surface is enforced as one exact character count over every folded tool's description plus its input JSON schema, read back from tools/list in packages/cli/test/mcp-fold.test.ts. Measuring it from the primary checkout with a throwaway probe reported 33,564 while the suite in a feature worktree reported 33,629 — a 65-character gap that was briefly mistaken for the tree's real surface and used to attribute a ceiling change to the wrong field pair.
 
 # What Didn't Work
 
-- Importing the same modules the suite imports (`registerMcpCommands` plus a `Client`/`InMemoryTransport` pair) from the primary checkout. The probe's `@mstar-harness/commands` resolved to `packages/commands/dist`, which predated the change under test, so two published properties were simply absent from the schema. The number looked internally consistent, which is what made it believable.
+- Importing the same modules the suite imports (`registerMcpCommands` plus a `Client`/`InMemoryTransport` pair) from the primary checkout. The probe's @mstar-harness/commands resolved to `packages/commands/dist`, which predated the change under test, so two published properties were simply absent from the schema. The number looked internally consistent, which is what made it believable.
 
 # Solution
 

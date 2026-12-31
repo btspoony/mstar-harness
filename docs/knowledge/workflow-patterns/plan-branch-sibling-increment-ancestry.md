@@ -54,7 +54,7 @@ The gate is the last cheap place to add a reviewed increment. If a seat approves
 
 ### Before
 
-A plan's completion-witness task is approved on `feature/<plan>-c5`; the plan branch still carries the previous witness implementation. The gate reads the plan branch, the acceptance criterion is unmet, and the round returns Blocked — then a merge and a re-run turn the same selector from three tests to the reviewed ten and the gate passes.
+A plan's completion-witness task is approved on feature/{plan}-c5; the plan branch still carries the previous witness implementation. The gate reads the plan branch, the acceptance criterion is unmet, and the round returns Blocked — then a merge and a re-run turn the same selector from three tests to the reviewed ten and the gate passes.
 
 ### After
 
@@ -62,4 +62,4 @@ The plan records "sibling track → plan branch before this plan's gate" as a se
 
 ## Source
 
-Iteration `iter-<plan-id>`, plans `<plan-id>`, `<plan-id>` and `<plan-id>`. Evidence: the plan QC consolidated reports and the L4 acceptance reports (then the QA route) under each plan's `{SDD_DIR}/review/` (the Blocked round, the sibling-worktree grading disclosure and the post-merge revalidation). Related: `workflow-patterns/merge-state-seam-review.md` (the composite is reviewed as its own artifact once landed), `skills/mstar-branch-worktree/SKILL.md` § QC / PM Acceptance 检出对齐与多 worktree 门禁衔接 (the single-review-snapshot precondition the ancestry check feeds).
+Iteration `iter-<plan-id>`, plans `<plan-id>`, `<plan-id>` and `<plan-id>`. Evidence: the plan QC consolidated reports and the L4 acceptance reports (then the QA route) under each plan's `{SDD_DIR}/review/` (the Blocked round, the sibling-worktree grading disclosure and the post-merge revalidation). Related: `docs/knowledge/workflow-patterns/merge-state-seam-review.md` (the composite is reviewed as its own artifact once landed), `skills/mstar-branch-worktree/SKILL.md` § QC / PM Acceptance 检出对齐与多 worktree 门禁衔接 (the single-review-snapshot precondition the ancestry check feeds).

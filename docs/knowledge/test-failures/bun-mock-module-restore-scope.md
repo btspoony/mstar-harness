@@ -10,10 +10,10 @@ symptoms:
   - "A test file mocks a package specifier and passes alone, while other files in the same `bun test` run fail on the real module"
   - "The failures appear only when the mocking file runs first in the same process"
   - "`mock.restore()` in `afterAll` does not clear the failure"
-root_cause: "`mock.module` replaces the module record for the whole process. `mock.restore()` does not drop that replacement, so every later file that imports the specifier gets the stub. Restoring the real namespace object does not work either — the override must be re-registered from a snapshot captured before the mock."
+root_cause: "mock.module replaces the module record for the whole process. `mock.restore()` does not drop that replacement, so every later file that imports the specifier gets the stub. Restoring the real namespace object does not work either — the override must be re-registered from a snapshot captured before the mock."
 resolution_type: code_fix
 applies_when:
-  - "A test mocks a package specifier with `mock.module` rather than a local module or a function"
+  - "A test mocks a package specifier with mock.module rather than a local module or a function"
   - "The package runs more than one test file per process"
   - "A file passes in isolation but its neighbours fail in the suite"
 tags:

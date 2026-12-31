@@ -24,7 +24,7 @@ tags:
 
 ## Context
 
-The ZCode write-gate hook is a committed build product: `scripts/build-zcode-hooks.ts` bundles `hooks/src/mstar-write-gate.ts` **plus the engine glue resolved at generation time** into `hooks/mstar-write-gate.mjs` (733 KB at 4.3.0; ~190 KB when the incident was recorded). Nothing at runtime resolves `@mstar-harness/engine` — the engine generation is frozen into the artifact's bytes.
+The ZCode write-gate hook is a committed build product: `scripts/build-zcode-hooks.ts` bundles `hooks/src/mstar-write-gate.ts` **plus the engine glue resolved at generation time** into `hooks/mstar-write-gate.mjs` (733 KB at 4.3.0; ~190 KB when the incident was recorded). Nothing at runtime resolves @mstar-harness/engine — the engine generation is frozen into the artifact's bytes.
 
 While regenerating the hook inside a feature worktree, that worktree's root `node_modules/@mstar-harness/engine` still pointed at the **primary checkout**, so the generator inlined the primary checkout's engine. That engine understood execution schema generations 1–4 while the store the acceptance fixture builds is written by the current engine at generation 5. The hook therefore refused with the engine's `store.schema-unsupported`, which the gate surfaced as an unreadable authority (`store.authority-unavailable`), and the acceptance case failed with an authority error instead of reaching the behaviour it was testing. The stale bundle's diff against the previously committed bundle was one comment line — it read as a benign path-format change.
 
@@ -41,7 +41,7 @@ The correction: point the worktree's engine dependency at **this** worktree's `p
 
 ## Why This Matters
 
-The failure is silent at authoring time and misleading at detection time: the committed bytes are wrong, the diff looks cosmetic, and the first symptom is a fail-closed refusal attributed to a component that is healthy. Because the artifact is committed rather than built on the consumer side, the wrong generation is durable — it survives into the branch and only surfaces where the store is written by the current engine. This is the durable-artifact counterpart of `tooling-decisions/worktree-dependency-dist-isolation.md`: there the consumer measured against a stale build inside one checkout; here the resolution *identity* is wrong, so no amount of rebuilding the local package fixes the artifact.
+The failure is silent at authoring time and misleading at detection time: the committed bytes are wrong, the diff looks cosmetic, and the first symptom is a fail-closed refusal attributed to a component that is healthy. Because the artifact is committed rather than built on the consumer side, the wrong generation is durable — it survives into the branch and only surfaces where the store is written by the current engine. This is the durable-artifact counterpart of `docs/knowledge/tooling-decisions/worktree-dependency-dist-isolation.md`: there the consumer measured against a stale build inside one checkout; here the resolution *identity* is wrong, so no amount of rebuilding the local package fixes the artifact.
 
 ## When to Apply
 
@@ -62,4 +62,4 @@ Materialise the worktree's own engine dependency, regenerate, and run the hooks 
 
 ## Source
 
-Iteration `iter-<plan-id>`, plan `<plan-id>` (R3/R17 packaging task). Evidence: the task report's wrong-engine root-cause round and the plan QC consolidated + L4 QA reports in `{SDD_DIR}/review/` for that plan, including the CI step that then guarded the artifact. Related: `tooling-decisions/worktree-dependency-dist-isolation.md`, `tooling-decisions/consumer-path-isolation-smoke.md`, `tooling-decisions/worktree-cleanup-ignored-artifact-gate.md` (archived).
+Iteration `iter-<plan-id>`, plan `<plan-id>` (R3/R17 packaging task). Evidence: the task report's wrong-engine root-cause round and the plan QC consolidated + L4 QA reports in `{SDD_DIR}/review/` for that plan, including the CI step that then guarded the artifact. Related: `docs/knowledge/tooling-decisions/worktree-dependency-dist-isolation.md`, `docs/knowledge/tooling-decisions/consumer-path-isolation-smoke.md`, tooling-decisions/worktree-cleanup-ignored-artifact-gate.md (archived).

@@ -56,7 +56,7 @@ A non-load-bearing case is worse than no case. It certifies the contract while p
 
 - Any fix whose acceptance names a regression case — in particular the Critical findings of a plan QC round.
 - Any guard/lint that ships with a red-probe (corpus guard, drift guard, refusal-code guard).
-- Cases written while a parallel slice is still changing the other half of the contract: a case can be valid at authoring time and stop discriminating after the merge, which is one of the defect classes a merged-state seam review is meant to catch (`workflow-patterns/merge-state-seam-review.md`).
+- Cases written while a parallel slice is still changing the other half of the contract: a case can be valid at authoring time and stop discriminating after the merge, which is one of the defect classes a merged-state seam review is meant to catch (`docs/knowledge/workflow-patterns/merge-state-seam-review.md`).
 
 ## Examples
 
@@ -68,4 +68,4 @@ A non-load-bearing case is worse than no case. It certifies the contract while p
 
 ## Source
 
-Iteration `iter-<plan-id>`, plan `<plan-id>`. Proof rounds are recorded in the plan's SDD bundle: the bounded test-hardening brief (`test-hardening-brief.md`) and the appended `## Verification round: test hardening` sections of `task-1-fix2-report.md` / `task-2-report.md`; the invalid whole-file revert and the valid proof-path-only revert are documented in the same fix report's integration-HEAD proof round. Related: `testing-patterns/mechanical-check-corpus-honesty.md` (red-probe for corpus guards — the same obligation applied to markdown-corpus lints).
+Iteration `iter-<plan-id>`, plan `<plan-id>`. Proof rounds are recorded in the plan's SDD bundle: the bounded test-hardening brief (test-hardening-brief.md) and the appended `## Verification round: test hardening` sections of task-1-fix2-report.md / task-2-report.md; the invalid whole-file revert and the valid proof-path-only revert are documented in the same fix report's integration-HEAD proof round. Related: `docs/knowledge/testing-patterns/mechanical-check-corpus-honesty.md` (red-probe for corpus guards — the same obligation applied to markdown-corpus lints).

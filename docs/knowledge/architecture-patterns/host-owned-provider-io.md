@@ -58,7 +58,7 @@ pushed record carried:
 
 Under that retired contract, ingest associated on `(repo, local)` plus the author check, decoded
 last-match-wins, and never adopted an unmarked or foreign record by title or description. Store-id markers
-(`workspace/team/storeId/localId`) were rejected because a store id is machine-local and blocks cross-clone
+(workspace/team/storeId/localId) were rejected because a store id is machine-local and blocks cross-clone
 association. None of these `repo`/`local`/`author` fields or association rules is live in v14.
 
 The five accepted limits below belong to the pre-v14 ADR record and are historical background, not asserted as
