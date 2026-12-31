@@ -330,6 +330,33 @@ describe("recordVerification canonical packet observation scope", () => {
     expect(res.attempt.verdict).toBe("on-track");
   });
 
+  test("accepts a canonical packet whose live feature invariants embed a fenced Producer Observation heading with closing hashes", () => {
+    const harness = freshHarness("invariants-fenced-bundle-closing-hashes");
+    initVerification({ harnessRoot: harness, runId: "test-run", goal: "Synthetic goal." });
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+      liveFeatureInvariants: [
+        "```md",
+        "### Producer Observation ###",
+        "",
+        "- example output line",
+        "```",
+      ].join("\n"),
+    });
+    const res = recordVerification({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "on-track",
+      packetPath: packet.packet_path,
+    });
+    expect(res.attempt.verdict).toBe("on-track");
+  });
+
   test("accepts a clean packet whose observation body embeds a fenced Producer Observation example", () => {
     const harness = freshHarness("observations-fenced-body-example");
     initVerification({ harnessRoot: harness, runId: "test-run", goal: "Synthetic goal." });

@@ -2807,7 +2807,7 @@ function escapePacketProseHeadings(text: string): string {
     .split(/\r?\n/)
     .map((line) => {
       if (/^ {0,3}##\s/.test(line)) return `\\${line}`;
-      if (/^ {0,3}###\s+(?:Producer Observation|Base Observation Bundle|CP Observation Bundle)\s*$/.test(line)) return `\\${line}`;
+      if (/^ {0,3}###\s+(?:Producer Observation|Base Observation Bundle|CP Observation Bundle)\s*#*\s*$/.test(line)) return `\\${line}`;
       return line;
     })
     .join("\n");
