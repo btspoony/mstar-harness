@@ -185,7 +185,7 @@
  * `scripts/package-qoder-plugin.ts`, and fails active `mstar(-harness)?
  * status validate`, `mstar(-harness)? store init`, `mstar(-harness)? plan
  * run|prepare|status|done`, and active `store.db` authority/write lines.
- * Explicit retirement or negation clauses on the same line are exempt.
+ * Explicit retirement or negation clauses in the same clause are exempt.
  * 24. role preset parity (`checkRolePresetParity`):
  * compares `mstar-roles/SKILL.md` preset rows and role reference
  * `Skill Preset` sections against task-selected targets in
@@ -3829,10 +3829,17 @@ export const RETIRED_CLI_STORE_ROOTS = [
   ".agents/skills/",
 ] as const;
 const RETIRED_CLI_STORE_FILES = ["scripts/package-qoder-plugin.ts"] as const;
-const RETIRED_CLI_STORE_COMMAND = /\bmstar(?:-harness)?\s+(?:status\s+validate|store\s+init|plan\s+(?:run|prepare|status|done))\b/;
-const RETIRED_CLI_STORE_DATABASE = /\bstore\.db\b/;
+const RETIRED_CLI_STORE_COMMAND = /\bmstar(?:-harness)?\s+(?:status\s+validate|store\s+init|plan\s+(?:run|prepare|status|done))\b/g;
+const RETIRED_CLI_STORE_DATABASE = /\bstore\.db\b/g;
 /* see skills/mstar-harness-core/references/execution-contract.md — retirement and negation clauses exempt explicit warnings. */
-const RETIRED_CLI_STORE_RETIREMENT = /(?:已彻底退役|\bretired\b|\bnever write directly\b|\bdo not use\b|不要|不得|禁止|不再)/i;
+const RETIRED_CLI_STORE_PREFIX_NEGATION = [
+  /(?:已彻底退役|已退役|已废弃|已移除|不再使用|不再写入|不要使用|不要写入|不得使用|不得写入|禁止使用|禁止写入|严禁直写|严禁写入|不得直写|不要直写)\s*`?$/,
+  /\b(?:do not|don't|never|must not|should not|no longer|not|without|removed|retired|deprecated|legacy|former|no)\b(?:\s+[\w-]+){0,6}\s*`?$/i,
+] as const;
+const RETIRED_CLI_STORE_SUFFIX_RETIREMENT = [
+  /^\s*`?[^。；;]{0,20}(?:已彻底退役|已退役|已废弃|已移除|彻底退役|不再存在|不再使用|不再写入)/,
+  /^\s*`?[^.;\n]{0,30}?(?:(?:is|are|was|were)\s+(?:not|never|no longer|removed|retired|deprecated|legacy)|(?:not|no longer|removed|retired|retires|deprecated)\b)/i,
+] as const;
 
 export interface RetiredCliStoreResult {
   filesScanned: number;
@@ -3875,7 +3882,7 @@ export function readRetiredCliStoreCorpus(repoRoot: string): {
   return { files, readFailures };
 }
 
-/* see scripts/drift-lint.ts § 23 — Guard 23 flags active retired instructions and accepts explicit retirement clauses. */
+/* see scripts/drift-lint.ts § 23 — Guard 23 flags active retired hits and accepts clause-local retirement or negation. */
 export function checkRetiredCliStoreInstructions(corpus: {
   files: Array<{ rel: string; text: string }>;
 }): RetiredCliStoreResult {
@@ -3884,15 +3891,29 @@ export function checkRetiredCliStoreInstructions(corpus: {
     const lines = file.text.split(/\r\n|\r|\n/);
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i]!;
-      if (RETIRED_CLI_STORE_RETIREMENT.test(line)) continue;
-      const commandHit = RETIRED_CLI_STORE_COMMAND.exec(line)?.[0];
-      if (commandHit !== undefined) {
+      const hits = [
+        ...[...line.matchAll(RETIRED_CLI_STORE_COMMAND)].map((match) => ({
+          kind: "command" as const,
+          hit: match[0],
+          index: match.index ?? 0,
+        })),
+        ...[...line.matchAll(RETIRED_CLI_STORE_DATABASE)].map((match) => ({
+          kind: "store" as const,
+          hit: match[0],
+          index: match.index ?? 0,
+        })),
+      ].sort((a, b) => a.index - b.index);
+      for (const { kind, hit, index } of hits) {
+        const localPrefix = line.slice(0, index).split(/[;|]|\.\s/).pop() ?? "";
+        const suffix = line.slice(index + hit.length);
+        const exempt =
+          RETIRED_CLI_STORE_PREFIX_NEGATION.some((pattern) => pattern.test(localPrefix)) ||
+          RETIRED_CLI_STORE_SUFFIX_RETIREMENT.some((pattern) => pattern.test(suffix));
+        if (exempt) continue;
         failures.push(
-          `Guard 23 retired CLI instruction: ${file.rel}:${i + 1} "${commandHit}" - use mstar run, mstar status snapshot, or the live CLI inventory`,
-        );
-      } else if (RETIRED_CLI_STORE_DATABASE.test(line)) {
-        failures.push(
-          `Guard 23 retired store authority: ${file.rel}:${i + 1} "store.db" - use {RUNS_DIR}/<run-id>/ledger.json or {PLAN_DIR}`,
+          kind === "command"
+            ? `Guard 23 retired CLI instruction: ${file.rel}:${i + 1} "${hit}" - use mstar run, mstar status snapshot, or the live CLI inventory`
+            : `Guard 23 retired store authority: ${file.rel}:${i + 1} "${hit}" - use {RUNS_DIR}/<run-id>/ledger.json or {PLAN_DIR}`,
         );
       }
     }
