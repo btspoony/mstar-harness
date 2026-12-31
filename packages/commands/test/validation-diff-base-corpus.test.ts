@@ -131,6 +131,11 @@ describe("lint --diff-base corpus scoping", () => {
     git(repo, "add", "README.md");
     git(repo, "commit", "-q", "-m", "touch unrelated file");
 
+    const invalid = await runLintInRepo(repo, { type: "decisions", diffBase: "HEAD~1" });
+    expect(invalid.status).toBe("refused");
+    expect(lintCodes(invalid)).toContain("decisions.precedent-invalid");
+
+    if (typeof process.getuid !== "function" || process.getuid() === 0) return;
     chmodSync(unreadable, 0o000);
     try {
       const result = await runLintInRepo(repo, { type: "decisions", diffBase: "HEAD~1" });
