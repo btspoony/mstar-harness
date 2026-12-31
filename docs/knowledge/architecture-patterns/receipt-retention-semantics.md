@@ -15,16 +15,16 @@ tags:
 
 # Execution receipts: retention anchors, per-verb replay expiry, and the epoch fallacy
 
-**Kind**: Knowledge (design semantics) · **Status**: current — the anchors and the slim envelope are the active-only execution store's contract · **Feeds**: anyone changing receipt retention, payload shape or replay anchors
+**Kind**: Knowledge (design semantics) · **Status**: historical — the execution store (store.db and its deleted modules execution-store.ts, packages/engine/src/kernel/store-db.ts and execution-discard.ts) was retired in v7.0 (commit `84179561a`); the retention, slim-envelope and replay-anchor principles below are reusable design lessons, not a description of a live execution store · **Feeds**: anyone designing receipt retention, payload shape or replay anchors
 
 ## Context
 
 Every accepted operation writes one `execution_operations` row, keyed `(epoch, operation_id)`
-(`packages/engine/src/kernel/store-db.ts`). Until the retention anchors landed no writer deleted a row, so
-receipts lived for the life of the store. `store_meta.authority_epoch` has exactly one advance:
+(packages/engine/src/kernel/store-db.ts). Until the retention anchors landed no writer deleted a row, so
+receipts lived for the life of the store. store_meta.authority_epoch has exactly one advance:
 `initializeExecutionAuthority` bumps it in place when a fresh, empty execution domain is activated,
 and beside that bump it deletes rows below the new epoch and older-epoch composite reservations
-(`execution-store.ts`). Ordinary operation never advances it.
+(execution-store.ts). Ordinary operation never advances it.
 
 Per-row payload varies by verb class: the graph-sized verbs (creation, close, reopen, terminal
 adoption, plan-row reconciliation) persist a slim envelope, plan verbs persist one plan view, the
@@ -39,29 +39,29 @@ Pruning happens at the lifecycle step that owns it — never on a schedule, and 
 
 1. **Terminal close** — inside `mutateExecutionWorkflow`'s transaction, after the close receipt write
    and only when the transition lost the workflow's ACTIVE registry membership
-   (`applied.membershipLost`), `pruneWorkflowOperationReceipts(tx, workflowId, keepOperationId)`
-   deletes every other receipt of that workflow (`execution-workflow.ts`). The retained receipt is the
+   (applied.membershipLost), `pruneWorkflowOperationReceipts(tx, workflowId, keepOperationId)`
+   deletes every other receipt of that workflow (execution-workflow.ts). The retained receipt is the
    durable replay anchor: an exactly identical request replays its recorded receipt instead of meeting
    a refusal.
 2. **Terminal adoption** — the same helper with its own receipt kept, immediately after
-   `adoptTerminalWorkflow` writes it (`execution-store.ts`).
+   `adoptTerminalWorkflow` writes it (execution-store.ts).
 3. **Terminal delivery repair** — `repairTerminalDeliveryEvidence` fills the absent
-   `delivery.compound` (and an optional `merge`) on a `completed`, unregistered `development` plan
+   delivery.compound (and an optional `merge`) on a `completed`, unregistered `development` plan
    when the delivery block is the whole promotion gap. It writes a **full** receipt — the rewritten
    snapshot is what an identical retry replays — and **prunes nothing**: the close receipt and
    anything earlier stay beside it, so a repaired terminal lifecycle holds more than one receipt.
    `workflow.evidence --reason` refuses any other gap (`unrepairable`, `already-recorded`) without
    writing.
 4. **Discard** — `discardExecutionWorkflow` deletes the workflow's execution rows and prunes the
-   workflow-scoped receipts to its own (`execution-discard.ts`). It is admitted on a terminal header
+   workflow-scoped receipts to its own (execution-discard.ts). It is admitted on a terminal header
    with no `execution_registry` residue and no prepared collaboration intent naming it
    (`workflow.discard-not-terminal` / `workflow.discard-composite-open`). The promotion check applies
    to `completed` only and reads just the minimum stored facts the close already wrote — never the Git
    merge proof, and never the other rows the delete takes:
-   - **plan header, `delivery_kind: development`** — the delivery branch anchor, `branch.target` and a
-     stored `delivery.compound` are present; the optional `delivery.merge` member is not demanded and
+   - **plan header, `delivery_kind: development`** — the delivery branch anchor, branch.target and a
+     stored delivery.compound are present; the optional delivery.merge member is not demanded and
      no Git proof is re-run. Rows need only status `Done`.
-   - **plan header, `delivery_kind: verification/report-only`** — a non-empty recorded
+   - **plan header, delivery_kind: verification/report-only** — a non-empty recorded
      `completion_policy`; every row is `Done` with a stored `completion` record carrying `qc` and
      `acceptance`.
    - **plan header, any other or absent kind** — the kind itself is the missing fact: the close
@@ -121,7 +121,7 @@ all-or-nothing.
   rows, or a readable document whose facts changed — the compass and the plan documents must be present.
   A changed row set under the same operation id fails the request hash
   (`execution.operation-conflict`); a different operation id re-enters admission and refuses
-  `coordination.invalid-input` with `details.existing_plan_ids` when a row is already carried (the
+  `coordination.invalid-input` with details.existing_plan_ids when a row is already carried (the
   command diffs first, so its ordinary retry appends nothing).
 - **Two transactions, one safe crash window.** Append and phase transition commit separately: a crash
   between them leaves the appended `Todo` rows registered and the phase untouched, and a retry

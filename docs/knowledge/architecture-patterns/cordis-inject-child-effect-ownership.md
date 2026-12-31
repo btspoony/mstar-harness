@@ -35,11 +35,11 @@ Two independent QC findings in `iter-<plan-id>` converged on the same cordis lif
 - **`ctx.inject(['svc'], cb)` gives you a child fiber, not effect ownership.** Registrations the *service* performs on your behalf are owned by the service's fiber. Unloading your plugin (or its inject child) does NOT remove them; unloading the service does.
 - **Capture the disposers the service returns and collect them on YOUR child ctx.** `view.section(...)`/`view.context(...)` return exact disposers; wrap them in `systemPromptCtx.effect(function* () { yield () => { disposeSection(); disposeContext() } })` so your fiber's teardown runs them. Re-apply then re-registers cleanly (no duplicate-name throw, no stale closure). Double-path disposal is idempotent — both orders safe.
 - **One-shot latches must reset when the service they guard disappears.** A latch armed against service state A survives into service state B (HMR re-apply builds a fresh empty registry in the fallbacks case). Reset the latch from an inject-teardown / service-disappearance hook so the next decision point re-runs the convergence pass. `Plan parallelism` of concerns: the *declare* path stays latch-free (re-fires per apply); only the *advisory/report* path is one-shot per apply generation.
-- **Never document lifecycle claims from a probe you deleted.** P2's false claim traced to an HMR probe that was removed; the QC seat re-derived semantics from cordis source (`registry.ts`/`fiber.ts`, `scope/src/store.ts`). Source-verify lifecycle prose, keep the probe as a permanent regression test.
+- **Never document lifecycle claims from a probe you deleted.** P2's false claim traced to an HMR probe that was removed; the QC seat re-derived semantics from cordis source (registry.ts/fiber.ts, scope/src/store.ts). Source-verify lifecycle prose, keep the probe as a permanent regression test.
 
 ## Why This Matters
 
-Every "wire into a dsh service via `ctx.inject`" feature (seeds declare, prompt sections, goals, planMode) shares this seam. Getting ownership wrong yields the worst failure class: contained warns, no crash, silently stale behavior that only surfaces after a config change or plugin hot-reload — exactly when the operator is not looking at mstar logs.
+Every "wire into a dsh service via ctx.inject" feature (seeds declare, prompt sections, goals, planMode) shares this seam. Getting ownership wrong yields the worst failure class: contained warns, no crash, silently stale behavior that only surfaces after a config change or plugin hot-reload — exactly when the operator is not looking at mstar logs.
 
 ## When to Apply
 
@@ -50,4 +50,4 @@ Every "wire into a dsh service via `ctx.inject`" feature (seeds declare, prompt 
 ## Source
 
 - QC evidence: `{HARNESS_DIR}/sdd/<plan-id>/review/qc3.md` (W-1), `{HARNESS_DIR}/sdd/<plan-id>/review/qc3.md` (W1) + fix-wave reports (`cadd416`, `fa641c7`).
-- API anchors: `{HARNESS_DIR}/iterations/iter-<plan-id>/specs/systemprompt-api-findings.md`, `architect-api-verification-20260816.md`.
+- API anchors: `{HARNESS_DIR}/iterations/iter-<plan-id>/specs/systemprompt-api-findings.md`, architect-api-verification-20260816.md.

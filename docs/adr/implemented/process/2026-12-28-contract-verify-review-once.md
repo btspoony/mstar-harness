@@ -2,7 +2,7 @@
 
 Status: implemented — direct single-track delivery, threshold-activated coordination ledgers, and PR-bot-aware review-once are the standing delivery contract; the two-seat QC model is retired with no compatibility aliases.
 Date: 2026-12-28
-Supersedes: section 4 of [RC7 light-ceremony convergence](2026-12-21-rc7-light-ceremony-convergence.md) (the two-seat QC seat model; all other sections of that record stand)
+Supersedes: docs/adr/archived/process/2026-12-21-rc7-light-ceremony-convergence.md (section 4, the two-seat QC seat model; archived in full as a historical record)
 Scope: `mstar` CLI command surface, `@mstar-harness/engine` review-qc and workflow exports, host retired-agent shells, `agents/` and `codex/agents/` role shells, `packages/dsh/workflows/`, and the shipped skill corpus.
 
 ## Problem
@@ -42,4 +42,4 @@ Without a single recorded decision, the corpus would keep offering two incompati
 - Removed commands, role names, and shells fail immediately; callers migrate to `code-reviewer`, `mstar-audit/references/`, and `mstar-inspector` with no compatibility shim. The `mstar-inspector` export surface and Scoring V2 tests stay intact.
 - The corpus shrinks and `pr-review.md` gains headroom without raising skill budgets; generated capability declarations and routing evals follow.
 - Risk: the three semantics live in skill prose and routing evals, so drift back to mandatory L3 ceremony or post-PR local re-review is guarded by eval and routing tests rather than runtime refusal. Reconsider if Direct Contract loses acceptance evidence or concurrent tracks regress without the ledger.
-- Relationship to earlier records: [bounded review seats](2026-09-17-bounded-review-seats.md) keeps its seat-budget and truncation rules for the remaining `code-reviewer` and `verifier` seats, while its QC-seat selection clauses are superseded by this record. In [RC7 light-ceremony convergence](2026-12-21-rc7-light-ceremony-convergence.md), section 4 is superseded and the remaining sections stand.
+- Relationship to earlier records: [bounded review seats](2026-09-17-bounded-review-seats.md) keeps its seat-budget and truncation rules for the remaining `code-reviewer` and `verifier` seats, while its QC-seat selection clauses are superseded by this record. In [RC7 light-ceremony convergence](../../archived/process/2026-12-21-rc7-light-ceremony-convergence.md) (archived historical record), section 4 is superseded by this decision and its remaining sections are retired by the single-UI and file-native run decisions.

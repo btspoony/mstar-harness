@@ -23,7 +23,7 @@ A command id is `<object>.<action>`. The object prefix answers what the command 
 | `milestone` | `add`, `update`, `assign`, `list`, `status` |
 | `issue-sync` | `pending`, `apply`, `ingest` |
 | `store` | `upgrade`, `backup`, `collaboration` (`restore`, `adopt`, `bind`, `show`, `withdraw`, `remote status\|bind\|observe`) — all CLI-only |
-| `harness` | `init`, `paths`, `config`, `report` |
+| `harness` | `init`, `paths`, `sync-agents`, `config`, `report` |
 | `roles` | `dispatch`, `validate`, `direct` |
 | `worktree` | `verify` |
 | `review` | `run`, `prepare`, `size`, `seat-prompt`, `budget`, `tally`, `report-path`, `verify`, `cleanup` |
@@ -32,6 +32,7 @@ A command id is `<object>.<action>`. The object prefix answers what the command 
 | `host` | `plugin`, `detect`, `skill-root` |
 | `artifact` | `pack`, `verify`, `unpack` (offline portable artifact bundles; full-profile MCP only) |
 | `skill-draft` | `generate`, `promote` (CLI-only prompt-to-skill drafts) |
+| `design-md` | `init-skill` (seed `.agents/skills/design-system/SKILL.md` and refresh an existing root `AGENTS.md` repo-skills marker block; full-profile MCP only) |
 | `lint`, `doctor`, `schema` | each is a single-action top-level family |
 
 ### Run, planboard and verification entries
@@ -56,7 +57,7 @@ A definition's `input` schema is that action's schema: the fields its handler re
 
 `packages/commands/src/coordinator-seat.ts` is the single seat rule. The MCP `--seat leaf` guard and the dsh `pre-execute` mirror both derive from it. After the execution-family retirement its coordinator-only family and action sets are empty, so no published command currently refuses on seat grounds; the rule remains the place a new coordinator-only command is declared once, and both guards follow automatically.
 
-Identity is transport-specific: the CLI uses its configured identity channel with no invented session argument; omp uses managed host identity injection; dsh uses `exec.agent.id` through native tools; a generic stdio MCP connection publishes a caller selector only under `--trust-caller-session-id` and otherwise refuses identity-dependent actions, naming the CLI or native route. An unpinned MCP root requires an explicit root selector and never treats the launch directory as a workspace.
+Identity is transport-specific: the CLI uses its configured identity channel with no invented session argument (resolving `--session-id`, `MSTAR_EXECUTION_IDENTITY`, `DSH_SESSION_ID`, then `MSTAR_HOST_SESSION_ID`); omp uses managed host identity injection; dsh registers no native model-facing tools, so its MCP launcher rows opt into `--trust-caller-session-id` for caller-supplied `sessionId` while dsh shells use the CLI; a generic stdio MCP connection publishes a caller selector only under `--trust-caller-session-id` and otherwise refuses identity-dependent actions, naming the CLI route. An unpinned MCP root requires an explicit root selector and never treats the launch directory as a workspace.
 
 ### CLI and MCP discovery
 
@@ -66,7 +67,7 @@ CLI help, MCP tool discovery, `schema`, runtime skills and host adapters read th
 
 **CLI-First MCP opt-in.** Default installs expose 0 MCP tools: `init`/`setup` and the default host packages write no MCP launch configuration. `mstar init --with-mcp` / `mstar setup --with-mcp` (optional `--mcp-profile runtime|full`) opt in, and `mstar mcp` remains directly available.
 
-**Tool profiles.** The transport profile filters canonical command ids before any folded tool is built (`packages/commands/src/tool-profiles.ts`). The default `runtime` profile publishes the six core control-plane families — `status`, `run`, `planboard`, `verify`, `view` and `schema` — as exactly six folded tools: `mstar_status`, `mstar_run`, `mstar_planboard`, `mstar_verify`, `mstar_view` and `mstar_schema`. Every other MCP-published command id — `issue.*`, `issue-sync.*`, `milestone.*`, `worktree.*`, `roles.*`, `host.*`, `review.*`, `pr.*`, `audit.*`, `lint`, `doctor`, `harness.*`, and `artifact.*` — is published only under `mstar mcp --profile full`. CLI commands are unchanged on both profiles. An action hidden inside a family the runtime profile still publishes refuses by name as `<id>.profile-hidden`, with `mstar mcp --profile full` as its recovery.
+**Tool profiles.** The transport profile filters canonical command ids before any folded tool is built (`packages/commands/src/tool-profiles.ts`). The default `runtime` profile publishes the six core control-plane families — `status`, `run`, `planboard`, `verify`, `view` and `schema` — as exactly six folded tools: `mstar_status`, `mstar_run`, `mstar_planboard`, `mstar_verify`, `mstar_view` and `mstar_schema`. Every other MCP-published command id — `issue.*`, `issue-sync.*`, `milestone.*`, `worktree.*`, `roles.*`, `host.*`, `review.*`, `pr.*`, `audit.*`, `design-md.*`, `lint`, `doctor`, `harness.*`, and `artifact.*` — is published only under `mstar mcp --profile full`. CLI commands are unchanged on both profiles. A call naming an action the runtime profile does not publish refuses by name as `<id>.profile-hidden` (`hiddenActionRefusal` in `packages/cli/src/mcp/register.ts`), with `mstar mcp --profile full` as its recovery; every runtime-family action is currently in `RUNTIME_TOOL_PROFILE`.
 
 Store-level commands, `view.decide`, and `skill-draft.*` keep their ids in the CLI and are declared CLI-only in `packages/commands/src/cli-only.ts`, one explicit entry per command with no prefix rule. CLI-only commands are omitted from MCP tool publication on both profiles: no `mstar_store` or `mstar_skill_draft` tool exists, `view.decide` is omitted from `mstar_view`'s published `action` enum, and a transport that cannot carry one returns a named `<id>.cli-only` refusal naming the verbatim CLI command.
 
@@ -83,9 +84,9 @@ The `view` family projects `view.serve` (`effects: ["service"]`), `view.list` (`
 
 ### Recovery and navigation
 
-Every `ok` and `refused` envelope may carry top-level `next?: string[][]`, where each inner array is one complete, grammar-valid argv command derived from engine state. `packages/commands/src/families/navigation.ts` owns the shared builders (`statusRead`, `scopedNext`, `bindArgv`, `recoverArgv`) and `replacement-registration.ts` owns the successor-route builder, so a command removal and its emitted navigation move together.
+Every `ok` and `refused` envelope may carry top-level `next?: string[][]`, where each inner array is one complete, grammar-valid argv command derived from engine state. `packages/commands/src/families/navigation.ts` exports `withNavigation`, `SESSION_SELECTOR_VERBS`, `scopedArgv` and `scopedNext`; `wrapCommandNavigation` and `withClassifiedNavigation` in `packages/commands/src/navigation-coverage.ts` wrap envelopes with producer or classified navigation, and `packages/commands/src/refusal-recovery.ts` renders recovery registry argv and actions.
 
-A refusal names its cause and a supported recovery; recovery text is literal and proven runnable by the refusal-quality lint, not assembled at runtime. A discovery walkthrough stays within three calls, and every emitted recovery executes verbatim to `ok`. Plugin and CLI version skew produces a named refusal with an upgrade or CLI recovery instead of a stack error. The envelope contract, failure facts and the fixpoint rules are stated in [agent navigation](agent-navigation.md).
+A refusal names its cause and a supported recovery; recovery text is literal and checked against the live CLI grammar by the refusal-quality and refusal-recovery lints, not assembled at runtime. Plugin and CLI version skew produces a named refusal with an upgrade or CLI recovery instead of a stack error. The envelope contract, failure facts and the navigation rules are stated in [agent navigation](agent-navigation.md).
 
 ### Collaboration exclusion
 

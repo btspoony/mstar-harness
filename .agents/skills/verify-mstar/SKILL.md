@@ -1,7 +1,7 @@
 ---
 name: verify-mstar
 description: Hermetic local behavioral verification checklist and journey runner guide for mstar-harness.
-sync_commit: "dd96b8b68991e9855d7553332b47d58b1dcbd112"
+sync_commit: "df2acb7716f286fb6ae131c306e695099d9d4c15"
 kind: "verify"
 covered_paths:
   - "packages/cli/test/verify-mstar-hermetic.test.ts"

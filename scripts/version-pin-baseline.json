@@ -330,12 +330,6 @@
     "category": "range"
   },
   {
-    "file": "docs/knowledge/architecture-patterns/dsh-engine-status-slim.md",
-    "line": 23,
-    "claim": "v3.1.0",
-    "category": "resolved-patch"
-  },
-  {
     "file": "docs/knowledge/architecture-patterns/dsh-fallbacks-seeds-coexistence.md",
     "line": 22,
     "claim": "0.1.5",
@@ -418,24 +412,6 @@
     "line": 28,
     "claim": "v2.0.0",
     "category": "resolved-patch"
-  },
-  {
-    "file": "docs/knowledge/architecture-patterns/named-role-authoring.md",
-    "line": 28,
-    "claim": "v2.1.0",
-    "category": "resolved-patch"
-  },
-  {
-    "file": "docs/knowledge/best-practices/host-tool-call-revision-idempotency.md",
-    "line": 36,
-    "claim": "18.3.0",
-    "category": "resolved-patch"
-  },
-  {
-    "file": "docs/knowledge/best-practices/host-tool-call-revision-idempotency.md",
-    "line": 89,
-    "claim": "18.x",
-    "category": "cohort"
   },
   {
     "file": "docs/knowledge/conventions/skill-thinning-sink-convention.md",

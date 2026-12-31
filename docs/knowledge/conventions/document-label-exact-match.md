@@ -33,7 +33,7 @@ A parser that matched labels by prefix, substring or a loosened pattern would re
 
 ## Guidance
 
-**Declare the consulted label set once, as data, and skip every other label.** The parser keeps one constant of the labels the contract actually consults (`packages/engine/src/domains/workflow/plan-path.ts`, consumed by registration and the prepare amendment through `planDeclaredHeaders`):
+**Declare the consulted label set once, as data, and skip every other label.** The parser keeps one constant of the labels the contract actually consults (`packages/engine/src/domains/run/plan-path.ts`, consumed by registration and the prepare amendment through `planDeclaredHeaders`):
 
 ```ts
 const PLAN_CONSULTED_HEADERS: Record<string, true> = {
@@ -58,7 +58,7 @@ Supporting rules that make the set safe:
 
 ## Why This Matters
 
-A prefix-tolerant parser turns a *descriptive* line into an *authoritative* one, so the admission gate silently accepts documents it exists to reject — and it does so for exactly the documents written by people trying to be helpful (adding explanation next to a contract). The mistake is nearly invisible: the parser passes its positive fixture, the descriptive label is read as valid, and no test fails until someone omits the real declaration. Because the accepted value then flows into the row's `metadata.working_branch` (and, at completion, into `handoff.source_branch`), a prose value can be stored as an anchor that no ref can match, converting a clear admission refusal into a confusing downstream failure.
+A prefix-tolerant parser turns a *descriptive* line into an *authoritative* one, so the admission gate silently accepts documents it exists to reject — and it does so for exactly the documents written by people trying to be helpful (adding explanation next to a contract). The mistake is nearly invisible: the parser passes its positive fixture, the descriptive label is read as valid, and no test fails until someone omits the real declaration. Because the accepted value then flows into the row's metadata.working_branch (and, at completion, into handoff.source_branch), a prose value can be stored as an anchor that no ref can match, converting a clear admission refusal into a confusing downstream failure.
 
 ## When to Apply
 
@@ -79,4 +79,4 @@ Exact lookup in the consulted set: a plan carrying both labels records the value
 
 ## Source
 
-Iteration `iter-<plan-id>`, plan `<plan-id>` (P7 regression task), over the parser in `packages/engine/src/domains/workflow/plan-path.ts` with its amendment consumer in `packages/engine/src/domains/workflow/coordination.ts`. Evidence: the plan QC consolidated and the L4 QA report under `{SDD_DIR}/review/` for that plan, and the L2 review of the P7 fixture in the same bundle. Related: `architecture-patterns/guarded-self-amendment-bootstrap.md` (the writer whose admission this parser feeds), `workflow-patterns/scoped-plan-gate-pinning.md` (archived) (the Assignment header seal and the bare-`Working branch` rule).
+Iteration `iter-<plan-id>`, plan `<plan-id>` (P7 regression task), over the parser in `packages/engine/src/domains/run/plan-path.ts` and its now-deleted amendment consumer (historical path packages/engine/src/domains/workflow/coordination.ts, removed with the execution store). Evidence: the plan QC consolidated and the L4 QA report under `{SDD_DIR}/review/` for that plan, and the L2 review of the P7 fixture in the same bundle. Related: architecture-patterns/guarded-self-amendment-bootstrap.md (archived) (the writer whose admission this parser feeds), workflow-patterns/scoped-plan-gate-pinning.md (archived) (the Assignment header seal and the bare-`Working branch` rule).

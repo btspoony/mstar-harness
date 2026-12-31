@@ -36,7 +36,7 @@ Morning Star is a deterministic multi-agent delivery harness for supported AI co
 
 ## Install
 
-Install through each host's native plugin manager, or run `@mstar-harness/cli init` where CLI initialization applies. After host install, run `@mstar-harness/cli setup` for the repo-local readiness report and host-agnostic Git hooks in `.mstar/hooks`. Skills default to the `full` tier (all bundled skill directories, including the orchestration entries `orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`, and the `mstar-*` topic skills); opt into the smaller `core` tier explicitly (`--level core`, omp's `skillTier` plugin setting, or `MSTAR_SKILL_LEVEL=core` for opencode-v2), keeping hidden skills loadable by path. Default installs expose 0 MCP tools; opt in with `--with-mcp` (optional `--mcp-profile runtime|full`). See [`INSTALL.md`](INSTALL.md) for prerequisites, scopes, and full verification steps.
+Install through each host's native plugin manager, or run `@mstar-harness/cli init` where CLI initialization applies. After host install, run `@mstar-harness/cli setup` for the repo-local readiness report and host-agnostic Git hooks in `.mstar/hooks`. Skills default to the `full` tier (all bundled skill directories, including the orchestration entries `orche`, `pm`, `pm-iteration`, `mgr`, `mstar-harness-core`, and the `mstar-*` topic skills); opt into the smaller 15-skill `core` tier explicitly (`--level core`, omp's `skillTier` plugin setting, or `MSTAR_SKILL_LEVEL=core` for opencode-v2 or omp), keeping hidden skills loadable by path. The `core` tier holds six entry skills (`mstar-prepare`, `mstar-coding-behavior`, `mstar-verification`, `mstar-design-md`, `mstar-design-system`, and `drt`) plus nine companion skills. Default installs expose 0 MCP tools; opt in with `--with-mcp` (optional `--mcp-profile runtime|full`). See [`INSTALL.md`](INSTALL.md) for prerequisites, scopes, and full verification steps.
 
 | Host | MCP (opt-in) | Role Subagents | Runtime Hooks & Gates | Cross-Session `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
@@ -193,6 +193,18 @@ mstar-harness harness config --scope global --process-lang zh
 
 Read [`docs/commands.md#process-language-configuration-mstar-harness-config`](docs/commands.md#process-language-configuration-mstar-harness-config) for the precedence chain, `harness paths` output, and write safety rules.
 
+### Decision OS & project skills
+
+Four Git-tracked corpora hold durable project documents: knowledge (`{KNOWLEDGE_DIR}`), specs (`{SPECS_DIR}`), ADRs (`{ADR_DIR}`), and decisions (`{DECISIONS_DIR}` — principles, goals, autonomy tiers, and precedents, resolved from `.mstarc` `decisions_dir` or the `.agents/decisions/` → `docs/decisions/` candidate chain). Seed the static `project-decision` router and `{DECISIONS_DIR}` starters with `mstar harness init --decisions`, lint them with `mstar lint --type decisions` (`decisions.sync-commit-stale` and `repo-skills.sync-commit-stale` are non-blocking exit-`0` advisories; missing or invalid `sync_commit` still fails with exit `1`), and run read-only corpus health and close-call calibration checks with `mstar audit health` and `mstar audit decision-eval`. `mstar harness sync-agents --apply` refreshes the root `AGENTS.md` `mstar:repo-skills` index block, and `mstar design-md init-skill` seeds the read-only `design-system` project skill (`.agents/skills/design-system/SKILL.md`) and refreshes an existing marker block.
+
+```bash
+mstar-harness harness init --decisions     # seed project-decision router + {DECISIONS_DIR}
+mstar-harness audit health                 # read-only decision corpus health
+mstar-harness audit decision-eval --help   # init | lint | score calibration modes
+mstar-harness design-md init-skill         # seed .agents/skills/design-system/SKILL.md
+mstar-harness harness sync-agents --apply  # update AGENTS.md mstar:repo-skills block
+```
+
 ## Planning, Issues & Views
 
 Supporting tracking runs alongside `orche` and Goal/Checkpoints/Verification: top-level `mstar planboard show|add|done|prune` maintains `{HARNESS_DIR}/planboard.md` for short-term priority pointers (the first tier of the `planboard.md` / dated notes / `collaboration.db` memory architecture), and repository-scoped Issues support `local`, `mirror`, and `remote` modes alongside milestones. For GitHub or Linear sync, `mstar issue-sync pending|apply|ingest` runs host-mediated one-step sync for `local` and `mirror` checkouts, and `pending --bundle <bundle.tar.gz>` appends an optional Artifact Bundle pointer to the issue marker. Under `remote`, the bound provider is the authority and the local database is a read-only observation cache. Run `mstar-harness view serve` and open the printed URL on `127.0.0.1` for the workbench and read-only collaboration views (Issues and Milestones) ([`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)).
@@ -207,8 +219,8 @@ mstar-harness issue close --help            # options and payload fields for one
 mstar-harness schema --command issue.close  # the same contract as machine-readable JSON
 mstar-harness run --help                    # init, track, status, land, archive (file-native run ledgers)
 mstar-harness planboard --help              # show, add, done, prune ({HARNESS_DIR}/planboard.md)
-mstar-harness verify --help                 # verify, lock-tests, unlock-tests, bootstrap, doctor, journey
-mstar-harness lint --help                   # test-hygiene, locked-paths, arch-boundary (.mstarc rules)
+mstar-harness verify --help                 # init, packet, record, resolve-memo, status, lock-tests, unlock-tests, bootstrap, doctor, journey
+mstar-harness lint --help                   # --type <type> (code, markdown, adr, specs, knowledge, decisions, design-md, repo-skills, etc.) and diff checks
 mstar-harness harness report                # redacted issue report draft
 ```
 
@@ -235,7 +247,7 @@ jobs:
 
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) — components, storage layout, roles, skills, CLI, and MCP reference.
 - [`INSTALL.md`](INSTALL.md) — installation and verification across supported hosts, plus `harness report` usage.
-- [`docs/commands.md`](docs/commands.md) — direct commands (`amazing-*`, `codebase-*`) and skill entries (all bundled skills exposed by default; opt into `core` for `drt` and companion skills only).
+- [`docs/commands.md`](docs/commands.md) — direct commands (`amazing-*`, `codebase-*`) and skill entries (all bundled skills exposed by default; opt into `core` for the 15-skill tier of six entry skills and nine companions).
 - Portable artifact bundles (`mstar artifact pack|verify|unpack`), the read-only drift miner (`mstar audit drift`), and prompt-to-skill drafts (`mstar skill-draft generate|promote`) are documented in [`docs/commands.md`](docs/commands.md).
 - [`docs/reusable-lint-workflow.md`](docs/reusable-lint-workflow.md) — complete caller workflow, input table, check commands, and troubleshooting.
 - [`CONCEPTS.md`](CONCEPTS.md) — shared harness vocabulary across skills and documentation.

@@ -43,7 +43,7 @@ Shipped entry surfaces come in two forms: skill directories under `skills/` and 
    - routing-eval and skill-eval fixtures (mode-aware cases replace retired flags);
    - ADR and changelog fragment.
 6. **Scan for family spellings, not only full names.** Retire the family spelling (`\biteration-\*`) as well as the exact command names. Prose often refers to the vanished family generically, and a full-name grep misses those lines. Every surviving hit must be a historical record, a retirement/refusal statement, or installer legacy-cleanup code and tests.
-7. **Verify the guard scans the real path.** A moved corpus path can leave a stale root in a scanner allowlist. When relocating files, check that guard roots (for example `RETIRED_STAGE_ROOTS`) name the tracked path actually used (the moved `.agents/skills/` location versus the declared `.cursor/skills/...`), not only that the scan exists.
+7. **Verify the guard scans the real path.** A moved corpus path can leave a stale root in a scanner allowlist. When relocating files, check that guard roots (for example `RETIRED_STAGE_ROOTS`) name the tracked path actually used (the moved `.agents/skills/` location versus the declared .cursor/skills/...), not only that the scan exists.
 
 ## Why This Matters
 
@@ -56,7 +56,7 @@ A command-form lead entry silently disappears on hosts that do not load `command
 - Choosing whether a new surface belongs in `skills/` or `commands/`.
 - Sweeping for a retired entry name after a migration or path move.
 
-Related: `docs/adr/implemented/architecture/2026-12-15-pm-iteration-skill-entry.md` — the decision, alternatives and consequences for `pm` and `pm-iteration`; `skills/mstar-harness-core/references/entry-contract.md` and `entry-inventory.md` — the live naming rule and entry registry.
+Related: [2026-12-15-pm-iteration-skill-entry.md](../../adr/implemented/architecture/2026-12-15-pm-iteration-skill-entry.md) — the decision, alternatives and consequences for `pm` and `pm-iteration`; `skills/mstar-harness-core/references/entry-contract.md` and `skills/mstar-harness-core/references/entry-inventory.md` — the live naming rule and entry registry.
 
 ## Examples
 

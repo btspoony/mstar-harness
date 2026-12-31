@@ -26,7 +26,7 @@ Exposing CLI workflow commands over MCP invites two wrong designs: (a) requiring
 ## Decision (compass D19, validated by M3 + H2–H4)
 
 - The MCP surface is host/agent-neutral. `host` is an explicit, validated context selector checked against existing supported-host definitions — it is context, never a role.
-- `sessionId` is the main conversation session, supplied by the invocation context at runtime (`InvocationContext.sessionId`). CLI operator `--session-id` flags are CLI-syntax metadata mapped into that context — never model-visible schema fields.
+- `sessionId` is the main conversation session, supplied by the invocation context at runtime (InvocationContext.sessionId). CLI operator `--session-id` flags are CLI-syntax metadata mapped into that context — never model-visible schema fields.
 - Workflow ownership, path scope, state transitions and CAS checks live in shared handlers; a model-supplied role/session/authority field cannot mint a coordinator or bypass them. Child-agent scheduling is internal orchestration, not a public identity hierarchy.
 
 ## Implementation shape
@@ -39,13 +39,13 @@ iter-<plan-id>: M3 invocation tests (wrong-session refusals carry shared-handler
 
 ## Amendment — identity as a declared per-call input (2026-09-30)
 
-Issue owner ruling (2026-09-30), recorded via plan 004-mcp-session-identity-per-request (rev 2, GitHub #327): identity-consuming commands (e.g. `session.recover`) declare `sessionId` as an explicit per-call tool argument mirroring the CLI `--session-id` flag — CLI↔MCP parity per U2. Threat model: a local, single-operator tool; the "never model-visible schema fields" clause in the decision above is consciously superseded for these commands, and the environment read no longer sources MCP identity. Unchanged: ownership/CAS wrong-session refusals, the recover family's attestation + expect-token gates, safe-path-component validation, and coordinator bootstrap staying host-tool-only (AC-R5's coordinator-minting prohibitions remain satisfied structurally).
+Issue owner ruling (2026-09-30), recorded via plan 004-mcp-session-identity-per-request (rev 2, GitHub #327): identity-consuming commands (e.g. session.recover) declare `sessionId` as an explicit per-call tool argument mirroring the CLI `--session-id` flag — CLI↔MCP parity per U2. Threat model: a local, single-operator tool; the "never model-visible schema fields" clause in the decision above is consciously superseded for these commands, and the environment read no longer sources MCP identity. Unchanged: ownership/CAS wrong-session refusals, the recover family's attestation + expect-token gates, safe-path-component validation, and coordinator bootstrap staying host-tool-only (AC-R5's coordinator-minting prohibitions remain satisfied structurally).
 
 ## Amendment — the ENV identity axis is acceptable exactly where a token CAS authorizes the write (2026-10-03)
 
 Recorded via plan <plan-id> (GitHub #373). The CLI collects session identity once, with source attribution (`sessionIdSource: "flag" | "env"`; `MSTAR_HOST_SESSION_ID` is the env axis, produced host-side — omp's coordinator extension injects it per bash call; empty/whitespace counts as unset). Policy is branch-local, not adapter-global:
 
-- **Token-CAS-authorized writes accept env-sourced identity** — all ACTIVE execution forms (`workflow.register`/`workflow.evidence`/`iteration.register` active routes, `plan bind --workflow`): the full execution token is the authorization; the sessionId is attribution. This is what makes the MCP/CLI 1:1 tuple hold with the sessionId input axis as the only difference (CLI = flag/env, MCP = host per-call param).
+- **Token-CAS-authorized writes accept env-sourced identity** — all ACTIVE execution forms (`workflow.register`/`workflow.evidence`/iteration.register active routes, `plan bind --workflow`): the full execution token is the authorization; the sessionId is attribution. This is what makes the MCP/CLI 1:1 tuple hold with the sessionId input axis as the only difference (CLI = flag/env, MCP = host per-call param).
 - **MCP stdio keeps ignoring the environment** for its resolver (anti-spoof); per-call params are caller-supplied by definition and are never stamped "env".
 - Refusal UX follows the same honesty rule as the rest of the contract: name each missing field, state the per-route recovery (CLI flag/env, MCP host per-call), and explain the session.run child's minted identity.
 

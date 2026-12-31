@@ -13,9 +13,9 @@ tags:
   - path-resolution
   - workspace-marker
 related_components:
-  - packages/commands/src/host-health/paths.ts (resolveCliPath, declaresWorkspaces)
-  - packages/cli/src/utils.ts (re-export)
-  - package.json (cli:dev wrapper)
+  - packages/commands/src/host-health/paths.ts
+  - packages/cli/src/utils.ts
+  - package.json
 applies_when:
   - Resolving user-supplied relative paths in repo tooling that runs under bun (bun run, bun run --cwd)
   - Designing env-var precedence chains (MSTAR_CLI_PROJECT_ROOT / INIT_CWD / PWD) in any CLI
@@ -29,7 +29,7 @@ applies_when:
 Plan 002's architect-pass contract resolved CLI relative args via an env chain (`MSTAR_CLI_PROJECT_ROOT` → `INIT_CWD` → `PWD` → engine walk-up) — modeled on npm conventions. The implementer's empirical probe (instrumented CLI + env dump, bun 1.2.17) disproved the middle of the chain:
 
 - **bun never sets `INIT_CWD`** (an npm-run-script convention; absent under `bun run`).
-- **`bun run --cwd <pkg>` rewrites `PWD`** to the package dir — so from `packages/cli`, `PWD`-anchored resolution looks for a `skills/...` directory inside that package and fails, exactly like bare `path.resolve`.
+- **`bun run --cwd <pkg>` rewrites `PWD`** to the package dir — so from `packages/cli`, `PWD`-anchored resolution looks for a skills/... directory inside that package and fails, exactly like bare `path.resolve`.
 
 Net: an env-chain resolver cannot distinguish root-wrapper invocation from nested-package invocation under bun; the plan's proof (b) was unsatisfiable as written. PM amendment superseded the contract before implementation.
 
@@ -44,15 +44,15 @@ Net: an env-chain resolver cannot distinguish root-wrapper invocation from neste
 
 ## Why This Matters
 
-Documented relative-path commands ("`mstar skill lint skills/mstar-audit`") must work from the directories maintainers actually occupy (`packages/cli` via `cli:dev`). Env-chain designs ported from npm silently break under bun and fail exactly at the proof-invocation level — the wrapper works (it exports the env var), masking the broken nested case until someone runs the non-wrapper form.
+Documented relative-path commands ("mstar skill lint skills/mstar-audit") must work from the directories maintainers actually occupy (`packages/cli` via `cli:dev`). Env-chain designs ported from npm silently break under bun and fail exactly at the proof-invocation level — the wrapper works (it exports the env var), masking the broken nested case until someone runs the non-wrapper form.
 
 ## When to Apply
 
 - Any repo tooling (CLI, scripts) that resolves user paths under bun workspaces.
 - Reviewing env-precedence contracts: empirically probe each env var under the actual runner before locking the chain (the plan's contract was locked from npm prior art and failed at implementation).
-- Related bun quirk (different mechanism): `tooling-decisions/bun-bundle-ascii-literals.md` — same runtime, bundle-literal decoding instead of env semantics.
+- Related bun quirk (different mechanism): `docs/knowledge/tooling-decisions/bun-bundle-ascii-literals.md` — same runtime, bundle-literal decoding instead of env semantics.
 
 ## Examples
 
 - `packages/commands/src/host-health/paths.ts` `resolveCliPath` + `declaresWorkspaces` (re-exported unchanged through `packages/cli/src/utils.ts`) — 4-tier contract, string-form workspaces regression test (`packages/cli/test/utils.test.ts` "string-form workspaces walk-up").
-- Proof pair from plan 002 Done criteria: `bun run cli:dev skill lint skills/mstar-audit` (wrapper env) **and** `bun run --cwd packages/cli dev skill lint skills/mstar-audit` (scrubbed env, walk-up) both find SKILL.md.
+- Proof pair from plan 002 Done criteria: bun run cli:dev skill lint skills/mstar-audit (wrapper env) **and** bun run --cwd packages/cli dev skill lint skills/mstar-audit (scrubbed env, walk-up) both find SKILL.md.

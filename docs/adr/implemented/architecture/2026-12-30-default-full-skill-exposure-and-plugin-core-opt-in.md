@@ -2,6 +2,7 @@
 
 Status: implemented — native plugin installs expose all bundled skills by default; the `core` tier is an explicit opt-in native setting instead of an init-time directory split.
 Date: 2026-12-30
+Supersedes: docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md (default skill-tier policy only; its CLI-First 0-MCP default and pure-method core boundary stand)
 Scope: `packages/omp/**`, `packages/opencode-v2/**`, `packages/engine/src/kernel/host.ts`, `packages/commands/src/host-health/omp.ts`, `packages/cli/src/{index.ts,setup/skill-tiers.ts,setup/index.ts,adapters/*.ts}`, host skill packaging and `mstar init`/`mstar setup` skill-level surfaces.
 
 ## Problem
@@ -29,3 +30,7 @@ The 2026-12-29 pure-method `core` tier made `core` the default and split every p
 - `mstar setup`/`init` defaults and JSON reports now report `full`; `--level core` is the explicit opt-in on every host, with a host note where no native tier surface exists.
 - omp `core` keeps hidden skills loadable through `/skill:<name>` and `skill://<name>`, and `session_switch` back to `full` calls `ctx.unhideSkill` for previously hidden skills. A skill added by a later plugin reload while `core` is active is hidden on the next `session_start`/`session_switch`.
 - Risk: an operator upgrading from a `core`-default install sees more skills in the system prompt until they opt into `core` via `omp plugin config set @mstar-harness/omp skillTier core` or `MSTAR_SKILL_LEVEL=core`; the changelog fragment records the default change and the recovery.
+
+## Addendum (2026-12-31)
+
+This record supersedes only the default skill-exposure policy of [Pure method core skill tier and CLI-First with explicit MCP opt-in](2026-12-29-core-pure-method-and-cli-first.md); the link is recorded in the `Supersedes:` header. The 15-skill `core` membership (six `CORE_ENTRY_SKILLS` including `mstar-design-md` and `mstar-design-system`, plus nine `COMPANION_SKILLS` in `packages/engine/src/kernel/host.ts`) and the six-tool `runtime` MCP profile (`mstar_status`, `mstar_run`, `mstar_planboard`, `mstar_verify`, `mstar_view`, `mstar_schema` in `packages/commands/src/tool-profiles.ts`) are the current inventories when `core` is opted into or `--mcp-profile runtime` is selected.

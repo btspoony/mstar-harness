@@ -1,6 +1,8 @@
 # ADR: Standalone development completion is a distinct delivery route
 
 Status: implemented — a single-row development plan completes from its own delivery anchors; an iteration still proves an integration merge.
+Archived: 2026-12-31 — superseded by the retirement of execution-store completion for file-native runs
+Superseded-by: docs/adr/implemented/architecture/2026-12-29-retire-execution-store-for-file-native-runs.md
 
 Date: 2026-09-17
 

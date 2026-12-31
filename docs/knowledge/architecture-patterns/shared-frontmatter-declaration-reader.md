@@ -31,7 +31,7 @@ A shared reader replaces all three. The design decisions that matter are not the
 
 5. **First complete closing fence wins.** The closing `---` must be a complete line. A regular expression with an optional inner group can backtrack past an empty header and consume a later horizontal rule, swallowing the body. Scan lines instead of relying on greedy/lazy alternation, and treat a lone `\r` at end of input as content, not as a fence terminator.
 
-6. **Own data properties at every hop.** Assign parsed keys through a `setOwn` helper (or `Object.defineProperty`) at the reader level and at every adapter that copies keys into a new object. `__proto__` is a valid bare key; plain assignment either drops it or rewrites the prototype.
+6. **Own data properties at every hop.** Assign parsed keys through a `setOwn` helper (or Object.defineProperty) at the reader level and at every adapter that copies keys into a new object. `__proto__` is a valid bare key; plain assignment either drops it or rewrites the prototype.
 
 7. **Refusals must be actionable.** Each rejection names the source, the line, the offending text, and the accepted correction ("quote a literal value", "align the item with the first item of its list"). A generic "unsupported line" leaves the operator with no repair; a host loader must also pass the file path it already knows instead of a constant label.
 

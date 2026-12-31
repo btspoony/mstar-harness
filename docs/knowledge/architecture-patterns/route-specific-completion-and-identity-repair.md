@@ -1,5 +1,5 @@
 ---
-module: packages/engine/src/domains/workflow/coordination.ts + packages/engine/src/domains/workflow/workflow.ts + the plan-workflow lifecycle contract
+module: historical retired workflow coordination modules (formerly packages/engine/src/domains/workflow/coordination.ts and workflow.ts, deleted in v7.0); surviving delivery branch helper in packages/engine/src/kernel/contracts.ts
 date: 2026-09-17
 problem_type: architecture_pattern
 category: architecture-patterns
@@ -22,7 +22,7 @@ tags:
 
 ## Context
 
-A plan-level lifecycle contract declared two kinds of workflow: an **iteration** whose child rows are integrated onto a dedicated branch, and a **standalone development plan** that delivers its own PR with no integration stage. The engine implemented the iteration route faithfully and reused its completion writer for both. Standalone registration wrote only `branch.source` / `branch.target`, while the sole row-`Done` writer hard-required `branch.integration` + `integration_worktree_path`. The result was a deadlock with no repair hatch: a standalone plan whose PR was already merged could not reach `Done`, so the workflow could never close, and when a sibling change later refused to record delivery evidence before a row was `Done`, the route became blocked mid-flight rather than only at close.
+A plan-level lifecycle contract declared two kinds of workflow: an **iteration** whose child rows are integrated onto a dedicated branch, and a **standalone development plan** that delivers its own PR with no integration stage. The engine implemented the iteration route faithfully and reused its completion writer for both. Standalone registration wrote only branch.source / branch.target, while the sole row-`Done` writer hard-required branch.integration + `integration_worktree_path`. The result was a deadlock with no repair hatch: a standalone plan whose PR was already merged could not reach `Done`, so the workflow could never close, and when a sibling change later refused to record delivery evidence before a row was `Done`, the route became blocked mid-flight rather than only at close.
 
 Two facts made the repair instructive rather than mechanical. First, the obvious fix — accept an optional anchor — would have silently weakened the iteration route, whose entire guarantee is that a merged row sits on an integrated branch. Second, once the completion path existed, the historical snapshots still could not close: they had registered `branch.source = main` while their accepted handoffs named feature branches, and the close-time evidence check requires the recorded PR head to equal the recorded source branch. Git truth existed; the snapshot's identity was simply wrong.
 
@@ -50,7 +50,7 @@ Do not add a repair verb when the state can be re-derived or the workflow can si
 
 ## Examples
 
-- The deadlock: `registerPlanWorkflow` wrote `branch.source` + `branch.target`; the only row-`Done` writer required `branch.integration` + `integration_worktree_path`, refusing with `coordination.integration-unresolved`.
+- The deadlock: `registerPlanWorkflow` wrote branch.source + branch.target; the only row-`Done` writer required branch.integration + `integration_worktree_path`, refusing with `coordination.integration-unresolved`.
 - The surviving regression: after the split, the iteration route still refuses a workflow without those two anchors, asserted through the public writer rather than a private predicate.
-- The repair's delta, asserted as bytes: `branch.source`, the row coordination revision and the snapshot timestamp changed; delivery evidence, statuses, leases, target and handoff pins identical.
+- The repair's delta, asserted as bytes: branch.source, the row coordination revision and the snapshot timestamp changed; delivery evidence, statuses, leases, target and handoff pins identical.
 - The verification trap, observed: workspace-built CLI `OK` versus published CLI `FAIL` on the same two snapshots.

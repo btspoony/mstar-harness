@@ -25,7 +25,7 @@ The repository contains the Morning Star runtime skills, workflow engine, CLI, c
 - Reuse the assigned worktree when continuing a task. For new maintenance work without an assigned branch, create a worktree from `main` using the host's branch naming convention. Keep commits scoped to one concern.
 - Remove a worktree and prune its metadata after merge only when it contains no unmerged or uncommitted work that must be retained.
 - Use `.tmp/` for disposable probes and logs; clean up your own scratch files when no longer needed. Keep resumable work until its task is complete.
-- Keep local plans, status, reports, and knowledge under the gitignored `.mstar/` harness root. Runtime path conventions belong in [mstar-conventions](skills/mstar-conventions/SKILL.md).
+- Keep local plans, notes, and reports under the gitignored `.mstar/` harness root. Tracked knowledge lives in the declared `{KNOWLEDGE_DIR}` corpus (`docs/knowledge/` in this repository). Runtime path conventions belong in [mstar-conventions](skills/mstar-conventions/SKILL.md).
 - Run this repository's CLI from its own build, not from a global install: `bun run --cwd packages/cli build`, then invoke `packages/cli/dist/mstar-harness.js` (see `packages/cli/AGENTS.md`). A globally installed `mstar`/`mstar-harness` is the released package for other projects; linking this checkout globally makes other projects run unreleased code, and invoking the global copy here runs a released CLI against unreleased engine behavior.
 - Tracked code and docs must not depend on local harness artifacts or disclose their provenance (real plan/iteration IDs, QC finding IDs, local merge SHAs, or acceptance labels). Describe the behavior; use synthetic IDs in fixtures and `{HARNESS_DIR}` or a `.mstarc` declaration for layout examples. This section documents the local layout and is the exception to that path-reference restriction.
 
@@ -51,11 +51,12 @@ A merge that landed without authorization is fixed forward in a follow-up PR —
 | Commands and host behavior | `commands/` (entries), `packages/commands/` (implementations), `skills/mstar-host/` |
 | Workflow engine | `packages/engine/` |
 | CLI and install/link adapters | `packages/cli/`; follow its local `AGENTS.md` |
-| Host plugins | `packages/opencode-v2/`, `packages/dsh/`, `packages/omp/`; follow their local `AGENTS.md` files |
+| Host plugins | `packages/opencode-v2/`, `packages/dsh/`, `packages/omp/`; `packages/dsh/AGENTS.md` is package maintenance guidance, while `packages/opencode-v2/AGENTS.md` is a runtime host entry prompt; `packages/omp/` has no `AGENTS.md` |
 | UI and design system | `design-system/`; the design is `design-system/prototype.html`, the `--ms-*` tokens live in `design-system/tokens.css`, and root `DESIGN.md` summarizes it |
 | Host hooks and rules | `hooks/` (runtime hooks), `rules/` (Cursor entry rules) |
 | Plugin metadata | Host plugin/marketplace manifests; release surfaces are listed in `scripts/release-surfaces.ts` |
 | Decision rationale that outlives the plan | `docs/adr/`; the contract is `skills/mstar-doc-corpus/references/adr.md`, while [its README](docs/adr/README.md) holds this repo's tree and gate |
+| Normative project decisions (principles, goals, autonomy, precedents) | `docs/decisions/` (declared by `decisions_dir` in `.mstarc`); the contract is `skills/mstar-doc-corpus/references/decisions.md` |
 
 Edit canonical sources, never the generated `harness-skills/` or `harness-agents/` mirrors that host packages emit through `bundle-assets` (they are gitignored build products and edits there are lost on regeneration); installed plugins resolve bundled assets from their package, not the consumer's working directory. OpenCode's primary `orchestrator` shell lives in `packages/opencode-v2/agents/`; shared `agents/` contains subagent shells, and the `pm`, `pm-iteration`, `mgr` and `drt` entries use `Build` + `/skill:<name>`.
 

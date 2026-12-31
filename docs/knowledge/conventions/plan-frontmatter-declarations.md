@@ -1,50 +1,79 @@
 ---
-module: plan documents and their consumers (engine, lint, commands)
+module: plan documents and their frontmatter readers (engine run, kernel plan-quality, lint)
 date: 2026-11-26
-last_updated: 2026-12-12
+last_updated: 2026-12-31
 problem_type: convention
 category: conventions
 severity: medium
 applies_when:
-  - "a plan document declares plan_id, execution, branches, delivery kind or status"
+  - "a plan document declares plan_id, main_worktree_branch, working_branch, Goal Contract or prototype revisions"
   - "migrating plan fixtures or a template from body labels to front matter"
   - "a consumer compares a plan declaration with a CLI argument or a Git ref"
 tags:
   - frontmatter
   - plan
-  - registration
-  - residency
+  - plan-path
+  - goal-contract
   - fixtures
+related_components:
+  - packages/engine/src/domains/run/plan-path.ts
+  - packages/engine/src/kernel/plan-quality.ts
+  - packages/engine/src/kernel/document-frontmatter.ts
+  - packages/engine/src/domains/run/verification.ts
+sync_commit: df2acb7716f286fb6ae131c306e695099d9d4c15
+affected_paths:
+  - packages/engine/src/domains/run/plan-path.ts
+  - packages/engine/src/kernel/plan-quality.ts
+  - packages/engine/src/kernel/document-frontmatter.ts
+  - packages/engine/src/domains/run/verification.ts
+  - packages/engine/src/domains/run/dispatch.ts
 ---
 
-# Plan declarations live only in front matter
+# Plan declarations live in front matter and visible contract sections
 
 ## Context
 
-A plan's machine-read fields used to be body labels (`**plan_id:**`, `**Main worktree branch**:`), matched with a tolerant scanner that accepted two colon spellings and skipped fenced examples. The label scanner is gone: the plan header reader takes the front matter map, and the plan schema validates it. Everything that migrates a plan or a fixture meets three recurring questions.
+Machine-read plan fields are declared in YAML front matter, never as body labels (`**plan_id:**` prose). Two live consumers anchor this convention at `df2acb771`: `packages/engine/src/domains/run/plan-path.ts` (plan pointer + identity resolution via `planDeclaredHeaders` / `planDeclaredHeadersFromContent`) and `packages/engine/src/kernel/plan-quality.ts` (Goal Contract, criterion trace and evidence baselines, also consumed by report lint in `packages/engine/src/domains/lint/lint.ts` and verification manifest logic in `packages/engine/src/domains/run/verification.ts`). The execution-store `plan run` / `workflow.register` machinery that older versions of this note referenced is retired; points 6 and 9 below replace those retired examples with the current pointer-identity and verification-baseline contracts.
 
 ## Guidance
 
-1. **One source, no fallback.** A plan without front matter refuses; a body label is never a declaration. Keep a body-label fixture only when it asserts the refusal. When a template or guide still shows a body label, change it in the same change — a reader that ignores it makes the guide worse than silent.
+1. **Declarations live in the front-matter fence; identity resolution requires an explicit `plan_id`.** `planDeclaredHeadersFromContent` parses only the front-matter fence through `extractFrontmatterAndBody` and `parseDocumentFrontmatterEntries` — a body `plan_id` label is never consulted. `resolveRegisteredPlanFile` (`packages/engine/src/domains/run/plan-path.ts`) goes further: a canonical target file that declares no `plan_id` refuses (`plan-path.identity-mismatch` with details naming `plan_id`), and a declared `plan_id` that differs from the requested pointer's `planId` refuses with `plan-path.identity-mismatch` naming both `plan_id` (expected) and `actual` (declared). An unterminated opening `---` fence or a UTF-8 BOM / leading blank lines before the fence are also refused as invalid declarations, not treated as "no front matter".
 
-2. **Read the raw lexeme, not the typed value.** The parser types `true`, numbers and `null`, but a branch or an id is text. `main_worktree_branch: 5.0` must reach Git as `5.0`; the typed value is `5`. Read the entry's `rawText`, strip at most one quoted pair, and never `String(value)`.
+2. **Read the raw lexeme (`rawText`), never the typed scalar.** The parser types numbers, booleans and `null`, but a branch or plan id is text. `main_worktree_branch: 5.0` must reach Git as `5.0`; `entry.rawText` preserves that spelling (stripping at most one surrounding pair of matching quotes). Never `String(entry.value)`. Consumers in `packages/engine/src/domains/run/dispatch.ts` rely on this exact rule.
 
-3. **Decide by entry kind before the lexeme.** A bare `key:` and a key with a map/list child both parse; only the kind and the child presence distinguish them. `key:` alone is absent, a key with children is an invalid declaration, and an explicit `[]` or `{}` is invalid too. Folding an invalid shape into "absent" silently re-points residency at the snapshot branch.
+3. **Decide by entry kind before the lexeme.** In `planDeclaredHeadersFromContent`, a `scalar` entry with `rawText` equal to `""`, `"null"` or `"~"` means absent. A non-scalar entry (map or list) is absent **only** when it is a bare `key:` with an empty tentative container (`rawText === ""` and empty object/array). A present but non-scalar declaration — a populated map/list or an explicit `[]` / `{}` — throws `plan-path.identity-mismatch` with `key`, `kind` and `line`.
 
-4. **Fallback only for absence.** A missing key, an empty scalar, `null` or `~` means "not recorded" and may fall back to the recorded workflow anchor. A present but malformed declaration is a refusal with the file and line; a fallback there would admit a branch the declaration never named.
+4. **Fallback only for absence, never for malformed shapes.** Missing keys and empty/`null`/`~` scalars simply omit that label from the returned `Map` so callers can apply their recorded fallback. Folding a list, nested map or explicit `[]` into "absent" would silently re-point branch resolution to a fallback branch.
 
-5. **Migrate fixtures through one per-package renderer.** Twenty-odd copies of the same seven-field string drift the first time a field is added. Put the renderer in the package's test-support location, import it from every migrated test, and keep a local literal only for a deliberately malformed input or an exact diagnostic line.
+5. **Only three plan headers are consulted by the plan-path reader.** `PLAN_CONSULTED_KEYS` maps `plan_id`, `main_worktree_branch` and `working_branch` (exposed under lowercased labels `plan_id`, `main worktree branch`, `working branch`). Other front-matter keys are left to their own readers (for example `planEvidenceBaselines` and Goal Contract checks) rather than every consumer running its own ad-hoc regex over the file. Duplicate keys or malformed front-matter lines surface as `DocumentFrontmatterError`; `resolveRegisteredPlanFile` rethrows `DocumentFrontmatterError` unchanged to keep its `file:line` diagnostic, while `PlanPathError` instances are re-emitted with the pointer context attached. Migrate fixtures through one shared renderer per package instead of hand-copied string literals.
 
-6. **The registration comparison is the resolver's job.** Public `plan run` derives the plan id, title and pointer from the selected document and accepts no caller title, so no supplied-title comparison can refuse it. Its internal `plan.run.register` producer does carry a required title: when the selected document has a first level-1 heading, that heading is the only title authority compared with the request (the refusal code remains `workflow.register.title-constraint`). A front-matter `title` does not participate, and a document without an H1 states no title to contradict.
-7. **Goal Contract declarations are text.** `goal_contract_revision` and `goal_contract_confirmed_revision` are nonblank strings compared verbatim; numeric-looking, boolean-like or whitespace-bearing ids must be quoted so the reader decodes the same text. The stale-recovery suggestion uses the reader's scalar-quoting helper and round-trips through the real parser.
-8. **The contract is one visible section with six parts.** `## Goal Contract` carries Goal, Target users, Expected behavior change, Non-goals, Success signals and Assumptions exactly once. Fenced, commented and four-space indented copies do not count; optional Markdown closing markers do not change heading identity. The first five parts require owner confirmation and revision renewal when changed; Assumptions carries author inferences and may change without renewed confirmation.
-9. **Registration replay retains its original intent.** A new registration stores the canonical request beside its receipt. A retry after document deletion compares the caller, workflow kind, selected compass spelling, anchors, policy and row facts through that retained intent, not mutable live workflow anchors or rows. A bare compass selector still selects its own iteration id; only an explicit path may use the receipt-bound workflow. Missing rows use retained facts, while every readable sibling remains part of the comparison.
-10. **Admission, brief and resume share one visible task trace.** `planTaskTrace` owns task heading recognition, block boundaries and `Satisfies:` ids. A task number must be unique so every admitted task has one brief and one resume unit. Criterion tables require six actual cells and a width-matching delimiter on the source row; trailing content or an escaped pipe cannot fabricate a column.
-11. **Prototype confirmation is a design baseline, not merge authorization.** `visual` plans, and every plan that declares a `prototype_revision` under any surface, owe an owner-confirmed prototype revision independently of the Goal Contract; `behavioral` plans need none unless they declare one. Each scenario records criterion, contract revision, prototype revision, separate results and a local artifact. `missing` is a result, never a revision name. A stale prototype invalidates only the comparison: update the record to the declared baseline with both results `missing`, or recapture and re-judge.
-12. **A named plan must be able to perform the comparison it requests.** Only a `visual` + `final` plan supplied with `--plan` owes final Scenario validation: report lint then rejects a concrete scenario prototype revision when the plan declares no `prototype_revision` or declares one the owner has not confirmed. `behavioral`, `none`, and non-final visual cadences (`sync-checkpoint`, `async-sidecar`) use their own evidence contract, so incidental Scenario prose stays prose, and lint without `--plan` remains a structural check. Explicit empty renderer values are preserved so the admission gate, not a truthy fixture default, decides validity.
+6. **Pointer and identity comparison belong to the plan-path resolver, not caller-supplied titles.** `resolveRegisteredPlanFile` settles pointer spelling before identity: `planId` must be a single safe path component (`assertSafePathComponent`), `file` must be a non-empty string already in normalized form (`normalize(file) === file`, refusing a parent-traversing path spelling spellings even when they land on the target), relative pointers resolve only against canonical `harnessRoot` and must not traverse out of it, and the canonical target must equal `join(planDir, planId + ".md")` where `planDir` is canonicalized `resolvePlanDir(harnessRoot)` (so `.mstarc` plan-dir overrides and external plan roots work). Only then does it read the file and compare front-matter `plan_id` against `planId`. Body H1 titles and caller-supplied title strings are not part of this identity proof.
+
+7. **Goal Contract revision declarations are compared as text and confirmed by owner.** `goalContractRevisionViolations` in `packages/engine/src/kernel/plan-quality.ts` reads `goal_contract_revision` and `goal_contract_confirmed_revision` via `parseDocumentFrontmatter` and refuses non-string coerced matches (only `typeof value === "string"` counts). When declared is nonblank and differs from confirmed, lint emits `lint.plan.goal-contract.stale` with a recovery built by `quoteFrontmatterScalar` — renewal sets `goal_contract_confirmed_revision` to the declared revision and updates `goal_contract_confirmed_at`. Because numeric-looking or boolean-like revision ids must round-trip as strings, quote them in front matter.
+
+8. **The Goal Contract is one visible section with six named parts.** Inside `planQualityBar` (which runs the contract checks only when the document has a front-matter fence), `goalContractSectionViolations` checks visible body lines (fenced, commented and non-visible copies are filtered by the shared `visibleBodyLines` scanner) for exactly one level-2 `## Goal Contract` section carrying exactly `### Goal`, `### Target users`, `### Expected behavior change`, `### Non-goals`, `### Success signals` and `### Assumptions` (`GOAL_CONTRACT_PARTS`), each once and non-empty:
+   - missing section → `lint.plan.goal-contract.missing`; second section → `lint.plan.goal-contract.duplicate`;
+   - unexpected or duplicate `###` part heading → `lint.plan.goal-contract.heading` / `lint.plan.goal-contract.duplicate`;
+   - missing or empty part → `lint.plan.goal-contract.part`.
+   Nested headings inside a part do not fill it; only non-empty non-heading prose does. The first five parts are owner-confirmed (editing them advances `goal_contract_revision` and requires re-confirmation); Assumptions records author inferences.
+
+9. **Prototype and Goal Contract baselines come from one front-matter reader, and verification refuses silent baseline regression.** `planEvidenceBaselines(planText)` reads `goal_contract_revision`, `prototype_revision`, confirmation state and declared `verification_surface` / `verification_cadence` from front matter (returning `null` when front matter is unreadable so callers know no baseline exists to compare). `packages/engine/src/domains/run/verification.ts` compares requested `goalContractRevision` / `prototypeRevision` against recorded manifest baselines and refuses regressions (`Goal Contract revision regression refused`, `Requested prototypeRevision conflicts with recorded baseline`) unless an explicit forward/existing update option is granted. Revisions are strings — never coerce them to numbers before comparing.
+
+10. **Admission, brief and trace checks share `planTaskTrace` over visible lines.** `planTaskTrace` (`packages/engine/src/kernel/plan-quality.ts`) strips front matter first, scans `visible` lines (not fenced/commented text) for task headings via `TRACE_TASK_HEADING_RE`, ends each task block at the next task heading at any level (a nested heading inside a task opens no new task), and reads at most the first visible `Satisfies:` line (`TRACE_SATISFIES_RE`) splitting on commas into trimmed non-empty criterion ids. Criterion trace validation (`goalTraceViolations`, also called by `planQualityBar` when `goalContractSectionViolations`/`declaredGoalIdsFromLines` see a contract) requires a six-column `## Acceptance Criteria` table (`TRACE_COLUMN_LIST`), unique criterion ids, enumerated goal references (`declaredGoalIdsFromLines`), every enumerated `G<N>` goal served by at least one criterion row, and every task naming only declared criteria. Never hand-parse task headings or `Satisfies:` lines with a second regex in a brief builder.
+
+11. **Prototype confirmation is a baseline fact, independent of Goal Contract revision equality.** In `planEvidenceBaselines`, `prototypeRevision` and `prototypeConfirmed` come from `prototype_revision` and `prototype_confirmation` (`prototype_confirmation === "owner-confirmed"`) rather than being inferred from `goal_contract_confirmed_revision`. Criterion evidence rows of type screenshot/video require a visual `verification_surface` and a declared `prototype_revision` (reported as `lint.plan.prototype.criterion` violations when missing or mismatched); nonvisual criteria record N/A in the prototype revision column. A `missing` capture result is an outcome, never a valid prototype revision name.
+
+12. **Surface and cadence scope final scenario validation — lint without a plan stays structural.** Report lint in `packages/engine/src/domains/lint/lint.ts` compares concrete scenario prototype revisions against the plan's declared `prototype_revision` and `planEvidenceBaselines`: `visual` + `final` plans owe confirmed prototype evidence, whereas `behavioral` or non-final cadence plans use their own evidence contract. Explicit empty or malformed renderer values are preserved to the gate rather than papered over by truthy fixture defaults; lint invoked without a plan checks structure only and does not invent a baseline to compare against.
 
 ## Consequences
 
-- A plan has one declaration form and one reader; a consumer cannot disagree with another.
-- Fixtures are cheap to update and a field rename is one edit per package.
-- The cost is that the parser's type coercion is no longer a convenience: every consumer that needs text must ask for the raw lexeme.
+- Plan identity, branch and Goal Contract declarations each have one authoritative reader; a consumer that reads body labels or typed YAML scalars disagrees with the resolver.
+- Invalid shapes refuse loudly with file and line (`PlanPathError` or `DocumentFrontmatterError`), while true absence flows through documented fallback paths only.
+- Fixtures must quote revision/branch strings that look numeric (`5.0`) and put `plan_id` inside the front-matter fence at line 1 (no BOM, no leading blank lines).
+
+## References
+
+- `packages/engine/src/domains/run/plan-path.ts` (`planDeclaredHeaders`, `planDeclaredHeadersFromContent`, `resolveRegisteredPlanFile`, `PLAN_CONSULTED_KEYS`)
+- `packages/engine/src/kernel/plan-quality.ts` (`GOAL_CONTRACT_PARTS`, `goalContractRevisionViolations`, `planEvidenceBaselines`, `planTaskTrace`, `declaredGoalIdsFromLines`)
+- `packages/engine/src/domains/run/verification.ts` (Goal Contract and prototype revision baseline regression checks)
+- Related pattern: `docs/knowledge/architecture-patterns/shared-frontmatter-declaration-reader.md`

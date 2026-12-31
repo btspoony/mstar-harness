@@ -34,7 +34,7 @@ switch through exactly that field.
 
 ## Related
 
-- `shared-lifecycle-lockdir-pattern.md` (archived) — same iteration's envelope↔snapshot
+- shared-lifecycle-lockdir-pattern.md (archived) — same iteration's envelope↔snapshot
   re-read per probe and symlink-retarget freshness lessons; the lockdir mechanism itself is retired.
 - The general rule the bootstrap iteration established: never let a new
   capability authorize its own delivery.

@@ -14,8 +14,7 @@ tags:
   - workflow
   - channel-contract
 related_components:
-  - skills/mstar-host/references/dsh.md
-  - skills/mstar-host/references/dsh-agent-teams.md
+  - skills/mstar-host/references/hosts/dsh.md
   - packages/dsh/src/gates/dispatch.ts
   - packages/dsh/src/gates/agent-flow.ts
   - packages/dsh/src/gates/system-prompt.ts
@@ -49,16 +48,16 @@ invisible, ungated, and unrecorded. The rc.3 contract that holds:
   tool exists.
 - **One gate stack covers every carrier.** `DEFAULT_DISPATCH_TOOLS` stays
   `['subagent','subagent_fork']`; the three rc.3 team carriers
-  (`team_task_create/update.description`, `send_message.message`) route through the same core via a
+  (team_task_create/update.description, send_message.message) route through the same core via a
   separate non-terminal branch. The gate fires only on Assignment-shaped text.
 - **The ledger never settles at tool return.** `subagent` / `subagent_fork` return
   `{ kind:'activation', name }` — "started". Only the child's own completion (the verified
-  `subagent/end` settlement) records the outcome; the three team carriers are non-terminal for the
-  ledger and record an explicit `continuation/unresolved` row instead of a fabricated `ok`.
+  subagent/end settlement) records the outcome; the three team carriers are non-terminal for the
+  ledger and record an explicit continuation/unresolved row instead of a fabricated `ok`.
 - **Member identity comes from the subagent catalog, not a roster.** rc.3 has no member/roster read:
-  `ctx.agentTeams` exposes `isEnabled`, `setEnabled`, `createTask`, `getTask`, `listTasks` and
+  ctx.agentTeams exposes `isEnabled`, `setEnabled`, `createTask`, `getTask`, `listTasks` and
   `updateTask` only, and the pre-rc.3 member settlement shape (a creation call returning a member
-  record) is gone with it. A member's name is its slash path from the root (`reviewer/checker`;
+  record) is gone with it. A member's name is its slash path from the root (reviewer/checker;
   1–32 lower-case letters, digits and hyphens starting with a letter, `lead` reserved, unique among
   one creator's children), resolved through `ctx.get('subagents')` (`namesOf` / `resolveName` /
   `listDescendants`). Refusals are `INVALID_AGENT_NAME` / `DUPLICATE_AGENT_NAME`.
@@ -97,7 +96,7 @@ profile composition review that adds or removes a delegation bundle.
 Two supported host seams exist; they own different data, and picking the wrong one is a design
 error rather than a style choice.
 
-- **`@deepseek-ai/dsh-storage-domain` — host-side sidecar metadata (use this for a pointer).**
+- **@deepseek-ai/dsh-storage-domain — host-side sidecar metadata (use this for a pointer).**
   `ctx.storageDomain.open(spec)` over a `defineDomain({ name, version, tables: { t: domainTable(schema) } })`
   spec gives schema-validated, durable KV records: reads are synchronous from validated in-memory
   state, every write resolves only after the backend acknowledges durability, and the handle is
@@ -105,7 +104,7 @@ error rather than a style choice.
   `storage-json` rooted at `dshHomePath('storages')` + `storage-domain` with `backend: json`), so a
   plugin can depend on it; the session projection cache already persists through it. This is the
   right seam for a small mutable sidecar such as the control root a native bind adopted into.
-- **`@deepseek-ai/dsh-session` plugin records — data that belongs in the session log.**
+- **@deepseek-ai/dsh-session plugin records — data that belongs in the session log.**
   `appendPluginRecord(session, type, data)` commits an ignorable event (type grammar:
   `plugin:` followed by lowercase slash-separated segments) that persists and is restored with the
   log; `pluginRecordOf(event)` reads it back from a live or restored event. It needs a real
@@ -125,15 +124,15 @@ pair is exactly as discoverable as the slot it points at.
 
 ## Prompt-carried delegation contract and its recorded cost
 
-`mstar:harness-rules` (`packages/dsh/src/gates/system-prompt.ts`) appends the delegation contract only when the Agent Teams service is mounted — without it the `team_task_*` board does not exist, so the contract's first line would name a board the session cannot write to. The mount check is read per assembly, not at apply, because the service may land after this plugin's apply on some compositions. The contract carries the two facts that are otherwise reachable only through `mstar-host` → `skills/mstar-host/references/host-quirks.md` (§ `dsh`), which a coordinator that is mid-task on something else does not open; a session that never reads it dispatches writable work without a board row and hand-writes header-less `workflow agent()` prompts, and neither the dispatch gate (no pre-start seam on `workflow`) nor the role gate (reads only `execute_as`) can correct that after the fact.
+`mstar:harness-rules` (`packages/dsh/src/gates/system-prompt.ts`) appends the delegation contract only when the Agent Teams service is mounted — without it the `team_task_*` board does not exist, so the contract's first line would name a board the session cannot write to. The mount check is read per assembly, not at apply, because the service may land after this plugin's apply on some compositions. The contract carries the two facts that are otherwise reachable only through `mstar-host` → `skills/mstar-host/SKILL.md` (§ `dsh`), which a coordinator that is mid-task on something else does not open; a session that never reads it dispatches writable work without a board row and hand-writes header-less `workflow agent()` prompts, and neither the dispatch gate (no pre-start seam on `workflow`) nor the role gate (reads only `execute_as`) can correct that after the fact.
 
-Recorded cost of that gate: on a NON-Team composition, where `subagent` is the delegation channel, the contract's dispatch-header rule is withheld. Under `hard` enforcement the dispatch/role gates still deny a header-less `subagent` prompt (`DEFAULT_DISPATCH_TOOLS`, declared in the `dispatch.ts` carrier leaf), but the default deployment is soft/warn-only, so there the rule is simply uncovered. Shipping the header rule unconditionally would close it; that is a separate behaviour change.
+Recorded cost of that gate: on a NON-Team composition, where `subagent` is the delegation channel, the contract's dispatch-header rule is withheld. Under `hard` enforcement the dispatch/role gates still deny a header-less `subagent` prompt (`DEFAULT_DISPATCH_TOOLS`, declared in the dispatch.ts carrier leaf), but the default deployment is soft/warn-only, so there the rule is simply uncovered. Shipping the header rule unconditionally would close it; that is a separate behaviour change.
 
 ## Examples
 
 - `packages/dsh/src/gates/dispatch.ts` — `TEAM_DISPATCH_TOOLS` carrier map + the non-terminal team
   branch before the `dispatchTools` match.
 - `packages/dsh/src/gates/agent-flow.ts` — team post-execute branch (no settle at return), the
-  `subagent/end` pairing, the activation normalization (started-not-settled), and the projected
+  subagent/end pairing, the activation normalization (started-not-settled), and the projected
   continuation row.
 - `skills/mstar-iteration/SKILL.md` §2.6 — the wake-discipline hard rule.

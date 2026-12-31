@@ -23,9 +23,9 @@ related_components:
   - packages/engine/src/kernel/collaboration-store.ts
   - packages/engine/src/kernel/collaboration-repository-scope.ts
   - packages/engine/src/domains/collaboration/repository-binding.ts
-  - packages/engine/src/domains/workflow/execution-registration.ts
   - packages/engine/src/domains/issue/issue-batch.ts
-  - packages/engine/src/domains/workflow/host-gate-paths.ts
+  - packages/engine/src/domains/run/host-gate-paths.ts
+  - packages/engine/src/domains/run/host-write-gate.ts
   - packages/commands/src/families/issue.ts
   - packages/commands/src/families/store.ts
 ---
@@ -33,6 +33,8 @@ related_components:
 # Collaboration authority: one repository scope, not a second execution store
 
 ## Context
+
+> Historical scope note (reviewed 2026-12-31): the execution store and `domains/workflow/*` execution modules described in the opening paragraphs below (including execution-registration.ts and execution projections) were retired with the execution store in v7.0. Collaboration-database authority, repository scoping, `v13` to `v14` store upgrade, and direct-write protection for collaboration database filenames (still covered by `packages/engine/src/domains/run/host-gate-paths.ts` and `packages/engine/src/domains/run/host-write-gate.ts`) remain live.
 
 Durable harness state has separate owners. Execution state — workflows, plan rows, iterations,
 sessions, leases, worktrees, coordinator bindings and projections — lives in `{HARNESS_DIR}/store.db`
@@ -51,7 +53,7 @@ Mode qualifies collaboration authority, never execution authority:
 - `local` and `mirror` use the user-level database as authority; `mirror` adds one-way host-owned
   Linear delivery, so a local commit and confirmed delivery remain separate outcomes.
 - `remote` uses the singleton Linear scope in the protected version-2 Git selector. The bound
-  provider owns issues and repository milestones; `collaboration.db` is a verified observation cache
+  provider owns issues and repository milestones; collaboration.db is a verified observation cache
   and intent ledger. Execution facts stay in `store.db`.
 
 ## Guidance
@@ -61,7 +63,7 @@ Mode qualifies collaboration authority, never execution authority:
 - **Documents are Git files; execution owns only active execution state.** Identity is the
   repository-relative path under a discovered root; title, kind and lifecycle come from the file and
   frontmatter (`listDocuments` / `getDocument`). A prepared plan freezes inputs as a `GitInputPin`
-  in `execution_inputs.input_pin_json`.
+  in execution_inputs.input_pin_json.
 - **Collaboration owns issues, repository milestones, at most one Linear binding and mirror ledgers.**
   `repository_binding.id=1` is the only local/mirror binding row. Absence is normal
   (`linear.binding-absent`); `mstar store collaboration bind` creates it and `show` inspects it.
@@ -71,12 +73,12 @@ Mode qualifies collaboration authority, never execution authority:
   the lane deliberately. Registration commits workflow rows, plan rows, sealed input and receipt in
   one execution transaction; it has no provider intent or collaboration reservation.
 - **A milestone is a repository record.** `milestones` has repository-unique `name` and `ordinal`;
-  `issues.milestone_id` is the only assignment. `mstar milestone` and `mstar issue assign-milestone`
+  issues.milestone_id is the only assignment. `mstar milestone` and `mstar issue assign-milestone`
   take no project selector.
 
 ### Repository identity and mode selection
 
-- Normalize the Git origin to `host/owner/repository`; preserve nested owners, strip one terminal
+- Normalize the Git origin to host/owner/repository; preserve nested owners, strip one terminal
   `.git`, elide default ports and keep non-default ports as `host~port`. An origin-less repository
   uses an explicit `[collaboration] repo_id`; paths, authors and provider names never identify it.
 - An absent `[collaboration]` section selects `local`; `mirror` and `remote` are explicit. An empty
@@ -84,7 +86,7 @@ Mode qualifies collaboration authority, never execution authority:
   `collaboration.stale-binding`; no local fallback approximates remote authority.
 - Version-2 selectors carry one `binding` object with immutable Linear workspace, team, project,
   journal and writer ids. Version 1 and `projects` arrays are retired.
-- Once a checkout records `collaboration-selector-observation.json`, a later absence is not fresh
+- Once a checkout records collaboration-selector-observation.json, a later absence is not fresh
   absence. `mstar store collaboration withdraw` clears it only after proving the canonical origin
   publishes none and no unsettled intent remains; a `.mstarc` edit alone clears nothing.
 
@@ -93,8 +95,8 @@ Mode qualifies collaboration authority, never execution authority:
 - **The collaboration store has its own staged/active lifecycle.** It has no execution tables or
   document registry. A newer schema is unsupported, not corrupt.
 - **Version 12 is a deterministic repository-scope rebuild.** It removes the project tier, creates
-  `milestones` and singleton `repository_binding`, drops `issues.project_id` and
-  `issue_moves.destination_project`, and makes remote-cache tables singleton per generation.
+  `milestones` and singleton `repository_binding`, drops issues.project_id and
+  issue_moves.destination_project, and makes remote-cache tables singleton per generation.
 - **Collisions are decided before DDL.** Milestone ordinals follow `(project_id, old ordinal,
   milestone_id)`. The first `(project_id, milestone_id)` keeps a case-folded name; later collisions
   become `<name> [<milestone-id>]` with a numeric suffix only if needed. Issue identity comes from
@@ -204,8 +206,8 @@ mstar store collaboration remote status --harness <absolute-control-root>
 
 ## Related
 
-- `docs/adr/implemented/architecture/2026-12-17-repository-is-the-project.md` — why the project tier
+- [2026-12-17-repository-is-the-project.md](../../adr/implemented/architecture/2026-12-17-repository-is-the-project.md) — why the project tier
   was removed and how collisions and binding cardinality were chosen.
 - `docs/specs/architecture/collaboration-authority.md` — current commands, schema and refusals.
-- `architecture-patterns/store-authority-staged-lifecycle.md` — apply, activate and retire are
+- architecture-patterns/store-authority-staged-lifecycle.md (archived) — apply, activate and retire are
   separate acts.

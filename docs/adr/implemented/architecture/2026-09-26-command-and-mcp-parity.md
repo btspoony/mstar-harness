@@ -41,3 +41,13 @@ Seven host targets are in scope: codex, cursor, dsh, kimi, omp, opencode and zco
 - Host packages own loading and their native callsites, not a second authorization layer. Node or Bun with native `node:sqlite` is a documented runtime prerequisite.
 - Report cannot guarantee arbitrary-secret detection. Its contract is finite redaction plus mandatory user review.
 - Version alignment and doctor must cover the plugin, the engine used by the server, and the host target.
+
+## Addendum (2026-12-31)
+
+Single-definition parity — `getCommandDefinitions()` as the one source consumed by both CLI and MCP registration, both entering `executeCommand` and returning the same structured envelope with `structuredContent` plus a JSON text block — remains the standing contract.
+
+The default-bundled MCP wiring and coverage list in Decision and Consequences are superseded by [Pure method core skill tier and CLI-First with explicit MCP opt-in](2026-12-29-core-pure-method-and-cli-first.md) and later surface retirements:
+
+- **MCP is opt-in, not plugin-bundled by default.** Default installs expose **0 MCP tools**; plugin manifests and `cordis.patch.yml` ship no default MCP launch row. MCP mounts only through explicit `mstar init --with-mcp` / `mstar setup --with-mcp` (or `mstar init --target dsh --with-mcp`) writing host launch config. The "Seven host targets are in scope ... each has plugin-owned wiring" default-mount mandate no longer applies to default installs; opted-in targets are wired at install time.
+- **Coverage set and profiles.** `dashboard` and `sdd exec` no longer exist (`2026-12-27-single-ui-clean-cut.md`, `2026-12-29-retire-execution-store-for-file-native-runs.md`), and MCP publication is filtered by `tool-profiles.ts` (`runtime` vs `full`) and `cli-only.ts` (`store.*`, `view.decide`, `skill-draft.*` stay CLI-only and are omitted from MCP publication, refusing `<id>.cli-only` when addressed explicitly). Omission from a profile is therefore a deliberate, named transport policy (`<id>.profile-hidden` or `schema` availability metadata), not silent capability loss.
+- **`report` naming.** The offline report draft survives as canonical `harness.report` (model-visible name `mstar harness report`), with its offline/no-network and finite-redaction contract intact.

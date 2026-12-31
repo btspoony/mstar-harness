@@ -112,22 +112,22 @@ caller — subagents included — shares the one connection. A per-agent instanc
 only one Node process per agent.
 
 **Control root.** The row carries no root: the MCP server is one shared service, so a launch pin or environment value would root unrelated calls at the same harness. `harness_dir`, `MSTAR_HARNESS_DIR` and `mstar mcp --harness` are retired; every call that touches process state passes `harness` naming the fixed `<main worktree>/.mstar`, and the server refuses any other value. The root a call actually uses also anchors the **invocation workspace** at that root's parent directory, so a command that derives paths from its working directory (`audit report` deriving `{REVIEW_DIR}` without `--reviews-dir`, a relative `--dir` or findings path) lands under the harness the call uses rather
-than the launch cwd. Every call must name its own root through the root selector the command publishes (`harness`, or `controlRoot` for `sdd.workspace`), which is REQUIRED on every tool whose root is not otherwise fixed. With none, the call is refused with `[mcp.control-root-unresolved]`, naming the cause and the recovery. Two classes run with a NULL root instead: `harness.init`, because establishing a root is its own operation, and the root-free commands (`schema`, `harness.paths`, `host.*`, `doctor`, the read-only validators), whose contract answers from explicit inputs and never resolves an implicit harness path. The launch cwd is **never** a root candidate: it is the HOST's directory and says nothing about which workspace a caller belongs to.
+than the launch cwd. Every call must name its own root through the root selector the command publishes (`harness` naming the absolute `<main worktree>/.mstar` path), which is REQUIRED on every tool whose root is not otherwise fixed. With none, the call is refused with `mcp.control-root-unresolved`, naming the cause and the recovery. Two classes run with a NULL connection root instead: `harness.init` (the bootstrap exception, which still requires an explicit target path and never adopts the launch directory) and the root-free commands (`schema`, `harness.paths`, `harness.report`, `host.*`, `doctor`, `lint`, and selected read-only validators such as `audit.scan` / `audit.validate` and `review.*` — some root-free commands are CLI-only and never reach MCP), whose contract answers from explicit inputs and never resolves an implicit harness path. A root-free command that would default a path from a bare launch-directory workspace refuses per call rather than reading or writing the host's directory. The launch cwd is **never** a root candidate: it is the HOST's directory and says nothing about which workspace a caller belongs to.
 
-**Identity.** The shipped row passes `--trust-caller-session-id` and declares
-no path: there is no `--identity-env`, no declared-identity lock, no selector
-stripping and no connection-wide default session id (ADR
-`dsh-native-identity-channels`). The flag is the deployment's explicit
-statement that it owns this connection's trust boundary; without it the
-per-call `sessionId` selector is unpublished and a call that supplies one is
+**Identity.** The shipped bundle patch contains no `mstar-mcp` row at all (0 MCP
+rows shipped). `mstar init --target dsh --with-mcp` writes the profile-layer
+`mstar-mcp` row with `--trust-caller-session-id` (and `--profile full` when
+`--mcp-profile full` is passed; otherwise the server defaults to `runtime`).
+`--trust-caller-session-id` is off by default on a bare `mstar mcp`: without it
+the per-call `sessionId` selector is unpublished and a call that supplies one is
 refused with `mcp.caller-identity-unavailable`. With it, the selector is
-published and the value is a bearer identity: it selects the caller's own
-coordinator binding, so any caller that knows a live coordinator session id can
-act as it, while authorization stays that binding row plus the optional
-`--expect` CAS token. Remove the flag for a deployment whose callers are not
-trusted; the host-attested routes are then the dsh-native tools, where identity
-is `exec.agent.id`, and the CLI. Because a patch replaces the row's whole
-`config`, an override restates the `command` and the whole `args` list.
+published and its value is a trusted caller-declared session identity — the
+main conversation session, not a spawned child-agent session — so enable it
+only on a connection whose callers are already authenticated by a channel you
+own. The dsh plugin registers **no native model-facing tools** through the host
+tool API; callers outside an opted-in MCP connection use the CLI directly. Because a patch
+replaces the row's whole `config`, an override restates `command` and the whole
+`args` list.
 
 ## Config surface
 
@@ -141,7 +141,7 @@ The `mstar` row accepts the plugin `Config` (see `src/index.ts`):
 | `dispatchBinding` | unset — the caller is derived from the CALLING session (live-editable in the plugin settings form) | the dispatching agent's own role (the anti-recursion CALLER) for the precheck — a ROOT-session identity (with one narrow `mgr` child exception). On a ROOT session, an explicit value wins verbatim, an explicitly blank value (`''`) fails closed, and an unset value reads `MSTAR_SESSION_IDENTITY` when it names a Layer 0 or dispatch-caller identity (`orche`/`mgr`/`pm`/`drt`/`pm+orche`; `pm+orche` is dispatch-only, NOT a wire actor — wire actor stays `pm\|mgr\|orche`), else the coordinator seat `pm`. Unauthorized `pm` → `mgr` dispatches refuse (`dispatch.target.mgr-unauthorized`) with two recovery exits: declare `pm+orche` where no separate `orche` session exists, or launch `mgr` from `orche`. An authorized direct `mgr` child session (`origin: 'subagent'`, `delegationDepth: 1`, host-stamped `agentPreset` matching `config.rolePresets.mgr`, or `'mgr'` when unconfigured) resolves to `MGR_CHILD_DISPATCH_BINDING` (`'mgr'`), ignoring `dispatchBinding` so `mgr` cannot recursively dispatch `mgr` (`dispatch.anti-recursion.self-type`). Leaf/`drt` callers and every other CHILD session — or a session the gate cannot read — NEVER inherit it and refuse **terminally before Assignment shape checks in every enforcement mode** (`dispatch.anti-recursion.zero-delegation` / `dispatch.anti-recursion.empty-binding`). |
 | `skillRoots` | unset | additional skill roots (custom mirrors) |
 | `bundledSkillDir` | unset → plugin resolves its OWN packaged `harness-skills/` mirror package-relative | bundled skill mount — the repo-root `skills/` mirror synced by `bundle-assets` at build time (gitignored), resolved package-relative (NOT cwd-anchored). An explicit value wins; a RELATIVE override stays cwd-anchored, so pass an absolute path in the profile layer |
-| `catalogTtlMs` | unset → `60000` | pre-step catalog cache refresh interval (ms) — how often the per-workspace unified `mstar-engine` catalog row (iteration phase gate + workspace-state digest) re-reads the control-root `store.db` execution authority / the compass / the knowledge catalog; the hot path is a timestamp compare + cache hit between refreshes. Emission is change-driven, never per turn: first emission, then only when the rendered row or the panel-relevant payload projection changes. The watermark trio (version / harness dir / enforcement) is payload-only and model-visible through the always-on system prompt **only while the workspace resolves an ACTIVE workflow** (with no workflow context both prompt surfaces inject nothing), so the row repeats it only as the fallback while prompt registration is not live |
+| `catalogTtlMs` | unset → `60000` | pre-step catalog cache refresh interval (ms) — how often the per-workspace unified `mstar-engine` catalog row re-reads active file-native run ledgers under `{RUNS_DIR}` (`runs/<id>/ledger.json` via `readRunLedger`; execution `store.db` is retired and never read) plus the steering compass, issue rollups, and knowledge digest; the hot path is a timestamp compare + cache hit between refreshes. Emission is change-driven per session+workspace, never per turn: first emission, then only when the rendered row text or the panel-relevant payload projection changes (a workspace with no resolved `{HARNESS_DIR}` emits no row). The watermark trio (version / harness dir / enforcement) stays in the payload and renders inside the model-visible row while no harness system-prompt registration is confirmed live; once the always-on prompt registration is live, the prompt carries the watermark facts and the steady-state row does not repeat them |
 
 ## Client half (workflow panel)
 
@@ -194,29 +194,18 @@ surface: boot graph entry, the
 browser-handoff materialization (`inject`/`apply`/CSS injection under
 classic-script semantics).
 
-Known limitations (this iteration): the iteration stepper's Step 1
-(iteration-start) IS the current step while the steering compass is
-`status: active` (Phase 1 in flight — catalog `compassStatus` field), carrying
-NO PASS/FAIL badge (Phase 1 has no gate verdict); Step 5 (merge-ready) can
-never be the current step —
-the engine phase gate only evaluates Phase 2→3→4 (merge-ready is never a gate
-transition); it renders `next` only while Step 4 (pr-delivery) is current, idle
-otherwise;
-the current step follows the TTL-refreshed `compassStatus` — up to one catalog
-interval (60 s) behind a mid-session `active`→`locked` flip (bounded,
-documented staleness, never a wrong verdict);
-the agent-entity status derivation pairs a PAIRED settle exactly by its
-dispatch identity (agent, role, planId, taskId — parallel settles land on
-their own cards), and an unpaired dispatch stays running (no paired settle,
-never faked); the current-iteration filter with NO steering compass infers
-the iteration from plan ids (8-digit date prefix) + doneAt — a
-deterministic, documented heuristic, and only provably cross-iteration
-events are dropped; no historical
-back-scan of resumed long logs; the sidebar chip title is captured at open
-time (a mid-session locale switch does not flip it), and a docked body
-renders nothing while the column is collapsed or another pane tab is active
-(`tab.visible === false`). Browser UI observation is the user-restart
-acceptance (R1 folded into this iteration's AC-1/2).
+Client behavior and limits: the sidebar body is a thin iframe shell around the
+loopback `mstar view serve --embed=sidebar` workbench — the former React
+iteration stepper and execution screens (`Runtime`, `Workflows`, `Iterations`,
+and related views) were removed and are not rendered. The shell starts or
+reuses the workbench through the host's `mstar/viewMount` endpoint and passes
+host `theme` and `lang` through the iframe query; a pop-out link opens the
+same workbench full-page (`?full=1`). When the host refuses or the workbench
+is unreachable (no `.mstar` harness, invalid frame origin, failed start,
+transport error or timeout), the shell renders an explicit unavailable card
+with the reason, recovery guidance, and a retry button. A docked body renders
+nothing while the column is collapsed or another pane tab is active
+(`tab.visible === false`).
 
 ## Known constraints
 

@@ -1,6 +1,8 @@
 # ADR: Add GitHub Issues as a host-mediated remote collaboration provider
 
 Status: implemented — the discriminated Linear/GitHub remote provider contract, immutable GitHub identity rules, five-capability mapping, public-repository opt-in policy, host-owned I/O boundary, and v13 collaboration store schema are locked as the standing decision; live GitHub permissions and rate limits remain outside controlled-fixture evidence.
+Archived: 2026-12-31 — superseded by lightweight v14 native GitHub/Linear remote collaboration
+Superseded-by: docs/adr/implemented/architecture/2026-12-27-lightweight-remote-collaboration.md
 
 Date: 2026-12-22
 

@@ -22,7 +22,7 @@ related_components:
 
 # A rendered Markdown artifact is a terminal output, not an input
 
-The PR review flow has two representations of one review: the structured `mstar.review/v1`
+The PR review flow has two representations of one review: the structured mstar.review/v1
 envelope (`MstarReviewV1` in `packages/engine/src/domains/review-qc/prreview.ts`, payload schema
 `MSTAR_REVIEW_V1_PAYLOAD_SCHEMA` in `packages/engine/src/kernel/qcreview-schema.ts`) and the Markdown body
 published to a channel. The envelope is the machine contract; the Markdown body is what a human
@@ -31,10 +31,10 @@ reads. Confusing the second for the first is the recurring defect.
 ## Context
 
 `renderReviewMarkdown(review, options?)` in `packages/engine/src/domains/review-qc/prreview.ts` returns the engine-owned
-core review body: the verdict head (`## <emoji> Verdict: \`<token>\` · <scorePct> / 100`, no band name) with its optional
+core review body: the verdict head (the level-2 Verdict heading with emoji and token, rendered by `renderVerdictHead` in `packages/engine/src/domains/review-qc/prreview.ts`, no band name) with its optional
 metadata line (`round`, `headSha`, `gateFloor`), the `incomplete` fact pair, the centered one-row severity tally with `⚪ Nit`,
 the inline `summary_md`, and the always-present `### Findings` section with one `####` Why/Fix block per finding.
-The Gate Card head/meta always show only the single `0–100` delivery score (Scoring V2 never prints confidence on the head or metadata line; `passed` renders on `Gate <floor>` only when `verdict === "ship it"` and `incomplete === undefined`, using caller-supplied boolean `gatePassed` or else `score_pct >= gateFloor`). A default-collapsed `<details><summary>Score breakdown</summary>` block sits between the tally table and `summary_md` whenever readable `tally.confidence` OR readable `tally.dimensions` is present (suppressible with `scoreBreakdown: false`); it carries the four-dimension table, confidence/calibration notes, and a delivery-score cap line when `tally.caps` is non-empty on a delivery-capped `score_version`; legacy V1 tallies render byte-identically when neither is readable. `RenderReviewMarkdownOptions` only carries publication metadata (including optional `gatePassed?: boolean`), `scoreBreakdown?: boolean`, or empty-findings text, never a channel layout variant, and the renderer never emits `## 📋 Review`, keeping `### Findings` last.
+The Gate Card head/meta always show only the single `0–100` delivery score (Scoring V2 never prints confidence on the head or metadata line; `passed` renders on `Gate <floor>` only when `verdict === "ship it"` and `incomplete === undefined`, using caller-supplied boolean `gatePassed` or else `score_pct >= gateFloor`). A default-collapsed {details}{summary}Score breakdown{/summary} block sits between the tally table and `summary_md` whenever readable tally.confidence OR readable tally.dimensions is present (suppressible with `scoreBreakdown: false`); it carries the four-dimension table, confidence/calibration notes, and a delivery-score cap line when tally.caps is non-empty on a delivery-capped `score_version`; legacy V1 tallies render byte-identically when neither is readable. `RenderReviewMarkdownOptions` only carries publication metadata (including optional `gatePassed?: boolean`), `scoreBreakdown?: boolean`, or empty-findings text, never a channel layout variant, and the renderer never emits `## 📋 Review`, keeping `### Findings` last.
 A report composer (`mstar-inspector` or the local main agent) assembles surrounding agent/channel sections around this body
 without regex-editing rendered output. `renderReviewMarkdown(review, options?)` always ends with `### Findings`, so
 composer-owned sections (revalidated findings, AC summary, verified checks, considered & rejected, or a fix plan) are
@@ -117,7 +117,7 @@ a channel-specific prop or a second pass over the body does not create data the 
 fact must enter through the envelope's own contract (a validated field) or the consumer must derive
 it from the durable report rather than from the rendered prose.
 
-Note where the boundary already sits correctly: the verdict head displays `<scorePct> / 100` (no band name), but
+Note where the boundary already sits correctly: the verdict head displays {scorePct} / 100 (no band name), but
 `scorePct` is an envelope/tally fact; the renderer formats it, and the report frontmatter stores `score_pct`
 with the band explicitly *derived, never stored*.
 

@@ -50,4 +50,4 @@ Any mstar workflow with host-dispatched seats and a duration expectation: PR rev
 
 ## Source
 
-Iteration `iter-<plan-id>` (plans <plan-id> / -context-pack / -synthesis-slim); design rationale and external research: iteration package `guides/research-notes.md`.
+Iteration `iter-<plan-id>` (plans <plan-id> / -context-pack / -synthesis-slim); design rationale and external research: iteration package guides/research-notes.md.

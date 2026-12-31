@@ -20,12 +20,12 @@ status: active
 
 ## Context
 
-`@deepseek-ai/dsh-client-ui-sidebar-right` (first published `0.1.5-rc.1`) gives dsh client plugins a
+@deepseek-ai/dsh-client-ui-sidebar-right (first published `0.1.5-rc.1`) gives dsh client plugins a
 docking surface with a **two-stage extension contract**: a plugin registers a static **page-tab type
 definition** (`ctx.sidebarRightTabs.register(definition)`) plus **keyed body/title seats**
 (`ctx.slots.inject('sidebar.right.pane.tab' | 'sidebar.right.pane.tab.title', () =>
 ctx.slots.register({ name, key: <definition id>, … }, Component))`) under the same `id`. This
-migrated the MStar workflow panel out of the `conversation.view` view ring (plan
+migrated the MStar workflow panel out of the conversation.view view ring (plan
 `<plan-id>`).
 
 ## Guidance
@@ -33,7 +33,7 @@ migrated the MStar workflow panel out of the `conversation.view` view ring (plan
 - **Definition shape (page types)**: `id` (use the package name), `kind` (opened by kind —
   `sidebar://<kind>` is composed only inside the package), `title(address)` thunk; **omit**
   `patterns`/`canOpen`/`priority` for page types; `guide: [{ order, title, description?, icon? }]`
-  for a user-facing entry capsule. Every registration sits in its own `ctx.effect` so unload disposes
+  for a user-facing entry capsule. Every registration sits in its own ctx.effect so unload disposes
   it.
 - **Guide entry changes the host's default page** (`defaultSeed`): exactly one registered guide entry
   → that page seeds a first-expanded empty pane; zero or **multiple** entries → the guide page seeds.
@@ -46,7 +46,7 @@ migrated the MStar workflow panel out of the `conversation.view` view ring (plan
   **unmounts** when another tab in the pane activates; only `tab.visible === false` (collapsed
   column) keeps it mounted-but-hidden → the body's first statement after hooks is
   `if (!tab.visible) return null`, and per-tab UI state must live in a **slot store keyed by
-  `tab.id`** (`defineStore` from `dsh-client-store`, passed via the registration's `store` option) or
+  tab.id** (`defineStore` from `dsh-client-store`, passed via the registration's `store` option) or
   it silently resets on every tab switch.
 - **Narrow-column IA**: the host's `.paneBody` is a definite-height `overflow: auto` box; the panel
   is a three-zone flex column (nav / ONE scroll body / pinned meta), `container-type: inline-size` +
@@ -58,7 +58,7 @@ migrated the MStar workflow panel out of the `conversation.view` view ring (plan
   must be a declared `peerDependencies` entry at the shared caret range. bun resolves
   `^0.1.5-rc.1` to a higher `0.1.5-rc.*` — pin the single-version peer set or the single-version
   spec trips.
-- **Testing**: model the seat with a fixture chain `rightbar` → `rightbar.session` → keyed
+- **Testing**: model the seat with a fixture chain `rightbar` → rightbar.session → keyed
   `sidebar.right.pane.tab` (+ `.title`) on the real `SlotRegistry`; assert the definition shape, the
   hidden-tab null render, teardown of all four registrations, and a negative (nothing registers into
   the old seat). Browser-side, reuse the rebuilt-bundle harness (`testing-patterns/
@@ -80,10 +80,10 @@ the dev tree can lag the manifest by whole rc trains) is the contract recon, not
 ## When To Apply
 
 Any dsh client plugin mounting UI beside the conversation; any migration off
-`conversation.view`; any persisted-log anchor identity change.
+conversation.view; any persisted-log anchor identity change.
 
 ## Examples
 
-`packages/dsh/src/client/panel/definition.ts` + `src/client/index.ts` (registration), `panel-store.ts`
-(keyed section state), `PanelView.tsx` (visible gate + `MstarPanelBodyProps`); tests
-`tests/client-seat.spec.ts`, `tests/panel-anchor-contract.spec.ts`.
+`packages/dsh/src/client/panel/definition.ts` + `packages/dsh/src/client/index.ts` (registration), panel-store.ts
+(keyed section state), `packages/dsh/src/client/panel/PanelView.tsx` (visible gate + `MstarPanelBodyProps`); tests
+`packages/dsh/tests/client-seat.spec.ts`, `packages/dsh/tests/panel-iframe-shell.spec.ts`.

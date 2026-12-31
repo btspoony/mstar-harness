@@ -233,8 +233,8 @@ literal enum text (`open`, `resolved`, `InProgress`, `Done`, `running`, `phase-2
 and a weight: `critical` and `high` carry 500, everything else 400. No filled pill, no
 tinted row background, no coloured border. Colour is a secondary cue.
 
-`StatusDot` takes the label as a **required** prop, so a dot-only usage does not
-type-check. Enum values are never translated; they are identifier text.
+The unified view renders the 6px dot (`.sdot`) inside the `.status` label wrapper so
+the literal label always accompanies it. Enum values are never translated; they are identifier text.
 
 ### Rule 1 — tone luminance separation
 
@@ -385,17 +385,17 @@ Two rules make this hold, and both are the defects that shipped:
    column set evenly — eight columns of ~90px each gave `I-…`, `d…` and `● runningplan…`.
 2. **No positional column widths.** Collapsing with "first column 20%, second 80%" put the
    *third* primary column at zero width, which is how a status word lost its own box.
-3. **A wide-only column is not a hidden fact.** `wide: true` on a `DataTableColumn` hides the
-   column below 900px of container and restates nothing on the second line, so it is only for a
-   fact the record's own screen also carries. The issue table carries the prototype's six
-   columns; it does not add a project tier or a milestone column of its own.
+3. **A wide-only column is not a hidden fact.** A wide-only rule that drops a column below
+   900px of container and restates nothing on the second line is only for a fact the record's
+   own screen also carries. The issue table carries the prototype's six columns; it does not
+   add a project tier or a milestone column of its own.
 
 A hidden column costs no width: the `<colgroup>` is gone, so a `display: none` cell no longer
 leaves a column's share behind it.
 
 The collapsed record's second line lives **inside the first cell** as its `.row-meta` block, not
-in a spanning row (`prototype.html:701-720`, and the product follows: `DataTable` renders the
-meta in the first `<td>` of the same `<tr>`). One record is one row, so the header and the
+in a spanning row (`prototype.html:701-720`, where the meta lives in the first `<td>` of the
+same `<tr>`). One record is one row, so the header and the
 column policy stay untouched, and no span can re-open a hidden column under
 `table-layout: fixed` because there is none. Its bounds are deliberate and part of the contract:
 

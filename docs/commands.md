@@ -193,12 +193,12 @@ Command help is the flag authority: `mstar-harness schema --family artifact` or 
 
 ## Prompt-to-skill drafts (`mstar skill-draft`)
 
-The `skill-draft` family (`mstar-harness skill-draft`, CLI-only) deterministically turns explicit Markdown, text or JSONL prompt samples into a redacted `SKILL.md` draft under the gitignored `{NOTES_DIR}/<date>/skill-drafts/<slug>/` directory, runs skill lint plus single-file budget checks, and promotes a lint-passing draft only on an explicit human command to an explicit destination (`--to <precedent|knowledge|workflow-skill>` or `--target <dir>`). Both commands are CLI-only (`toolProfileOf` is `cli-only`): no MCP tool is published, the default runtime profile stays at the six core control-plane families, neither command scans unspecified host directories or edits host configuration, and drafts never auto-mount. Owning skill: `mstar-skill-authoring`.
+The `skill-draft` family (`mstar-harness skill-draft`, CLI-only) deterministically turns explicit prompt samples or structured sources (drift candidates, issues, or a curated knowledge document) into a redacted `SKILL.md` draft under the gitignored `{NOTES_DIR}/<date>/skill-drafts/<slug>/` directory, runs skill lint plus single-file budget checks without network, LLM, or child processes, and promotes a lint-passing draft only on an explicit human command to an explicit destination (`--to <precedent|knowledge|workflow-skill>` or `--target <dir>`). Both commands are CLI-only (`toolProfileOf` is `cli-only`): no MCP tool is published, the default runtime profile stays at the six core control-plane families, neither command scans unspecified host directories or edits host configuration, and drafts never auto-mount. Owning skill: `mstar-skill-authoring`.
 
 | Verb | Purpose | Options |
 |---|---|---|
-| `mstar-harness skill-draft generate` | Deterministically write a redacted, human-reviewable `SKILL.md` draft under `{NOTES_DIR}/<date>/skill-drafts/<slug>/` from explicit prompt sample files only, then run skill lint and single-file budget checks (`effects: write`). Lint or budget failures keep the draft on disk for revision; an existing draft requires `--overwrite`. | `--name <slug>`, `--input <file>` (repeatable `.md`/`.txt`/`.jsonl`), `--date <YYYY-MM-DD>` (default today (UTC)), `--overwrite` |
-| `mstar-harness skill-draft promote` | Re-lint and budget-check a draft `SKILL.md`, then write it to an explicit destination: `--to precedent` (`{DECISIONS_DIR}/precedents/`), `--to knowledge` (`{KNOWLEDGE_DIR}/`), `--to workflow-skill` (`.agents/skills/<name>/`), or `--target <dir>`; omitting both refuses `skill-draft.destination-required`; refuses an existing target unless `--force` and never edits host configuration (`effects: write`). | `<draft-dir>`, `--to <precedent / knowledge / workflow-skill>`, `--target <dir>`, `--principles <P1,P2>`, `--source-type <owner-decision / override / adr / pr-disagreement>`, `--force` |
+| `mstar-harness skill-draft generate` | Deterministically write a redacted, human-reviewable `SKILL.md` draft under `{NOTES_DIR}/<date>/skill-drafts/<slug>/` from explicit `--input` files or one structured source (`--from-drift`, `--from-issue`, or `--from-knowledge`), then run skill lint and single-file budget checks (`effects: write`). The four input modes are mutually exclusive. Lint or budget failures keep the draft on disk for revision; an existing draft requires `--overwrite`. | `--name <slug>` (required), `--input <file>` (repeatable regular `.md`/`.txt`/`.jsonl`), `--from-drift <json-file>` (drift candidate from an `audit drift` JSON report), `--key <rootCauseKey>` (selects one candidate when `--from-drift` holds multiple), `--from-issue <id,id,...>` (comma-separated issue IDs read read-only from `collaboration.db`), `--from-knowledge <doc-path>` (regular `.md` verified inside resolved `{KNOWLEDGE_DIR}`), `--date <YYYY-MM-DD>` (default today (UTC)), `--overwrite` |
+| `mstar-harness skill-draft promote` | Re-lint and budget-check a draft `SKILL.md`, then write it to an explicit destination: `--to precedent` (`{DECISIONS_DIR}/precedents/<yyyy-mm-dd>-<slug>.md`), `--to knowledge` (`{KNOWLEDGE_DIR}/<category>/<slug>.md`), `--to workflow-skill` (`.agents/skills/<name>/SKILL.md` plus root `AGENTS.md` marker refresh), or `--target <dir>`; omitting both refuses `skill-draft.destination-required`; refuses an existing target unless `--force` and never edits host configuration (`effects: write`). | `<draft-dir>`, `--to <precedent / knowledge / workflow-skill>`, `--target <dir>`, `--principles <P1,P2>` (required for precedent), `--source-type <owner-decision / override / adr / pr-disagreement>` (required for precedent), `--reconsider-trigger <text>`, `--subsystems <csv>`, `--covered-paths <csv>` (auto-pins `sync_commit` to `HEAD`), `--module <name>`, `--category <dir>`, `--severity <critical\|high\|medium\|low>` (knowledge only), `--force` |
 
 Command help is the flag authority: `mstar-harness schema --family skill-draft`.
 
@@ -222,6 +222,39 @@ Write safety:
 - Writes update only `[language].process` in the selected project (`{HARNESS_DIR}/config.ini`) or global (`~/.mstar/config.ini`) file. Existing sections, comments, blank lines, and keys stay intact, and tracked `.mstarc` stays unchanged.
 - Symlinked targets refuse with `language.symlink-refused`. Missing project harness directories, including an explicit nonexistent `--harness`, refuse with `path.harness-not-found` and leave the filesystem unchanged.
 
+## Seeding the decision corpus (`mstar harness init --decisions`)
+
+`mstar harness init [path]` scaffolds the harness directories, local notes directory, canonical `.gitignore` snippet when the default harness root applies, `.agents/AGENTS.md` harness-layer notes, and selected skill/decision seeds, then returns its created/skipped JSON report. It does **not** update root `AGENTS.md` or run readiness checks itself: run `mstar harness sync-agents --apply` and `mstar setup --check` afterward as separate follow-up steps (its `--help` description states this as an imperative). Decision OS seeding is an explicit opt-in on this verb:
+
+| Option | Behavior |
+|---|---|
+| `--decisions` | Also seed the static read-only `.agents/skills/project-decision/SKILL.md` router and `{DECISIONS_DIR}/` starter documents (`principles.md`, `goals.md`, `autonomy.md`, `precedents/README.md`). Existing files are kept; an unpinned `sync_commit` is pinned on rerun. |
+| `--refresh-skills` | Overwrite the static built-in `.agents/skills` templates with the current CLI templates (`corpus-discovery` always; `project-decision` with `--decisions`; `design-system` when a design surface exists). Symlinked targets refuse. |
+
+`harness init` also seeds `.agents/skills/design-system/SKILL.md` only when `DESIGN.md` or `design-system/` exists; backend and CLI repositories receive no design-system skill. Corpus layer boundaries and lifecycle rules belong to `mstar-doc-corpus` ([decisions contract](../skills/mstar-doc-corpus/references/decisions.md)). `{DECISIONS_DIR}` resolves from `.mstarc` `[config] decisions_dir`, else the candidate chain `.agents/decisions/` then `docs/decisions/`.
+
+## Syncing the AGENTS.md project-skills index (`mstar harness sync-agents`)
+
+`mstar-harness harness sync-agents` (command id `harness.sync-agents`, owning skill `mstar-conventions`) previews (default dry-run) or writes (`--apply`) the idempotent `<!-- mstar:repo-skills:start/end -->` index block in repository-root `AGENTS.md` — distinct from `.agents/AGENTS.md` harness-layer notes. It lists only regular project-local `.agents/skills/*/SKILL.md` directories, includes zero plugin skills, and never touches `CLAUDE.md`.
+
+| Option | Behavior |
+|---|---|
+| `--project-dir <abs>` | Target repository root (defaults to the invocation workspace directory). A non-directory refuses `harness.sync-agents.invalid-dir`. |
+| `--apply` | Write the updated marker block to root `AGENTS.md` (omitted: print dry-run preview only). |
+
+Missing or markerless `AGENTS.md` files do **not** fail: with `--apply`, a missing root `AGENTS.md` is created with `# AGENTS.md` plus the block (`mode: "create-file"`), an existing file without markers gets the block appended (`mode: "append-block"`), and a file with one valid ordered marker pair has that block replaced (`mode: "replace-markers"`); dry-run previews the same `mode` without writing. `harness.sync-agents.markers-invalid` is refused only for duplicated (`start` or `end` count > 1), unbalanced (`start`/`end` counts differ), or reversed (`end` before `start`) markers. Symlinked root `AGENTS.md` or `.agents/skills` refuse `harness.sync-agents.symlink-refused`. MCP publication is `mstar_harness` action `sync-agents` on the `full` profile only.
+
+## Seeding the design-system project skill (`mstar design-md init-skill`)
+
+`mstar-harness design-md init-skill` (command id `design-md.init-skill`, owning skill `mstar-design-md`) seeds the read-only, zero-CLI `.agents/skills/design-system/SKILL.md` template (with `sync_commit` pinned to `HEAD`) and refreshes the interior of an existing root `AGENTS.md` `mstar:repo-skills` marker block if present. It bundles zero plugin skills and never touches `CLAUDE.md`.
+
+| Option | Behavior |
+|---|---|
+| `--project-dir <abs>` | Target repository root (defaults to the invocation workspace directory). |
+| `--force` | Overwrite an existing `.agents/skills/design-system/SKILL.md` file. |
+
+On MCP it is published on `mstar mcp --profile full` as an action of `mstar_design_md` (`design-md` maintenance family); it is withheld from the default `runtime` profile.
+
 ## Read-only drift miner (`mstar audit drift`)
 
 `mstar audit drift` (command id `audit.drift`, `effects: read`, owning skill `mstar-audit`) clusters recurring failure signals by normalized lowercase `rootCauseKey`. It writes nothing, opens no network connection, and spawns no child process. It runs from the CLI regardless of MCP profile. On MCP it is the `drift` action of `mstar_audit`, which is published only on `mstar mcp --profile full` (the default `runtime` profile publishes only `status`, `run`, `planboard`, `verify`, `view`, and `schema`).
@@ -232,13 +265,43 @@ Options for `mstar-harness audit drift` (`audit drift --help` and `schema --comm
 |---|---|
 | `--pr-findings <file>` | Absolute path to an optional operator-supplied PR findings JSON file. Accepts a bare array or `{findings:[...]}`; each entry requires a non-empty `rootCauseKey` and a string or number `pr`, plus optional `source`, `location`, and `observedBehavior`. Findings are read from this file only. |
 | `--harness <path>` | Absolute harness root holding `evidence/` and the collaboration lane. Defaults to the resolved control root or invocation workspace. A nonexistent or non-directory root refuses with `audit.drift.harness-missing` (exit `1`). |
+| `--include-curated-knowledge` | Also scan resolved `{KNOWLEDGE_DIR}` for Markdown documents with frontmatter `promote_candidate: true` and emit `data.curatedCandidates[]` (`effects: read`; writes nothing). |
+| `--include-decisions` | Also scan `{HARNESS_DIR}/{notes,evidence}` for active `owner-decisions.md` overrides, revisions, and sanitized notes and emit `data.decisionOverrides[]` plus decision totals in `data.totals`. |
 
 Signal sources, clustering, and output:
 
 - **Steering Memos:** files matching `evidence/**/steering/memo-*.md` under the harness root. The root-cause key comes from frontmatter `root_cause_key`, else the first dotted token (excluding file extensions) found in frontmatter `counterexample` or the `## Finding` body. The distinct source is the memo's `run_id` line, else the enclosing evidence run directory name, else the file basename. Memos with no root-cause key are grouped into a single `skipped` entry with `rootCauseKey: ""` and reason `no-root-cause-key`.
 - **Issue-store occurrences:** read from the local issue store by `rootCauseKey` (an uninitialized collaboration lane contributes none). Each occurrence source is `<issueId>:<sourceIdentity>` and carries its `location` when present. Store errors refuse with their engine code and recovery.
 - **PR findings:** entries from `--pr-findings`, keyed by `rootCauseKey` with distinct source equal to `pr` (and `reviewers` collected from non-empty `source` values). A missing file refuses with `audit.drift.pr-findings-missing`; malformed JSON or entries refuse with `audit.drift.pr-findings-invalid` (both exit `1` with typed recovery).
-- **Threshold and result:** `data.candidates` contains only clusters with `count >= 2` across `distinctSources >= 2`. Each candidate reports `rootCauseKey`, `count`, `distinctSources`, sorted `sources`, per-kind `signals` (`memos`, `issues`, `prFindings`), optional `reviewers`, a constraint-ladder `carrier` (`remove`, `test`, `lint`, `runtime`, or `prose`), and a `targetSketch`. Every other cluster appears in `data.skipped` with `reason` equal to `no-root-cause-key`, `single-occurrence` (`count < 2`), or `single-source` (`distinctSources < 2`). `data.totals` reports `memosScanned`, `issuesScanned`, and `prFindingsScanned`. Candidates and skipped rows sort by `rootCauseKey` (then `reason`).
+- **Curated knowledge and decision overrides (opt-in):** with `--include-curated-knowledge`, `data.curatedCandidates` lists `{KNOWLEDGE_DIR}` documents marked `promote_candidate: true` for review and promotion. With `--include-decisions`, `data.decisionOverrides` lists active `owner-decisions.md` overrides, revisions, and sanitized notes (with `targetSketch` pointers aimed at `{DECISIONS_DIR}/precedents/` or the core decision files), and `data.totals` also reports `decisionsScanned` and `skippedDecisionBlocks`.
+- **Threshold and result:** `data.candidates` contains only clusters with `count >= 2` across `distinctSources >= 2`. Each candidate reports `rootCauseKey`, `count`, `distinctSources`, sorted `sources`, per-kind `signals` (`memos`, `issues`, `prFindings`), optional `reviewers`, a constraint-ladder `carrier` (`remove`, `test`, `lint`, `runtime`, `prose`, or `skill`), and a `targetSketch`. Every other cluster appears in `data.skipped` with `reason` equal to `no-root-cause-key`, `single-occurrence` (`count < 2`), or `single-source` (`distinctSources < 2`). `data.totals` reports `memosScanned`, `issuesScanned`, and `prFindingsScanned` (plus decision totals when `--include-decisions` is set). Candidates and skipped rows sort by `rootCauseKey` (then `reason`).
+
+## Decision corpus health (`mstar audit health`)
+
+`mstar audit health` (command id `audit.health`, `effects: read`, owning skill `mstar-audit`) is a read-only decision-corpus and subsystem health miner. It writes nothing: suggestions are emitted as zero-write `mstar planboard add` commands. On MCP it is an action of `mstar_audit` on the `full` profile.
+
+| Option | Meaning |
+|---|---|
+| `--project-dir <abs>` | Absolute project root holding `{DECISIONS_DIR}/{principles.md,goals.md,autonomy.md}` and `.agents/skills/project-decision/SKILL.md`; defaults to the invocation workspace. A nonexistent project root refuses `audit.health.project-missing`. |
+| `--harness <abs>` | Absolute harness root holding `notes/`, `evidence/`, and `planboard.md`; defaults to the resolved control root or `<project-dir>/.mstar` when present. A nonexistent explicit harness refuses `audit.health.harness-missing`. |
+
+Behavior: checks `{DECISIONS_DIR}` core files and active `precedents/*.md` for `sync_commit` drift, line budget, Autonomy Tiers, and subsystem goals; advises `decisions.router-missing` when the fixed `project-decision` router skill is absent; summarizes active `owner-decisions.md` overrides and `planboard.md` counts; refuses `audit.health.decisions-missing` (exit `1`) with recovery `mstar harness init --decisions` when the decision corpus is absent, and refuses `audit.health.symlink-refused` on symlinked corpus paths.
+
+## Decision calibration evaluation (`mstar audit decision-eval`)
+
+`mstar audit decision-eval <mode>` (command id `audit.decision-eval`, owning skill `mstar-audit`) runs the file-native blind close-call decision calibration harness. `mode` is required and one of `init`, `lint`, or `score`; on MCP it is an action of `mstar_audit` on the `full` profile. Blind `packets/` are kept separate from `sealed/` ground truth so ground-truth labels never enter the packet the model sees.
+
+| Option | Meaning |
+|---|---|
+| `<mode>` | Positional required mode: `init` (scaffold), `lint` (read-only pre-flight), or `score` (score predictions). |
+| `--dir <abs>` | Absolute eval directory holding `packets/` and `sealed/`; defaults to `{HARNESS_DIR}/evals/decisions`. |
+| `--harness <abs>` | Absolute harness root holding `notes/` and `evidence/`; defaults to the resolved control root or `<cwd>/.mstar`. |
+| `--from-overrides` | `init` only: seed redacted discriminating draft stubs from `owner-decisions.md` overrides. |
+| `--force` | `init` only: overwrite existing `packets/cases.json` and `sealed/ground-truth.json` (refuses `audit.decision-eval.exists` otherwise). |
+| `--arm-b <file>` | `score` only (required): path to a `closecall-predictions/v1` JSON file for Arm B. |
+| `--arm-a <file>` | `score` only (optional): path to a `closecall-predictions/v1` JSON file for Arm A baseline. |
+
+Modes: `init` scaffolds the blind packets and sealed ground truth (`effects: read, write` on `init`; `lint` and `score` are read-only). `lint` runs leakage, schema, and balance pre-flight checks and refuses `audit.decision-eval.lint-failed` on failure. `score` scores Arm B predictions (and optional Arm A) with saturation and `L1` eligibility checks; malformed or missing prediction files refuse `audit.decision-eval.invalid-predictions` / `audit.decision-eval.missing`.
 
 ## PR check and bot settlement (`mstar pr checks`)
 
@@ -282,11 +345,16 @@ The `verify` family (`mstar-harness verify`, MCP `mstar_verify`) manages Base-fi
 
 ## Repository lint gates (`mstar lint`)
 
-The `lint` command (`mstar-harness lint`; MCP `mstar_lint` is published only on `mstar mcp --profile full`, while the CLI is unchanged) supports three repo-level generic checks that default their target to the git checkout root when omitted. Run `mstar-harness lint --help` for full details, or run all three against `origin/main` (falling back to `HEAD~1`) via `bun run lint:test-hygiene`:
+The `lint` command (`mstar-harness lint`; MCP `mstar_lint` is published only on `mstar mcp --profile full`, while the CLI is unchanged) supports `--type` values `plan | skill | report | code | finding | provenance | specs | adr | acceptance | iteration | knowledge | markdown | compound | design-md | repo-skills | decisions | test-hygiene | locked-paths | arch-boundary`. The three diff-scoped repository checks (`test-hygiene`, `locked-paths`, `arch-boundary`) default their target to the git checkout root when omitted; run them against `origin/main` (falling back to `HEAD~1`) via `bun run lint:test-hygiene`:
 
 - `mstar-harness lint --type test-hygiene --diff-base <ref>` — runs the diff-scoped (changed files and lines) test-hygiene ratchet for internal relative collaborator mocks, test-only exports, new non-invariant `src/*.test.*` mirrors, and V2 anti-accretion checks (`lint.test-hygiene.twin-file`, `lint.test-hygiene.bloated-file-growth`, `lint.test-hygiene.accretion-ratio`). Controlled by `.mstarc [testing]`: `ratchet` (`warn | error | off`, default `warn`; `ratchet = off` disables all `test-hygiene` checks), `invariant_paths` (comma-separated globs), `twin_file` (`error | warn | off`, inherits `ratchet`), `bloated_file_growth` (`warn | error | off`, default `warn`), `max_test_file_lines` (positive integer, default `1500`), `accretion_ratio` (`warn | error | off`, default `warn`), and `max_test_to_prod_ratio` (positive finite decimal matching `/^(?:\d+(?:\.\d+)?|\.\d+)$/`, rejecting `2e0` / `+1.5`, default `1.5`). The `accretion_ratio` check enforces the anti-noise floor `MIN_ACCRETION_NET_TEST_LINES = 80` (evaluates only when `diffTotals.prodAdded > 0` — added non-test production lines only, excluding deletions — `netTestLines = diffTotals.testAdded - diffTotals.testDeleted >= 80`, and `netTestLines / diffTotals.prodAdded > max_test_to_prod_ratio`).
 - `mstar-harness lint --type locked-paths --diff-base <ref>` — runs the symmetric CI tamper-lock diff gate against `.mstar/locked-paths.json` (`{ paths, reason, unlocked_records? }`). Locked paths pass only with matching `unlocked_records[]` entries recorded via `mstar verify unlock-tests --paths <path> --reason "<why>"`.
 - `mstar-harness lint --type arch-boundary [--diff-base <ref>]` — checks extracted imports against repeatable `.mstarc [architecture] deny_import=<fromGlob>-><toGlob>` rules (no-op when unconfigured; omits `--diff-base` for a full-repo scan).
+- `mstar-harness lint --type decisions [target]` — validates the resolved `{DECISIONS_DIR}` corpus (`principles.md`, `goals.md`, `autonomy.md`, and `precedents/*.md` excluding `README.md`): frontmatter `kind`, `sync_commit` and `covered_paths`, balanced fences, zero local-harness path leaks, `goals.md` Subsystem/Goal/Guardrail table, `autonomy.md` L0/L1/revocation declarations, precedent filenames (`YYYY-MM-DD-<slug>.md`) and frontmatter, and a non-blocking 80-line `decisions.length-advisory` on `principles.md`/`goals.md`. Stale `sync_commit` (`decisions.sync-commit-stale`) is an advisory warning/marker (`exit 0` when nothing else fails); missing or unreachable `sync_commit` and missing core files (`decisions.file-missing`) remain hard violations (`exit 1`). Symlinked paths refuse `decisions.symlink-refused`, and an absent corpus fails `decisions.corpus-missing`.
+- `mstar-harness lint --type repo-skills [target]` — checks project-local `.agents/skills/*/SKILL.md` structure/frontmatter, links, and budgets, plus `sync_commit` metadata and the root `AGENTS.md` `mstar:repo-skills` index block. `repo-skills.sync-commit-stale` and `repo-skills.agents-index-drift` are non-blocking advisory warnings/markers (recover the index with `mstar harness sync-agents --apply`); `repo-skills.sync-commit-missing`, `repo-skills.sync-commit-invalid`, broken links, and structural violations refuse with `exit 1`.
+- `mstar-harness lint --type design-md [target]` — validates `DESIGN.md` token frontmatter groups and references, contrast and fixture parity, `designSystem.generatedStylesheet` / `designSystem.consumerRoots` custom-property resolution, and consumer dangling `var(--*)` / `bg-(--*)` references. A `.mstarc` `[config] design_system_check` command is surfaced in the result as `configuredCheck` and is never auto-executed. Target may be omitted (defaults to the checkout root) or point at the directory/file to check.
+
+Rule profiles: `--profile generic` (default) runs rules that hold for any repository and refuses explicit mstar-only types (`plan`, `report`, `finding`, `acceptance`, `iteration`, `provenance`) with a usage error naming `--profile mstar`; `--profile mstar` adds the harness methodology rules. Pass `--diff-base <ref>` to scope findings to the change against that ref, and `--annotations` to emit GitHub Actions `::error` annotations.
 
 ## /amazing-audit
 

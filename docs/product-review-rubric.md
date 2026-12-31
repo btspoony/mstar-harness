@@ -2,7 +2,7 @@
 
 Rubric revision `r1` (2026-12-16). Status: **uncalibrated** — no human-rated anchor set is recorded yet, so every score without recorded agreement is reported as `uncalibrated`.
 
-The decision this rubric formerly served is a frozen rejected proposal at [goal-contracted delivery with independent blind product review](adr/rejected/process/2026-12-11-goal-driven-delivery.md), superseded by [RC7 light-ceremony convergence](adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md). It is an optional, durable process document only: no judge service, scoring dependency, store row, schema field or command accompanies it, and offline anchor calibration is retired as a promotion gate. The runtime scoring method is [`scoring-rubric.md`](../skills/mstar-verification/references/evaluation/scoring-rubric.md), and the blind packet and eligibility rules are [`blind-review.md`](../skills/mstar-verification/references/evaluation/blind-review.md).
+The decision this rubric formerly served is a frozen rejected proposal at [goal-contracted delivery with independent blind product review](adr/rejected/process/2026-12-11-goal-driven-delivery.md), historically superseded by [RC7 light-ceremony convergence](adr/archived/process/2026-12-21-rc7-light-ceremony-convergence.md) (archived history, not current authority). It is an optional, durable process document only: no judge service, scoring dependency, store row, schema field or command accompanies it, and offline anchor calibration is retired as a promotion gate. The runtime scoring method is [`scoring-rubric.md`](../skills/mstar-verification/references/evaluation/scoring-rubric.md), and the blind packet and eligibility rules are [`blind-review.md`](../skills/mstar-verification/references/evaluation/blind-review.md).
 
 ## Dimensions and observable anchors
 
@@ -27,8 +27,8 @@ Each finding states the goal item, criterion or prototype element it concerns an
 5. Where the exact same evidence carries a human rating, record the dimension additionally as `human-rated` with a reference to that rating. A human rating never stands in for missing criterion evidence: a criterion whose named evidence is `missing` stays unmet whatever rating exists.
 6. A criterion whose named evidence type is missing remains unmet; a rating, abstention or human rating never satisfies a missing evidence record.
 7. No total, average, weighted score or pass threshold is produced. No score enters an automatic completion, product-direction, priority or merge decision; PM Acceptance remains the sole completion authority and merge authorization keeps its existing path.
-8. Without observed judge identity, report the score without that identity and make no cross-model claim. Record the reviewer's model-family eligibility in the blind record, or `cross-family: unavailable` with the reason; that limitation leaves the product dimension uncovered at PM Acceptance.
-9. Blind inputs exclude source, diffs, identities, plan narrative, task reports, self-assessment, QC verdicts, previous judgments, human labels and feedback exports; human-rated anchor labels stay out of the blind packet.
+8. Without observed judge identity, report the score without that identity and make no cross-model claim. Record the reviewer's observed model identity (or why it was unobserved), session independence and truncation state out of band in the blind record. The verifier is a fresh, uninvolved session inheriting the host default model — cross-family model selection is optional, not an eligibility requirement, and never by itself leaves the product dimension uncovered at PM Acceptance.
+9. Blind inputs carry only the packet's inputs — four for a sidecar packet (frozen Goal Contract revision, confirmed prototype revision or `N/A`, Base Observation Bundle or `base_status` with `base_reason`, and CP-k Observation Bundle plus In-slice/Deferred claims), or the three standard-packet inputs per `blind-review.md` — and exclude source, diffs, identities, plan/task narrative, task reports, self-assessments, review views, prior verdicts/scores, previous judgments, human labels, operator ratings and feedback exports; human-rated anchor labels stay out of the blind packet.
 
 ## Calibration status and anchor-set record
 
@@ -39,6 +39,6 @@ No human-rated example set has been recorded for revision `r1`, and no judge-hum
 | Rubric revision | `r1` |
 | Human-rated anchor set | `none recorded` |
 | Judge-human agreement | `none recorded` — scores without recorded agreement are `uncalibrated` |
-| Fixed-cohort adoption evidence | retired as a gate — optional uncalibrated advisory rubric per the [RC7 light-ceremony convergence ADR](adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md) |
+| Fixed-cohort adoption evidence | retired as a gate — optional uncalibrated advisory rubric, per the historical [RC7 light-ceremony convergence ADR](adr/archived/process/2026-12-21-rc7-light-ceremony-convergence.md) (archived history) |
 
 Calibration is optional and retired as a promotion gate. If a later revision elects to calibrate an anchor set, keep human-rated examples and anchor explanations separate from blind inputs, split tuning and held-out cases, freeze ratings, compare per dimension over comparable pairs, and report agreements, abstentions and exclusions separately. Without measured agreement, label results `uncalibrated`; when disagreement concentrates on a dimension, revisit its anchors.

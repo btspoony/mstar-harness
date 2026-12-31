@@ -15,7 +15,7 @@ hosted Linear MCP server. Reusable whenever a local authority grows a projection
 
 ## Split the binding in two layers
 
-A repository-level config file (`<repo-root>/.mstarc` in this repo) answers **how to connect** — its `[linear]` block is exactly five fields (`enabled`, `mode`, `workspace`, `team`, `repo`; `packages/engine/src/kernel/mstarc.ts`); `repo` is the marker identity override used when the checkout has no origin remote; the store's own
+A repository-level config file (the repo-root .mstarc file in this repo) answers **how to connect** — its `[linear]` block is exactly five fields (`enabled`, `mode`, `workspace`, `team`, `repo`; `packages/engine/src/kernel/mstarc.ts`); `repo` is the marker identity override used when the checkout has no origin remote; the store's own
 project row answers **what maps to what**. Putting the remote project name in the repo file freezes the binding at
 "one repo, one remote project" — a store project is the natural owner of "which remote project do I mirror", and one
 repo legitimately has several.
@@ -28,7 +28,7 @@ silently falls back to a default path.
 
 A config reader that walks **up** from the working directory will happily adopt a parent directory's configuration.
 In a worktree layout that parent is another repo. The reader for connection identity must resolve to
-`<repo-root>/.mstarc` and never walk; "absent" is a named answer, not an invitation to inherit (pinned by `dashboard-view.test.ts` "a parent directory's .mstarc is never inherited").
+the repo-root .mstarc file and never walk; "absent" is a named answer, not an invitation to inherit (pinned by dashboard-view.test.ts "a parent directory's .mstarc is never inherited").
 
 ## One transaction per ledger verb, and say so
 
@@ -38,7 +38,7 @@ resumption safe is what blocks it. Each public verb owns exactly one `begin imme
 wider unit calls verbs in sequence and relies on per-verb receipts.
 
 Record the rule in the durable decision record, not only in the module header — the next consumer builds against the
-contract (`docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md` is the current owner).
+contract ([2026-11-19-host-owned-linear-io.md](../../adr/implemented/architecture/2026-11-19-host-owned-linear-io.md) is the current owner).
 
 ## A cursor that advances past a failure strands it forever
 
@@ -85,7 +85,7 @@ The credential lesson generalizes: an application that stores its own OAuth cred
 up owning a second authorization surface beside the agent's own tools, and the two carry different scope
 vocabularies. The standing model is the opposite — the host's standard MCP server performs every external call with
 credentials the host already manages, and the local authority only feeds plans and consumes results
-(`docs/adr/implemented/architecture/2026-11-19-host-owned-linear-io.md`). No transport, token, or socket lives in
+([2026-11-19-host-owned-linear-io.md](../../adr/implemented/architecture/2026-11-19-host-owned-linear-io.md)). No transport, token, or socket lives in
 the local code, so the unverified-tool-inventory gap of the first write iteration cannot recur: the tool list is
 discovered at runtime by the agent that holds the tools.
 

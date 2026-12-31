@@ -25,7 +25,7 @@ tags:
 
 ## Problem
 
-A report-only workflow could be completed normally, and then have **only** its stored handoff rewritten (`handoff.state` set back to `accepted`, `completed_at` dropped, optionally an `integration` record added) — after which `workflow-close` succeeded and wrote the terminal status, the root registry entry was unregistered, and the phase gate reported OK. The document that was closed was precisely the contaminated shape the coherence validator existed to reject.
+A report-only workflow could be completed normally, and then have **only** its stored handoff rewritten (handoff.state set back to `accepted`, `completed_at` dropped, optionally an `integration` record added) — after which `workflow-close` succeeded and wrote the terminal status, the root registry entry was unregistered, and the phase gate reported OK. The document that was closed was precisely the contaminated shape the coherence validator existed to reject.
 
 ## Symptoms
 
@@ -57,7 +57,7 @@ if (row.status === "Done" && !completed) {
 // ...the contamination / worktree / branch / lease checks now run for this shape too
 ```
 
-**Live shape (2026-11-09):** the file-route `handoff` block this episode rewrote was retired with the FILE plan-pm protocol — the remaining `handoff` references are migration sources only (`execution-import-rows.ts` projects a legacy `handoff` into the row's `completion`; `validateWorkflowSnapshot` treats imported snapshots as migration input). The durable form of the rule now lives in `packages/engine/src/kernel/coordination-primitives.ts`: `validateRowCoordination` / `validateCompletionRecord` state the required members (source branch/SHA, worktree, QC + QA evidence refs, integration record per route) as **violations of the stored block**, and `rowValidationRoute` derives the route from the snapshot rather than from caller input. When you add a member there, the same discipline applies: a `Done` row's required facts are asserted, never used as a guard that skips the rest of the checks.
+**Live shape (2026-11-09):** the file-route `handoff` block this episode rewrote was retired with the FILE plan-pm protocol — the remaining `handoff` references are migration sources only (execution-import-rows.ts projects a legacy `handoff` into the row's `completion`; `validateWorkflowSnapshot` treats imported snapshots as migration input). The durable form of the rule now lives in `packages/engine/src/kernel/coordination-primitives.ts`: `validateRowCoordination` / `validateCompletionRecord` state the required members (source branch/SHA, worktree, QC + QA evidence refs, integration record per route) as **violations of the stored block**, and `rowValidationRoute` derives the route from the snapshot rather than from caller input. When you add a member there, the same discipline applies: a `Done` row's required facts are asserted, never used as a guard that skips the rest of the checks.
 
 Because the requirement lives in the snapshot validator, **every door inherits it** rather than each writer having to remember it:
 
@@ -87,4 +87,4 @@ Stored state is an input the reader does not control, so "I only validate the sh
 
 ## Source
 
-Iteration `iter-<plan-id>`, plan `<plan-id>` (#270). Evidence: the plan QC consolidated, the security/correctness seat's round-1 reproduction and round-2 revalidation, the closure-round report, and the L4 QA report — all under `{SDD_DIR}/review/` for that plan. Related: `architecture-patterns/route-specific-completion-and-identity-repair.md` (route-specific completion predicates), `architecture-patterns/indivisible-verdict-action-window.md` (the refusal-before-mutation window the close path preserves).
+Iteration `iter-<plan-id>`, plan `<plan-id>` (#270). Evidence: the plan QC consolidated, the security/correctness seat's round-1 reproduction and round-2 revalidation, the closure-round report, and the L4 QA report — all under `{SDD_DIR}/review/` for that plan. Related: `docs/knowledge/architecture-patterns/route-specific-completion-and-identity-repair.md` (route-specific completion predicates), `docs/knowledge/architecture-patterns/indivisible-verdict-action-window.md` (the refusal-before-mutation window the close path preserves).

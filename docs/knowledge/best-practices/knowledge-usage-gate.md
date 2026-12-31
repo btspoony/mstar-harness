@@ -34,7 +34,7 @@ Audit 2026-08-22 发现：原 harness 中 knowledge 的使用是**条件式**的
    - `mstar-harness-core` 信息源优先级 = 用户指令 → `AGENTS.md`/`CLAUDE.md` → **当轮相关 knowledge 文档（按路径与 frontmatter 直接发现）** → `mstar-*` skills → 角色正文。
    - Knowledge **永不**高于用户 / AGENTS。
    - 只读筛选元数据（title/description/lifecycle）再读命中正文，不要求通读全库。
-2. **链接级输入（增强）**：`plans[].metadata` 的 `primary_spec` / `spec_refs` / `iteration_compass` / `iteration_refs` 仍须读取（`knowledge-and-designs.md`）——冻结输入是强约束，发现式扫描是默认义务。
+2. **链接级输入（增强）**：`plans[].metadata` 的 `primary_spec` / `spec_refs` / `iteration_compass` / `iteration_refs` 仍须读取（knowledge-and-designs.md）——冻结输入是强约束，发现式扫描是默认义务。
 
 **生命周期位置**：iteration Phase 1 §1.1 Research 直接扫描 `{KNOWLEDGE_DIR}` 取 knowledge 候选；implement 派工前默认扫描（即使 metadata 无链接）；iteration-close 结晶时同时检查旧知识是否过时（`mstar-knowledge` `## Workflow — Maintain`）。
 
@@ -52,7 +52,7 @@ Audit 2026-08-22 发现：原 harness 中 knowledge 的使用是**条件式**的
 
 ## Examples
 
-- 本迭代（iter-<plan-id>）实现前，任务 reviewer 与 implementer 通过路径 + frontmatter 发现 `architecture-patterns/` 既有模式，避免重复设计。
+- 本迭代（iter-<plan-id>）实现前，任务 reviewer 与 implementer 通过路径 + frontmatter 发现 `docs/knowledge/architecture-patterns/` 既有模式，避免重复设计。
 - 反例（改造前）：`plans[].metadata` 未登记 knowledge 链接时，implementer 不读 `{KNOWLEDGE_DIR}`，重复了既有坑。
 
 ## 相关
