@@ -2,7 +2,7 @@
 
 Status: implemented — the completion payload member is `acceptance`, the prepare flag is `--acceptance-gate`, and stored rows written as `qa` read through one acknowledgement.
 Archived: 2026-12-31 — superseded by the retirement of execution-store completion rows for file-native runs
-Superseded-by: 2026-12-29-retire-execution-store-for-file-native-runs.md
+Superseded-by: docs/adr/implemented/architecture/2026-12-29-retire-execution-store-for-file-native-runs.md
 Date: 2026-11-11
 
 Scope: `packages/engine/src/coordination-transitions.ts`, `coordination-write.ts`, `execution-coordination.ts`, `execution-import-rows.ts`, `store-db.ts`, `packages/commands/src/families/plan.ts`, and the skill prose that documents the completion payload.
