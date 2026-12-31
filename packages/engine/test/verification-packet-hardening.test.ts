@@ -303,6 +303,33 @@ describe("recordVerification canonical packet observation scope", () => {
     expect(res.attempt.verdict).toBe("on-track");
   });
 
+  test("accepts a canonical packet whose live feature invariants embed a fenced Producer Observation example", () => {
+    const harness = freshHarness("invariants-fenced-bundle");
+    initVerification({ harnessRoot: harness, runId: "test-run", goal: "Synthetic goal." });
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+      liveFeatureInvariants: [
+        "```md",
+        "### Producer Observation",
+        "",
+        "- example output line",
+        "```",
+      ].join("\n"),
+    });
+    const res = recordVerification({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "on-track",
+      packetPath: packet.packet_path,
+    });
+    expect(res.attempt.verdict).toBe("on-track");
+  });
+
   test("refuses a packet whose Observations section carries diff or prior-verdict markers", () => {
     const markers = ["@@ -1,3 +1,3 @@", "diff --git a/x b/x", "QC Verdict: PASS"];
     for (const [index, marker] of markers.entries()) {
@@ -550,6 +577,42 @@ describe("recordVerification canonical packet observation scope", () => {
     writeText(
       packet.packet_path,
       `${fencedBody}\`\`\`\n\n## Observations\n\n12 pass\n0 fail\nexit code 0\n`,
+    );
+    const err = expectVerificationError(
+      () => recordVerification({
+        harnessRoot: harness,
+        runId: "test-run",
+        cp: "CP1",
+        cpSha: "sha-1",
+        verdict: "on-track",
+        packetPath: packet.packet_path,
+      }),
+      "verify.packet-contaminated",
+    );
+    expect(err.message).toContain("mstar verify packet");
+  });
+
+  test("refuses a packet that renames the canonical Prototype Baseline and appends a replacement after contaminated Observations", () => {
+    const harness = freshHarness("observations-renamed-baseline");
+    initVerification({ harnessRoot: harness, runId: "test-run", goal: "Synthetic goal." });
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+    });
+    const originalBody = readFileSync(packet.packet_path, "utf8");
+    const renamedBody = originalBody.replace("\n## Prototype Baseline\n", "\n## Baseline Renamed\n");
+    expect(renamedBody).not.toBe(originalBody);
+    expect(renamedBody).toContain("\n## Baseline Renamed\n");
+    const contaminatedBody = renamedBody.replace(
+      "### Producer Observation\n\n12 pass\n",
+      "### Producer Observation\n\n12 pass\nQC Verdict: PASS\n",
+    );
+    expect(contaminatedBody).toContain("QC Verdict: PASS");
+    writeText(
+      packet.packet_path,
+      `${contaminatedBody}\n## Prototype Baseline\n\n- prototype_revision: p1\n\n## Observations\n\n12 pass\n0 fail\nexit code 0\n`,
     );
     const err = expectVerificationError(
       () => recordVerification({

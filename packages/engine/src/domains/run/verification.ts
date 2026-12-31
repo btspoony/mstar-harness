@@ -1762,27 +1762,32 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   }
   if (invariantsLine === -1) return null;
   const headings: Array<{ index: number; title: string; inFence: boolean }> = [];
+  const bundleHeadings: Array<{ index: number; inFence: boolean }> = [];
   const inFence = fencedCodeTracker();
+  let fencedObservationsSeen = false;
   let fencedObservationBundle = false;
   for (let index = invariantsLine + 1; index < lines.length; index += 1) {
     const line = lines[index]!;
     const fenced = inFence(line);
     const match = /^ {0,3}##\s+(.*?)\s*#*\s*$/.exec(line);
     if (match !== null) {
-      headings.push({ index, title: match[1]!.trim(), inFence: fenced });
+      const title = match[1]!.trim();
+      headings.push({ index, title, inFence: fenced });
+      if (fenced && title === "Observations") fencedObservationsSeen = true;
       continue;
     }
-    if (!fenced) continue;
     const bundleMatch = /^ {0,3}###\s+(.*?)\s*#*\s*$/.exec(line);
     if (bundleMatch === null) continue;
     const bundleTitle = bundleMatch[1]!.trim();
     if (
-      bundleTitle === "Producer Observation" ||
-      bundleTitle === "Base Observation Bundle" ||
-      bundleTitle === "CP Observation Bundle"
+      bundleTitle !== "Producer Observation" &&
+      bundleTitle !== "Base Observation Bundle" &&
+      bundleTitle !== "CP Observation Bundle"
     ) {
-      fencedObservationBundle = true;
+      continue;
     }
+    bundleHeadings.push({ index, inFence: fenced });
+    if (fenced && fencedObservationsSeen) fencedObservationBundle = true;
   }
   if (fencedObservationBundle) return null;
   let prototypeIndex = -1;
@@ -1794,6 +1799,13 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   }
   if (prototypeIndex === -1) return null;
   const prototype = headings[prototypeIndex]!;
+  const hasUnfencedObservationsBeforePrototype = headings.some(
+    (heading) => heading.title === "Observations" && !heading.inFence && heading.index < prototype.index,
+  );
+  const hasUnfencedBundleBeforePrototype = bundleHeadings.some(
+    (bundle) => !bundle.inFence && bundle.index < prototype.index,
+  );
+  if (hasUnfencedObservationsBeforePrototype || hasUnfencedBundleBeforePrototype) return null;
   const prototypeNext = headings[prototypeIndex + 1] ?? null;
   if (prototypeNext === null || prototypeNext.inFence) return null;
   const isCanonicalBulletBlock = (startLine: number, endLine: number, firstBulletPrefix: string): boolean => {
