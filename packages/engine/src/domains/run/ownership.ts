@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { normalizeRepoPath } from "../lint/arch-boundary.js";
+import { normalizeRepoPath } from "../../kernel/repo-glob.js";
 import { RunError } from "./errors.js";
 import type { RunLedger, RunTrack } from "./types.js";
 

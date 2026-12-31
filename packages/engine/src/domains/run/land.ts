@@ -1,7 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { gitIsAncestor, gitObjectExists, gitOutput, gitRead } from "../../kernel/git-probe.js";
-import { matchRepoGlob } from "../lint/arch-boundary.js";
+import { matchRepoGlob } from "../../kernel/repo-glob.js";
 import { RunError } from "./errors.js";
 import { normalizePath } from "./ownership.js";
 import { acquireMergeLock, releaseMergeLock } from "./lock.js";
