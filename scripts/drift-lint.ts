@@ -180,12 +180,15 @@
  * (`CHANGELOG*`, `.changes/`, `docs/adr/`, historical migration docs) are
  * excluded, and `CONCEPTS.md`'s `### Retired terms` section is exempt.
  * 23. retired CLI/store instructions (`checkRetiredCliStoreInstructions`):
- * scans Markdown/MDC files under `skills/`, `rules/`, `agents/`,
- * `agy/agents/`, `codex/agents/`, `commands/`, `.agents/skills/` plus
- * `scripts/package-qoder-plugin.ts`, and fails active `mstar(-harness)?
- * status validate`, `mstar(-harness)? store init`, `mstar(-harness)? plan
- * run|prepare|status|done`, and active `store.db` authority/write lines.
- * Explicit retirement or negation clauses in the same clause are exempt.
+ * scans Markdown/MDC/TOML files under `skills/`, `rules/`, `agents/`,
+ * `agy/agents/`, `codex/agents/`, `commands/`, `.agents/skills/`,
+ * `packages/opencode-v2/agents/` plus `scripts/package-qoder-plugin.ts`
+ * and `hooks/hooks.json`, and fails active `mstar(-harness)? status
+ * validate`, `mstar(-harness)? store init`, `mstar(-harness)? plan
+ * run|prepare|status|done|show|complete|bind`, `mstar(-harness)?
+ * workflow|session|persist|sdd|iteration`, and active `store.db`
+ * authority/write lines. Explicit retirement or negation clauses in the
+ * same comma-delimited clause are exempt.
  * 24. role preset parity (`checkRolePresetParity`):
  * compares `mstar-roles/SKILL.md` preset rows and role reference
  * `Skill Preset` sections against task-selected targets in
@@ -216,6 +219,7 @@ import { dirname, join, relative } from "node:path";
 import { getCommandDefinitions } from "../packages/commands/src/definitions.ts";
 import { MAINTENANCE_TOOL_PROFILE, RUNTIME_TOOL_PROFILE } from "../packages/commands/src/tool-profiles.ts";
 import { checkAdrTree, summarizeAdrCheck, type AdrCheckResult } from "./adr-check.ts";
+import { RETIRED_CLI_COMMAND, extractCliGrammar, type CliGrammar } from "./cli-grammar.ts";
 import { commentMask } from "./ascii-literal-utils.ts";
 import {
   RULE_DUPLICATION_ALLOWLIST,
@@ -1322,6 +1326,195 @@ export function checkUseCliSkillCliCitations(
     failures.push(...row.failures);
   }
   return { filesScanned: files.length, cliCitationsChecked, failures };
+}
+
+export const CLI_GRAMMAR_SCAN_ROOTS = [
+  "skills",
+  "rules",
+  "agents",
+  "codex/agents",
+  "packages/opencode-v2/agents",
+] as const;
+export const CLI_GRAMMAR_SCAN_FILES = ["hooks/hooks.json"] as const;
+const CLI_GRAMMAR_SCAN_EXTS = [".md", ".mdc", ".toml"] as const;
+const CLI_GRAMMAR_SHELL_PREFIXES = new Set(["then", "else", "if", "elif", "do", "and", "or", "!", "sudo", "env", "time", "exec"]);
+
+/** Guard 1 grammar corpus read: all doc/skill/agent/hook surfaces, guard-or-clear-error. */
+export function readCliGrammarCorpus(repoRoot: string): {
+  files: Array<{ rel: string; text: string }>;
+  failures: string[];
+} {
+  const files: Array<{ rel: string; text: string }> = [];
+  const failures: string[] = [];
+  const addFile = (rel: string): void => {
+    try {
+      files.push({ rel, text: readFileSync(join(repoRoot, rel), "utf8") });
+    } catch (error) {
+      failures.push(`Guard 1 CLI grammar corpus read: ${rel} - ${(error as Error).message}`);
+    }
+  };
+  const walk = (relDir: string): void => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(join(repoRoot, relDir), { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      failures.push(`Guard 1 CLI grammar corpus read: ${relDir} - ${(error as Error).message}`);
+      return;
+    }
+    for (const entry of entries) {
+      const rel = `${relDir}/${entry.name}`;
+      if (entry.isDirectory()) walk(rel);
+      else if (entry.isFile() && CLI_GRAMMAR_SCAN_EXTS.some((ext) => entry.name.endsWith(ext))) addFile(rel);
+    }
+  };
+  for (const dir of CLI_GRAMMAR_SCAN_ROOTS) walk(dir);
+  for (const rel of CLI_GRAMMAR_SCAN_FILES) addFile(rel);
+  return { files, failures };
+}
+
+type CliGrammarPathMatch = { verbs: string[]; consumed: number };
+
+function matchCliGrammarPath(path: readonly string[], grammar: CliGrammar): CliGrammarPathMatch | undefined {
+  const prefixVerbs = (candidate: string): string[] =>
+    [...grammar.verbs].filter((verb) => verb.startsWith(`${candidate} `));
+  for (let end = path.length; end >= 1; end -= 1) {
+    const base = path.slice(0, end);
+    const last = base[end - 1]!;
+    const separator = last.includes("|") ? "|" : last.includes("/") ? "/" : null;
+    if (separator !== null) {
+      const alternatives = last.split(separator).filter(Boolean);
+      if (alternatives.length > 1) {
+        const expanded = alternatives.map((alternative) => [...base.slice(0, -1), alternative].join(" "));
+        if (expanded.every((verb) => grammar.verbs.has(verb))) {
+          return { verbs: expanded, consumed: end };
+        }
+      }
+    }
+    const candidate = base.join(" ");
+    if (grammar.verbs.has(candidate)) return { verbs: [candidate], consumed: end };
+    const family = prefixVerbs(candidate);
+    // see scripts/drift-lint.ts (Guard 1) — a family reference is family-only; executable verbs with trailing
+    // arguments match grammar.verbs above, so trailing tokens after a family prefix stay unknown.
+    if (family.length > 0 && end === path.length) return { verbs: family, consumed: end };
+  }
+  return undefined;
+}
+
+function cliGrammarSpans(rel: string, text: string): Array<{ text: string; line: number }> {
+  const spans: Array<{ text: string; line: number }> = [];
+  for (const match of text.matchAll(/`([^`\n]+)`/g)) {
+    spans.push({ text: match[1]!, line: lineNumberAt(text, match.index ?? 0) });
+  }
+  const lines = text.split(/\r?\n/);
+  let inShellFence = false;
+  for (let index = 0; index < lines.length; index += 1) {
+    const trimmed = lines[index]!.trim();
+    if (/^(?:```|~~~)/.test(trimmed)) {
+      if (!inShellFence) inShellFence = /^(?:```|~~~)\s*(?:bash|sh|shell|zsh)\b/.test(trimmed);
+      else inShellFence = false;
+      continue;
+    }
+    if (inShellFence) {
+      const command = trimmed.replace(/^\$\s+/, "");
+      if (/(?:^|[;&|()\s])(?:mstar|mstar-harness)\s/.test(command)) spans.push({ text: command, line: index + 1 });
+    }
+  }
+  if (rel.endsWith(".json")) {
+    try {
+      const walk = (value: unknown): void => {
+        if (typeof value === "string") {
+          if (/^\s*(?:mstar|mstar-harness)\s/.test(value)) spans.push({ text: value.trim(), line: 1 });
+        } else if (Array.isArray(value)) {
+          for (const item of value) walk(item);
+        } else if (value !== null && typeof value === "object") {
+          for (const item of Object.values(value)) walk(item);
+        }
+      };
+      walk(JSON.parse(text));
+    } catch {
+      // see scripts/drift-lint.ts (Guard 1) — malformed JSON is outside this guard's contract; the caller still scans backticked spans.
+    }
+  }
+  if (rel.endsWith(".toml")) {
+    for (const match of text.matchAll(/"((?:\\.|[^"\\])*)"/g)) {
+      const value = match[1]!.replace(/\\"/g, '"');
+      if (/^\s*(?:mstar|mstar-harness)\s/.test(value)) {
+        spans.push({ text: value.trim(), line: lineNumberAt(text, match.index ?? 0) });
+      }
+    }
+  }
+  return spans;
+}
+
+const normalizeCliToken = (token: string): string =>
+  token.replace(/^[`"'(]+/, "").replace(/[`"'.,;!?)\]]+$/, "");
+
+/** Guard 1 grammar half — real command verbs and flags over all documentation surfaces. */
+export function checkCliGrammarCitations(
+  files: Array<{ rel: string; text: string }>,
+  opts: { grammar: CliGrammar; binNames: string[] },
+): { filesScanned: number; citationsChecked: number; failures: string[] } {
+  const failures: string[] = [];
+  let citationsChecked = 0;
+  const bins = new Set(opts.binNames);
+  const checkSegment = (rel: string, line: number, segment: string): void => {
+    const rawTokens = segment.split(/\s+/).map(normalizeCliToken).filter(Boolean);
+    let binIndex = -1;
+    for (let index = 0; index < rawTokens.length; index += 1) {
+      if (!bins.has(rawTokens[index]!)) continue;
+      const before = rawTokens.slice(0, index);
+      if (before.every((token) => CLI_GRAMMAR_SHELL_PREFIXES.has(token))) binIndex = index;
+      else binIndex = -2;
+      break;
+    }
+    if (binIndex < 0) return;
+    const bin = rawTokens[binIndex]!;
+    const tokens = rawTokens.slice(binIndex + 1);
+    if (tokens.length === 0) return;
+    citationsChecked += 1;
+    const path: string[] = [];
+    for (const token of tokens) {
+      if (token === "" || token.startsWith("-") || token === "…" || token === "..." || token.startsWith("<") || token.startsWith("[") || /[$`{}]/.test(token)) break;
+      path.push(token);
+    }
+    if (path.length === 0) return;
+    const match = matchCliGrammarPath(path, opts.grammar);
+    if (!match) {
+      if (INSTALLER_CLI_COMMANDS.includes(path[0]! as (typeof INSTALLER_CLI_COMMANDS)[number])) return;
+      failures.push(
+        `${rel}:${line} citation references unknown or retired CLI command "${bin} ${path.join(" ")}"`,
+      );
+      return;
+    }
+    const allowedFlags = new Set<string>();
+    for (const verb of match.verbs) {
+      for (const flag of opts.grammar.flagsByVerb.get(verb) ?? []) allowedFlags.add(flag);
+    }
+    for (const token of tokens.slice(match.consumed)) {
+      if (token === "--") break;
+      if (!token.startsWith("-") || /[[\]<>|]/.test(token)) continue;
+      const cleaned = token.replace(/[,.;:!?)\]]+$/g, "");
+      const equals = cleaned.indexOf("=");
+      const flag = equals < 0 ? cleaned : cleaned.slice(0, equals);
+      if (!/^--?[A-Za-z][A-Za-z0-9-]*$/.test(flag)) continue;
+      if (!allowedFlags.has(flag)) {
+        failures.push(
+          `${rel}:${line} citation references unsupported option ${flag} for "${bin} ${match.verbs[0]}"`,
+        );
+      }
+    }
+  };
+  for (const { rel, text } of files) {
+    for (const span of cliGrammarSpans(rel, text)) {
+      const segments = span.text
+        .split(/\s*(?:&&|\|\||;|\s\|\s)\s*|\s+(?:then|and)\s+(?=(?:mstar|mstar-harness)\b)/)
+        .map((segment) => segment.trim())
+        .filter(Boolean);
+      for (const segment of segments) checkSegment(rel, span.line, segment);
+    }
+  }
+  return { filesScanned: files.length, citationsChecked, failures };
 }
 
 /** Declared CLI bin names — the manifest is SSOT, never a hardcoded list.
@@ -3827,22 +4020,19 @@ export const RETIRED_CLI_STORE_ROOTS = [
   "codex/agents/",
   "commands/",
   ".agents/skills/",
-  "packages/omp/agents/",
-  "packages/dsh/harness-agents/",
-  "packages/opencode-v2/harness-agents/",
+  "packages/opencode-v2/agents/",
 ] as const;
 const RETIRED_CLI_STORE_FILES = ["scripts/package-qoder-plugin.ts", "hooks/hooks.json"] as const;
-const RETIRED_CLI_STORE_COMMAND = /\bmstar(?:-harness)?\s+(?:status\s+validate|store\s+init|plan\s+(?:run|prepare|status|done))\b/g;
 const RETIRED_CLI_STORE_DATABASE = /\bstore\.db\b/g;
 /* see skills/mstar-harness-core/references/execution-contract.md — retirement and negation clauses exempt explicit warnings. */
 const RETIRED_CLI_STORE_PREFIX_NEGATION = [
   /(?:已彻底退役|已退役|已废弃|已移除|不再使用|不再写入|不要使用|不要写入|不得使用|不得写入|禁止使用|禁止写入|严禁直写|严禁写入|不得直写|不要直写)\s*`?$/,
-  /\b(?:do not|don't|never|must not|should not|no longer|not|without|removed|retired|deprecated|legacy|former|no)\b(?:\s+(?:use|using|call|run|cite|expose|reference|invoke|write|writing|edit|directly|to|the|a|an|old|former|legacy|deprecated|tool|command|option|flag|flow|rows)\b)*\s*`?$/i,
+  /\b(?:do not|don't|never|must not|should not|no longer|not|without|removed|retired|deprecated|legacy|former)\b(?:\s+(?:use|using|call|run|cite|expose|reference|invoke|write|writing|edit|directly|to|the|a|an|old|former|legacy|deprecated|tool|command|option|flag|flow|rows)\b)*\s*`?$/i,
   /\brefus(?:e|es|ed|ing)\b(?:\s+[\w/-]+){0,8}\s*(?:—|–|---|--)\s*`?$/i,
 ] as const;
 const RETIRED_CLI_STORE_SUFFIX_RETIREMENT = [
-  /^\s*`?[^。；;]{0,20}(?:已彻底退役|已退役|已废弃|已移除|彻底退役|不再存在|不再使用|不再写入)/,
-  /^\s*`?[^.;\n]{0,30}?(?:(?:is|are|was|were)\s+(?:not|never|no longer|removed|retired|deprecated|legacy)|(?:no longer|removed|retired|retires|deprecated)\b)/i,
+  /^\s*`?[^,，。；;\n]{0,20}(?:已彻底退役|已退役|已废弃|已移除|彻底退役|不再存在|不再使用|不再写入)/,
+  /^\s*`?[^,.;，\n]{0,30}?(?:(?:is|are|was|were)\s+(?:no longer|removed|retired|deprecated|legacy)|(?:no longer|removed|retired|retires|deprecated)\b)/i,
 ] as const;
 
 export interface RetiredCliStoreResult {
@@ -3876,7 +4066,7 @@ export function readRetiredCliStoreCorpus(repoRoot: string): {
     for (const entry of entries) {
       const rel = `${relDir}${entry.name}`;
       if (entry.isDirectory()) walk(`${rel}/`);
-      else if (entry.isFile() && /\.(?:md|mdc)$/.test(entry.name)) addFile(rel);
+      else if (entry.isFile() && /\.(?:md|mdc|toml)$/.test(entry.name)) addFile(rel);
     }
   };
   for (const rootDir of RETIRED_CLI_STORE_ROOTS) walk(rootDir);
@@ -3896,7 +4086,7 @@ export function checkRetiredCliStoreInstructions(corpus: {
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i]!;
       const hits = [
-        ...[...line.matchAll(RETIRED_CLI_STORE_COMMAND)].map((match) => ({
+        ...[...line.matchAll(RETIRED_CLI_COMMAND)].map((match) => ({
           kind: "command" as const,
           hit: match[0],
           index: match.index ?? 0,
@@ -3908,7 +4098,14 @@ export function checkRetiredCliStoreInstructions(corpus: {
         })),
       ].sort((a, b) => a.index - b.index);
       for (const { kind, hit, index } of hits) {
-        const localPrefix = line.slice(0, index).split(/[;|]|\.\s/).pop() ?? "";
+        const clausePrefix = line.slice(0, index).split(/[;|,，。]|\.\s/).pop() ?? "";
+        // see scripts/drift-lint.ts (Guard 23) — drop through the last earlier live CLI command token so its own negation
+        // cannot exempt the hit, while a later negation still targets the hit.
+        const liveMatches = [...clausePrefix.matchAll(/(?<![\w-])mstar(?:-harness)?\b/g)];
+        const lastLive = liveMatches.at(-1);
+        const localPrefix = lastLive === undefined
+          ? clausePrefix
+          : clausePrefix.slice((lastLive.index ?? 0) + lastLive[0].length);
         const suffix = line.slice(index + hit.length);
         const exempt =
           RETIRED_CLI_STORE_PREFIX_NEGATION.some((pattern) => pattern.test(localPrefix)) ||
@@ -3931,7 +4128,6 @@ const ROLE_PRESET_EXCLUDED_TARGETS = new Set([
   "mstar-dispatch-gates",
   "mstar-host",
   "mstar-roles",
-  "mstar-feedback",
 ]);
 const ROLE_PRESET_CAPABILITIES = "skills/mstar-roles/references/capability-declarations.json";
 const ROLE_PRESET_ROLES_SKILL = "skills/mstar-roles/SKILL.md";
@@ -3952,6 +4148,10 @@ type RolePresetDeclarations = {
 
 function rolePresetBackticks(text: string): string[] {
   return [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1]!.trim());
+}
+
+function stripRolePresetExclusions(text: string): string {
+  return text.replace(/\([^)]*(?:not\b|except\b|excluding\b|without\b|不含|除)[^)]*\)/gi, "");
 }
 
 function rolePresetSkillNames(text: string): string[] {
@@ -4001,7 +4201,7 @@ function parseRolePresetRows(markdown: string): Array<{ roles: string[]; menu: S
       .map((cell) => cell.trim());
     if (cells.length < 2 || /^role$/i.test(cells[0]!)) continue;
     const roles = rolePresetBackticks(cells[0]!);
-    const menuCell = cells[1]!.replace(/\([^)]*(?:not\b|except\b|excluding\b|without\b|不含|除)[^)]*\)/gi, "");
+    const menuCell = stripRolePresetExclusions(cells[1]!);
     rows.push({
       roles: roles.length > 0 ? roles : cells[0]!.split(",").map((role) => role.trim()).filter(Boolean),
       menu: new Set(rolePresetSkillNames(menuCell)),
@@ -4080,6 +4280,7 @@ export function checkRolePresetParity(repoRoot: string): {
   const roleOwnedPrefix = typeof declarations.roleOwnedPrefix === "string" ? declarations.roleOwnedPrefix : "references/";
   const expectedByRole = new Map<string, Set<string>>();
   const roleRefByRole = new Map<string, string>();
+  const identityOwnedRefs = new Set<string>();
   for (const row of declarations.declarations ?? []) {
     const roleId = typeof row.role_id === "string" ? row.role_id : "";
     const target = typeof row.target === "string" ? row.target : "";
@@ -4095,10 +4296,10 @@ export function checkRolePresetParity(repoRoot: string): {
     if (
       row.load_class === "identity-owned" &&
       target.startsWith(roleOwnedPrefix) &&
-      !target.startsWith(`${roleOwnedPrefix}_shared/`) &&
-      !roleRefByRole.has(roleId)
+      !target.startsWith(`${roleOwnedPrefix}_shared/`)
     ) {
-      roleRefByRole.set(roleId, target);
+      identityOwnedRefs.add(target);
+      if (!roleRefByRole.has(roleId)) roleRefByRole.set(roleId, target);
     }
   }
 
@@ -4121,6 +4322,16 @@ export function checkRolePresetParity(repoRoot: string): {
       }
       const actual = new Set(matched.flatMap((row) => [...row.menu]));
       rolePresetCompare(ROLE_PRESET_ROLES_SKILL, `role "${roleId}" preset menu`, expected, actual, failures);
+    }
+    for (const row of rows) {
+      for (const label of row.roles) {
+        const known = label.endsWith("*")
+          ? [...expectedByRole.keys()].some((roleId) => roleId.startsWith(label.slice(0, -1)))
+          : expectedByRole.has(label);
+        if (!known) {
+          failures.push(`Guard 24 role preset parity: ${ROLE_PRESET_ROLES_SKILL} role "${label}" has no task-selected declarations`);
+        }
+      }
     }
   }
 
@@ -4148,7 +4359,33 @@ export function checkRolePresetParity(repoRoot: string): {
       failures.push(`Guard 24 role preset parity: ${rel} role "${roleId}" has no Skill Preset section`);
       continue;
     }
-    rolePresetCompare(rel, `role "${roleId}" skill preset section`, expected, new Set(rolePresetSkillNames(section)), failures);
+    rolePresetCompare(rel, `role "${roleId}" skill preset section`, expected, new Set(rolePresetSkillNames(stripRolePresetExclusions(section))), failures);
+  }
+
+  const roleReferencesDir = "skills/mstar-roles/references";
+  try {
+    for (const entry of readdirSync(join(repoRoot, roleReferencesDir), { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+      const rel = `${roleReferencesDir}/${entry.name}`;
+      if (!refCache.has(rel)) {
+        try {
+          refCache.set(rel, readFileSync(join(repoRoot, rel), "utf8"));
+          filesScanned += 1;
+        } catch (error) {
+          failures.push(`Guard 24 role preset parity: cannot read ${rel} - ${(error as Error).message}`);
+          refCache.set(rel, null);
+        }
+      }
+      const markdown = refCache.get(rel);
+      if (markdown === null || markdown === undefined) continue;
+      if (rolePresetSection(markdown) !== null && !identityOwnedRefs.has(`references/${entry.name}`)) {
+        failures.push(
+          `Guard 24 role preset parity: ${rel} has a Skill Preset section but no identity-owned declaration`,
+        );
+      }
+    }
+  } catch (error) {
+    failures.push(`Guard 24 role preset parity: cannot scan ${roleReferencesDir} - ${(error as Error).message}`);
   }
 
   let requestKindDoc = "";
@@ -4196,6 +4433,71 @@ export function checkRolePresetParity(repoRoot: string): {
   }
 
   return { filesScanned, failures };
+}
+
+export const SEAT_ACTIONS_SOURCE = "packages/commands/src/coordinator-seat.ts";
+export const SEAT_ACTIONS_DOCS = [
+  "docs/commands.md",
+  "skills/mstar-use-cli/references/preconditions.md",
+  "skills/mstar-dispatch-gates/references/leaf-executor-contract.md",
+] as const;
+
+/** Read the coordinator-seat family → actions table from its source SSOT. */
+export function readSeatActions(repoRoot: string): {
+  entries: Array<{ family: string; action: string }>;
+  failures: string[];
+} {
+  let source: string;
+  try {
+    source = readFileSync(join(repoRoot, SEAT_ACTIONS_SOURCE), "utf8");
+  } catch (error) {
+    return { entries: [], failures: [`Seat actions parity: cannot read ${SEAT_ACTIONS_SOURCE} - ${(error as Error).message}`] };
+  }
+  const block = /const\s+SEAT_ACTIONS\b[^=]*=\s*\{([\s\S]*?)\};/.exec(source);
+  if (!block) {
+    return { entries: [], failures: [`Seat actions parity: ${SEAT_ACTIONS_SOURCE} has no SEAT_ACTIONS table`] };
+  }
+  const entries: Array<{ family: string; action: string }> = [];
+  for (const row of block[1]!.matchAll(/(["']?)([A-Za-z0-9_-]+)\1\s*:\s*\[([^\]]*)\]/g)) {
+    const family = row[2]!;
+    const actions = [...row[3]!.matchAll(/["']([^"']+)["']/g)].map((match) => match[1]!);
+    for (const action of actions) entries.push({ family, action });
+  }
+  if (entries.length === 0) {
+    return { entries: [], failures: [`Seat actions parity: ${SEAT_ACTIONS_SOURCE} SEAT_ACTIONS table has no entries`] };
+  }
+  return { entries, failures: [] };
+}
+
+/** Guard 25 — SEAT_ACTIONS must stay named in the three coordinator-seat docs. */
+export function checkSeatActionsParity(repoRoot: string): {
+  filesScanned: number;
+  actionsChecked: number;
+  failures: string[];
+} {
+  const source = readSeatActions(repoRoot);
+  const failures = [...source.failures];
+  let filesScanned = source.failures.length === 0 ? 1 : 0;
+  for (const rel of SEAT_ACTIONS_DOCS) {
+    let text: string;
+    try {
+      text = readFileSync(join(repoRoot, rel), "utf8");
+      filesScanned += 1;
+    } catch (error) {
+      failures.push(`Seat actions parity: cannot read ${rel} - ${(error as Error).message}`);
+      continue;
+    }
+    const lines = text.split(/\r?\n/);
+    for (const { family, action } of source.entries) {
+      const familyPattern = family.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const actionPattern = action.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const present = lines.some((line) => new RegExp(`\\b${familyPattern}\\b[^\\n]{0,120}\\b${actionPattern}\\b`).test(line));
+      if (!present) {
+        failures.push(`Seat actions parity: ${rel} missing coordinator-seat action "${family}.${action}"`);
+      }
+    }
+  }
+  return { filesScanned, actionsChecked: source.entries.length, failures };
 }
 
 function reportOversizedTests(): void {
@@ -4354,6 +4656,16 @@ if (import.meta.main) {
       : { filesScanned: useCliFiles.length, cliCitationsChecked: 0, failures: [] as string[] };
   cliCitationsChecked += useCliScan.cliCitationsChecked;
   for (const row of useCliScan.failures) fail(row);
+
+  // see scripts/cli-grammar.ts — Guard 1 grammar half: shared extractCliGrammar() over all doc/skill/agent/hook surfaces.
+  const cliGrammar = extractCliGrammar();
+  const cliGrammarCorpus = readCliGrammarCorpus(root);
+  for (const row of cliGrammarCorpus.failures) fail(row);
+  const cliGrammarScan =
+    manifestFailures.length === 0 && cliGrammarCorpus.failures.length === 0
+      ? checkCliGrammarCitations(cliGrammarCorpus.files, { grammar: cliGrammar, binNames })
+      : { filesScanned: cliGrammarCorpus.files.length, citationsChecked: 0, failures: [] as string[] };
+  for (const row of cliGrammarScan.failures) fail(row);
 
  // Guard 6: Engine-check callout dedup — the same normalized callout body
  // must not appear in more than one file (canonical copy + pointers; a
@@ -4804,6 +5116,10 @@ if (import.meta.main) {
   const rolePresetParity = checkRolePresetParity(root);
   for (const row of rolePresetParity.failures) fail(row);
 
+  /* see scripts/drift-lint.ts § 25 — coordinator-seat SEAT_ACTIONS parity */
+  const seatActionsParity = checkSeatActionsParity(root);
+  for (const row of seatActionsParity.failures) fail(row);
+
 /* ------------------------------------------------------------------ */
 /* Guard 14: gate-surface self-approval (allowlists + budget manifest) */
 /* ------------------------------------------------------------------ */
@@ -4919,6 +5235,16 @@ if (import.meta.main) {
       ? "OK"
       : `FAIL (${rolePresetParity.failures.length} violation${rolePresetParity.failures.length === 1 ? "" : "s"})`
   }`;
+  const seatActionsSummary = `Guard 25 SEAT_ACTIONS parity ${seatActionsParity.filesScanned} files scanned, ${seatActionsParity.actionsChecked} actions, ${
+    seatActionsParity.failures.length === 0
+      ? "OK"
+      : `FAIL (${seatActionsParity.failures.length} violation${seatActionsParity.failures.length === 1 ? "" : "s"})`
+  }`;
+  const cliGrammarSummary = `Guard 1 CLI grammar ${cliGrammarScan.filesScanned} files scanned, ${cliGrammarScan.citationsChecked} citations, ${
+    cliGrammarScan.failures.length === 0
+      ? "OK"
+      : `FAIL (${cliGrammarScan.failures.length} violation${cliGrammarScan.failures.length === 1 ? "" : "s"})`
+  }`;
   reportOversizedTests();
   reportRuleDuplication(ruleDuplication);
   reportParagraphAnchoring(paragraphAnchoring);
@@ -4926,12 +5252,12 @@ if (import.meta.main) {
     console.error(`drift-lint: ${failures.length} violation(s) found\n`);
     for (const f of failures) console.error(`  ✗ ${f}`);
     console.error(
-      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${retiredCliStoreSummary}; ${rolePresetParitySummary}; ${gateSurfaceSummary}`,
+      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${cliGrammarSummary}; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${retiredCliStoreSummary}; ${rolePresetParitySummary}; ${seatActionsSummary}; ${gateSurfaceSummary}`,
     );
     process.exit(1);
   }
 
   console.log(
-    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${retiredCliStoreSummary}; ${rolePresetParitySummary}; ${gateSurfaceSummary}`,
+    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); ${cliGrammarSummary}; engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${retiredCliStoreSummary}; ${rolePresetParitySummary}; ${seatActionsSummary}; ${gateSurfaceSummary}`,
   );
 }

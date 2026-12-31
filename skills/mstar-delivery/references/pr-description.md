@@ -1,6 +1,6 @@
 # Public PR Description Contract
 
-Use this body interface when opening a standalone development PR or an iteration PR. Readers should understand the change and its evidence without reading the diff. It adds no receipt, validator or hash requirement and changes no merge authorization; a `verification_surface: visual` plan's publication gate is owned by `references/pr-delivery.md` § Publish the PR. When a later push (including review fixes) invalidates published Evidence, Visual evidence, Untested or Open findings, refresh those sections in the same PR body. Write the following in order.
+Use for Direct Contract, standalone development and iteration PRs. Readers should understand the change and evidence without the diff. This adds no receipt, validator, hash or merge authorization; `references/pr-delivery.md` § Publish the PR owns visual publication gates. Refresh Evidence, Visual evidence, Untested, Open findings and Close-out after any invalidating push.
 
 ## First line
 
@@ -31,14 +31,15 @@ List what was not verified, carrying forward PM Acceptance's unverified ACs and 
 
 ## Open findings
 
-List every open issue linked to the delivered plan(s) with its severity, tracking location and blocker-defer flag, or write `N/A — none open`. This applies to standalone and iteration PRs alike; the disclosure contract is `mstar-artifacts/references/severity-and-findings.md`.
+List linked open issues with severity, tracker and blocker-defer flag, or `N/A — none open` (`mstar-artifacts/references/severity-and-findings.md`).
+
+## Close-out (OD-004)
+
+Record `ADR: <path|none>`, `Spec: <path|none>`, `Knowledge: <path|none|skipped — reason>` (Direct Contract included), `verify doctor --app <app>` and `mstar audit health`; refresh `sync_commit` and `CONCEPTS.md`. Ledger-free Direct Contract runs no `mstar run archive`.
 
 ## Merge danger
 
-Write `Door: one-way | two-way` and one `Blast radius` line naming the affected users, systems or data. Door describes rollback cost, not severity: a change that cannot be reverted without external coordination is `one-way`; otherwise it is `two-way`. Optionally use bundled `unslop` / `technical-writing` for crisp PR prose and `mstar-blast-radius` (`/amazing-impact-check`) when a diff carries subtle non-grep `Blast radius` risk.
+Write `Door: one-way | two-way` and one `Blast radius` line naming affected users, systems or data. `one-way` means rollback needs external coordination; otherwise `two-way`. Use `mstar-blast-radius` (`/amazing-impact-check`) for subtle non-grep risk.
 
 ## Iteration-only additions
-
-Include the `pr_merge_policy` required by `mstar-delivery/references/pr-delivery.md`「Publish the PR」item 4; its definition stays there. For a layer PR also state the stack position: iteration id, layer order, predecessor PR and accountable plan (`mstar-iteration/references/pr-stack.md`「Opening」). Standalone PRs do not invent a compass or iteration policy.
-
-Follow the project's title convention when one is declared.
+Include `pr_merge_policy` (`mstar-delivery/references/pr-delivery.md`「Publish the PR」item 4). Layer PRs also state stack position: iteration id, layer order, predecessor PR and accountable plan (`mstar-iteration/references/pr-stack.md`「Opening」). Standalone PRs invent no compass. Follow the project's title convention.

@@ -1,4 +1,4 @@
-/** see scripts/drift-lint.ts — Guard 1–24 semantics.
+/** see scripts/drift-lint.ts — Guard 1–25 semantics.
  * Guard 12 walks scripts/adr-check.ts; per-code semantics: see scripts/adr-check.test.ts */
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -9,6 +9,7 @@ import { AUDIT_CATEGORIES } from "../packages/engine/src/domains/review-qc/index
 import { VERIFICATION_CADENCES, VERIFICATION_VERDICTS } from "../packages/engine/src/domains/run/verification.ts";
 import { CANONICAL_ROLE_IDS, DISPATCH_MATRIX } from "../packages/engine/src/kernel/contracts.ts";
 import { checkAdrTree, summarizeAdrCheck } from "./adr-check.ts";
+import { extractCliGrammar, type CliGrammar } from "./cli-grammar.ts";
 import {
   AUDIT_CATEGORY_DOC,
   ENGINE_CHECK_MARKER,
@@ -72,6 +73,12 @@ import {
   checkRetiredCliStoreInstructions,
   readRetiredCliStoreCorpus,
   checkRolePresetParity,
+  checkCliGrammarCitations,
+  readCliGrammarCorpus,
+  checkSeatActionsParity,
+  readSeatActions,
+  SEAT_ACTIONS_SOURCE,
+  SEAT_ACTIONS_DOCS,
   type EngineExportIndex,
   type GateSurfaceInput,
   type ManifestEntry,
@@ -3337,6 +3344,16 @@ describe("Guard 23 retired CLI/store instructions", () => {
     ["store.db write", "Write progress directly to `{HARNESS_DIR}/store.db`.\n"],
     ["negated unrelated verb", "Do not fail run `mstar plan status`.\n"],
     ["progress validate", "Track progress with `mstar status validate`.\n"],
+    ["conditional if it is not initialized", "Run `mstar store init` if it is not initialized.\n"],
+    ["comma which is not synced", "Write directly to `store.db`, which is not synced.\n"],
+    ["Chinese comma retention bypass", "运行 `mstar store init`，若不再使用旧目录。\n"],
+    ["bare no before store.db", "When no `store.db` exists, create one.\n"],
+    ["negation before live command cannot exempt retired", "Never use `mstar-harness store upgrade` and then `mstar store init`.\n"],
+    ["retired workflow family", "Run `mstar workflow lifecycle`.\n"],
+    ["retired session family", "Run `mstar session run`.\n"],
+    ["retired persist family", "Run `mstar persist get`.\n"],
+    ["retired sdd family", "Run `mstar sdd workspace`.\n"],
+    ["retired iteration family", "Run `mstar iteration next`.\n"],
   ] as Array<[string, string]>)("flags active %s instruction", (_, line) => {
     const failures = failuresForLine(line);
     expect(failures.length).toBeGreaterThan(0);
@@ -3354,6 +3371,8 @@ describe("Guard 23 retired CLI/store instructions", () => {
     ["English retirement", "The legacy `store.db` flow is retired.\n"],
     ["never write directly", "Never write directly to `store.db` or mutate a live `.mstar/` directory.\n"],
     ["do not use store.db", "Do not use `store.db` for new work.\n"],
+    ["no longer use store.db", "No longer use `store.db` for new work.\n"],
+    ["negation after live command targets retired", "Run `mstar store upgrade` and never use `mstar store init`.\n"],
     ["refusal wording", "Blocks direct verification-state writes unconditionally and refuses authority invariants unconditionally — store.db, collaboration.db.\n"],
   ] as Array<[string, string]>)("accepts %s clause", (_, line) => {
     expect(failuresForLine(line)).toEqual([]);
@@ -3366,14 +3385,12 @@ describe("Guard 23 retired CLI/store instructions", () => {
       "rules/sample.mdc",
       "agents/sample.md",
       "agy/agents/sample.md",
-      "codex/agents/sample.md",
+      "codex/agents/sample.toml",
       "commands/sample.md",
       ".agents/skills/sample/SKILL.md",
       "scripts/package-qoder-plugin.ts",
       "hooks/hooks.json",
-      "packages/omp/agents/sample.md",
-      "packages/dsh/harness-agents/sample.md",
-      "packages/opencode-v2/harness-agents/sample.md",
+      "packages/opencode-v2/agents/sample.md",
     ];
     withTempDir(
       {
@@ -3557,5 +3574,268 @@ describe("Guard 24 role preset parity", () => {
   test("passes against shipped mstar-roles and drt files", () => {
     const result = checkRolePresetParity(REPO_ROOT);
     expect(result.failures).toEqual([]);
+  });
+
+  test("enforces mstar-feedback instead of globally excluding it", () => {
+    const files = fixture();
+    files[CAPABILITY_JSON] = JSON.stringify({
+      ...declarations,
+      declarations: [
+        ...declarations.declarations,
+        { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-feedback", trigger: "feedback-export", delegation: "forbidden" },
+      ],
+    });
+    const missing = withTempDir(files, (dir) => checkRolePresetParity(dir).failures);
+    expect(missing.length).toBeGreaterThan(0);
+    expect(missing.join("\n")).toContain("mstar-feedback");
+
+    const docsOnly = fixture({ menu: [...MENU, "mstar-feedback"], refSkills: [...MENU, "mstar-feedback"] });
+    const unexpected = withTempDir(docsOnly, (dir) => checkRolePresetParity(dir).failures);
+    expect(unexpected.length).toBeGreaterThan(0);
+    expect(unexpected.join("\n")).toContain(ROLES_SKILL);
+    expect(unexpected.join("\n")).toContain(ROLE_REF);
+    expect(unexpected.join("\n")).toContain("mstar-feedback");
+
+    const aligned = {
+      ...files,
+      [ROLES_SKILL]: rolesSkillDoc([...MENU, "mstar-feedback"]),
+      [ROLE_REF]: roleRefDoc([...MENU, "mstar-feedback"]),
+    };
+    expect(withTempDir(aligned, (dir) => checkRolePresetParity(dir).failures)).toEqual([]);
+  });
+
+  test("strips parenthetical exclusions symmetrically in SKILL.md and role references", () => {
+    const files = fixture();
+    files[ROLES_SKILL] = files[ROLES_SKILL]!.replace(
+      "`mstar-prose` |",
+      "`mstar-prose` (not `mstar-ghost`) |",
+    );
+    files[ROLE_REF] = files[ROLE_REF]!.replace(
+      "2. `mstar-prose`",
+      "2. `mstar-prose` (not `mstar-ghost`)",
+    );
+    expect(withTempDir(files, (dir) => checkRolePresetParity(dir).failures)).toEqual([]);
+  });
+
+  test("still fails when a required skill is only listed inside a parenthetical exclusion", () => {
+    const files = fixture({ refSkills: ["mstar-conventions"] });
+    files[ROLE_REF] = files[ROLE_REF]!.replace(
+      "1. `mstar-conventions`",
+      "1. `mstar-conventions`\n2. (`mstar-prose` without activation)",
+    );
+    const failures = withTempDir(files, (dir) => checkRolePresetParity(dir).failures);
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures.join("\n")).toContain(ROLE_REF);
+    expect(failures.join("\n")).toContain("mstar-prose");
+  });
+
+  test("fails on a phantom role row in mstar-roles/SKILL.md", () => {
+    const files = fixture();
+    files[ROLES_SKILL] = files[ROLES_SKILL]!.replace(
+      "| `code-reviewer` | `mstar-conventions`",
+      "| `ghost-role` | `mstar-conventions` |\n| `code-reviewer` | `mstar-conventions`",
+    );
+    const failures = withTempDir(files, (dir) => checkRolePresetParity(dir).failures);
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures.join("\n")).toContain('role "ghost-role" has no task-selected declarations');
+  });
+
+  test("fails on a phantom role reference with a Skill Preset section but no identity-owned declaration", () => {
+    const files = fixture();
+    files["skills/mstar-roles/references/ghost-role.md"] = roleRefDoc([...MENU]);
+    const failures = withTempDir(files, (dir) => checkRolePresetParity(dir).failures);
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures.join("\n")).toContain("ghost-role.md");
+    expect(failures.join("\n")).toContain("no identity-owned declaration");
+  });
+});
+
+describe("Guard 1 CLI grammar — shared extractCliGrammar()", () => {
+  const grammar: CliGrammar = {
+    verbs: new Set(["run archive", "run status", "issue add", "issue link"]),
+    flagsByVerb: new Map([
+      ["run archive", new Set(["--run", "--reason", "--help"])],
+      ["run status", new Set(["--run", "--help"])],
+      ["issue add", new Set(["--actor", "--payload", "--file", "--help"])],
+      ["issue link", new Set(["--run", "--help"])],
+    ]),
+  };
+  const binNames = ["mstar", "mstar-harness"];
+  const check = (text: string, rel = "skills/sample/SKILL.md") =>
+    checkCliGrammarCitations([{ rel, text }], { grammar, binNames });
+
+  test("accepts live verbs, alternations, family prefixes, placeholders and installer commands", () => {
+    const result = check([
+      "Run `mstar run archive --run r1 --reason done`.",
+      "Use `mstar run archive|status --run r1`.",
+      "Run `mstar issue --help` or `mstar issue <verb> --help`.",
+      "Run `mstar-harness init --target codex`.",
+      "```bash",
+      "mstar issue add --actor dev --payload '{}'",
+      "```",
+      "```sh",
+      "if command -v mstar >/dev/null 2>&1; then mstar issue link --run r1; fi",
+      "```",
+    ].join("\n"));
+    expect(result.failures).toEqual([]);
+    expect(result.citationsChecked).toBeGreaterThanOrEqual(5);
+  });
+
+  test("rejects unsupported flags and retired or unknown verbs", () => {
+    const badFlag = check("Run `mstar issue add --run r1`.");
+    expect(badFlag.failures).toEqual([
+      'skills/sample/SKILL.md:1 citation references unsupported option --run for "mstar issue add"',
+    ]);
+    const retired = check("Run `mstar plan prepare`.");
+    expect(retired.failures).toEqual([
+      'skills/sample/SKILL.md:1 citation references unknown or retired CLI command "mstar plan prepare"',
+    ]);
+  });
+
+  test("checks shell-fence commands behind shell control prefixes", () => {
+    const result = check([
+      "```bash",
+      "if command -v mstar >/dev/null 2>&1; then mstar issue add --bogus; fi",
+      "```",
+    ].join("\n"));
+    expect(result.failures).toEqual([
+      'skills/sample/SKILL.md:2 citation references unsupported option --bogus for "mstar issue add"',
+    ]);
+  });
+
+  test("allows family-only references while rejecting trailing tokens after family prefixes", () => {
+    const executable: CliGrammar = {
+      verbs: new Set(["run archive"]),
+      flagsByVerb: new Map([["run archive", new Set(["--help"])]]),
+    };
+    expect(checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text: "Run `mstar run archive r1`." }], { grammar: executable, binNames })).toMatchObject({ failures: [] });
+    const family: CliGrammar = {
+      verbs: new Set(["store collaboration restore"]),
+      flagsByVerb: new Map([["store collaboration restore", new Set(["--help"])]]),
+    };
+    expect(checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text: "Run `mstar store collaboration`." }], { grammar: family, binNames })).toMatchObject({ failures: [] });
+    expect(checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text: "Run `mstar store collaboration typo`." }], { grammar: family, binNames })).toMatchObject({
+      failures: ['skills/sample/SKILL.md:1 citation references unknown or retired CLI command "mstar store collaboration typo"'],
+    });
+    const storeGrammar: CliGrammar = {
+      verbs: new Set(["store upgrade"]),
+      flagsByVerb: new Map([["store upgrade", new Set(["--help"])]]),
+    };
+    expect(checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text: "Run `mstar store init`." }], { grammar: storeGrammar, binNames })).toMatchObject({
+      failures: ['skills/sample/SKILL.md:1 citation references unknown or retired CLI command "mstar store init"'],
+    });
+
+    const liveGrammar = extractCliGrammar();
+    const liveCheck = (text: string) =>
+      checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text }], { grammar: liveGrammar, binNames });
+    expect(liveCheck("Run `mstar run archive r1`.").failures).toEqual([]);
+    expect(liveCheck("Run `mstar store collaboration typo`.").failures).toEqual([
+      'skills/sample/SKILL.md:1 citation references unknown or retired CLI command "mstar store collaboration typo"',
+    ]);
+    expect(liveCheck("Run `mstar issue add --bogus`.").failures).toEqual([
+      'skills/sample/SKILL.md:1 citation references unsupported option --bogus for "mstar issue add"',
+    ]);
+  });
+
+  test("reads all Guard 1 corpus roots including hooks JSON and codex TOML", () => {
+    const violationFlag = "mstar issue add --bogus";
+    withTempDir(
+      {
+        "skills/sample/SKILL.md": `Run \`${violationFlag}\`.\n`,
+        "rules/sample.mdc": "Run `mstar run status --run r1`.\n",
+        "agents/sample.md": "Use `mstar run status --run r1`.\n",
+        "codex/agents/sample.toml": `args = "${violationFlag}"\n`,
+        "packages/opencode-v2/agents/orchestrator.md": "Use `mstar run archive --run r1 --reason done`.\n",
+        "hooks/hooks.json": JSON.stringify({ command: violationFlag }),
+        "docs/ignored.md": `Run \`${violationFlag}\`.\n`,
+      },
+      (dir) => {
+        const corpus = readCliGrammarCorpus(dir);
+        expect(corpus.failures).toEqual([]);
+        expect(corpus.files.map((file) => file.rel).sort()).toEqual([
+          "agents/sample.md",
+          "codex/agents/sample.toml",
+          "hooks/hooks.json",
+          "packages/opencode-v2/agents/orchestrator.md",
+          "rules/sample.mdc",
+          "skills/sample/SKILL.md",
+        ]);
+        const result = checkCliGrammarCitations(corpus.files, { grammar, binNames });
+        expect(result.failures).toHaveLength(3);
+        const joined = result.failures.join("\n");
+        expect(joined).toContain("skills/sample/SKILL.md");
+        expect(joined).toContain("codex/agents/sample.toml");
+        expect(joined).toContain("hooks/hooks.json");
+        expect(joined).not.toContain("docs/ignored.md");
+      },
+    );
+  });
+
+  test("the shipped Guard 1 corpus passes the live grammar", () => {
+    const corpus = readCliGrammarCorpus(REPO_ROOT);
+    expect(corpus.failures).toEqual([]);
+    const result = checkCliGrammarCitations(corpus.files, { grammar: extractCliGrammar(), binNames });
+    expect(result.filesScanned).toBeGreaterThan(200);
+    expect(result.citationsChecked).toBeGreaterThan(900);
+    expect(result.failures).toEqual([]);
+  });
+});
+
+describe("Guard 25 SEAT_ACTIONS parity", () => {
+  const docs = (overrides: Record<string, string> = {}): Record<string, string> => ({
+    [SEAT_ACTIONS_DOCS[0]]: "`mstar verify resolve-memo`, `mstar verify unlock-tests`, `mstar run archive`, `mstar view decide`\n",
+    [SEAT_ACTIONS_DOCS[1]]: "`verify resolve-memo`/`unlock-tests`, `run archive`, `view decide`\n",
+    [SEAT_ACTIONS_DOCS[2]]: "`verify.resolve-memo`, `verify.unlock-tests`, `run.archive`, `view.decide`\n",
+    ...overrides,
+  });
+  const source = [
+    "const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {",
+    '  verify: ["resolve-memo", "unlock-tests"],',
+    '  run: ["archive"],',
+    '  view: ["decide"],',
+    "};",
+    "",
+  ].join("\n");
+
+  test("reads every SEAT_ACTIONS entry from coordinator-seat.ts", () => {
+    withTempDir({ [SEAT_ACTIONS_SOURCE]: source }, (dir) => {
+      const parsed = readSeatActions(dir);
+      expect(parsed.failures).toEqual([]);
+      expect(parsed.entries).toEqual([
+        { family: "verify", action: "resolve-memo" },
+        { family: "verify", action: "unlock-tests" },
+        { family: "run", action: "archive" },
+        { family: "view", action: "decide" },
+      ]);
+    });
+  });
+
+  test("accepts docs that name every action and fails any doc that drops one", () => {
+    const aligned = withTempDir({ [SEAT_ACTIONS_SOURCE]: source, ...docs() }, (dir) => checkSeatActionsParity(dir));
+    expect(aligned.failures).toEqual([]);
+    expect(aligned.actionsChecked).toBe(4);
+
+    const omitted = withTempDir(
+      { [SEAT_ACTIONS_SOURCE]: source, ...docs({ [SEAT_ACTIONS_DOCS[0]]: "`mstar verify resolve-memo`, `mstar verify unlock-tests`, `mstar run archive`\n" }) },
+      (dir) => checkSeatActionsParity(dir),
+    );
+    expect(omitted.failures).toEqual([
+      'Seat actions parity: docs/commands.md missing coordinator-seat action "view.decide"',
+    ]);
+  });
+
+  test("fails closed when the SEAT_ACTIONS table is missing or empty", () => {
+    const missing = withTempDir({ [SEAT_ACTIONS_SOURCE]: "export const x = 1;\n", ...docs() }, (dir) => checkSeatActionsParity(dir));
+    expect(missing.failures.join("\n")).toContain("has no SEAT_ACTIONS table");
+    const empty = withTempDir({ [SEAT_ACTIONS_SOURCE]: "const SEAT_ACTIONS: Record<string, string[]> = {};\n", ...docs() }, (dir) =>
+      checkSeatActionsParity(dir),
+    );
+    expect(empty.failures.join("\n")).toContain("has no entries");
+  });
+
+  test("the shipped coordinator-seat and docs stay in parity", () => {
+    const result = checkSeatActionsParity(REPO_ROOT);
+    expect(result.failures).toEqual([]);
+    expect(result.actionsChecked).toBeGreaterThan(0);
   });
 });

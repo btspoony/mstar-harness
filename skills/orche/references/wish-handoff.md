@@ -19,7 +19,7 @@ Wish facts+source pre-launch; ACs pre-edit; no DB row/gate.
 - **N=1** `<slug>-lead-design.md`: track, worktree/branch, paths, Anchors, verify, **Verification Topology** (surface/cadence, CPs, `mgr`/fallback), approach, constraints, metric/falsifier, ACs.
 - **N>=2** `00-overview.md`: goal, rulings, Anchors, falsifier, Track Matrix, order, Topology, ACs; `track-<id>-<slug>.md`: scope, paths, CPs, verify.
 ### Launch (two-stage handshake)
-1. `references/channel.md` (skill/`--help`). **Stage 1:** launch `pm` (+parallels); `async-sidecar` co-launches `mgr` (`awaiting-lock`) or holds. **Stage 2 (`plan(locked)`):** `pm` sends `workflow_id`/`plan_id`/`plan_path`/`base_sha`/`branch`; `orche` activates `mgr` w/ anchors+`pm` addr. Fallback: `sync-checkpoint`+fresh `verifier`.
+1. `references/channel.md` (skill/`--help`). **Stage 1:** launch `pm` (+parallels); `async-sidecar` co-launches `mgr` (`awaiting-lock`) or holds. **Stage 2 (`plan(locked)`):** `pm` sends `run_id`/`plan_id`/`plan_path`/`base_sha`/`branch`; `orche` activates `mgr` w/ anchors+`pm` addr. Fallback: `sync-checkpoint`+fresh `verifier`.
 2. Confirm addr; no dup; inspect pre-retry. Report paths, addrs, worktrees, topology, states, `AC | Evidence | Result`.
 ### PR Merge Supervision & Sign-Off (opt-in)
 - Default denies PR merge sign-off; ask Owner to delegate PR Merge Sign-Off (silence=denied). Record `pr_merge_signoff_delegated: owner-opted-in` in Design+report (same opt-in: `skill_promotion_delegated`).
@@ -27,8 +27,8 @@ Wish facts+source pre-launch; ACs pre-edit; no DB row/gate.
 ### Launch Prompt Template
 Line 1: host trigger only (no quotes/backticks); Boot line 2; `pm`+`mgr` -> 2 msgs.
 <host-resolved pm skill trigger>
-complete pm Boot chain before planning/editing. Delegate drt/impl/test/review via native host subagents (external carrier if unavailable/cross-session); <channel> for <orche-id>/<mgr> reporting. On plan(locked), send workflow_id/plan_id/plan_path/base_sha/branch to <orche-id>.
+complete pm Boot chain before planning/editing. Delegate drt/impl/test/review via native host subagents (external carrier if unavailable/cross-session); <channel> for <orche-id>/<mgr> reporting. On plan(locked), send run_id/plan_id/plan_path/base_sha/branch to <orche-id>.
 <host-resolved mgr skill trigger>
-complete mgr Boot chain before planning/editing. Mode: awaiting-lock|active. Anchors: workflow_id/plan_id/plan_path/base_sha/branch (or pending), pm <addr>. Delegate drt seats via native host subagents (external carrier only if unavailable or standalone cross-session); use <channel> for <orche-id>/pm reporting/steering. Run mstar verify init|packet|record|status (no hand-authored JSON/packets/memos); no product/branch/plan-row edits.
+complete mgr Boot chain before planning/editing. Mode: awaiting-lock|active. Anchors: run_id/plan_id/plan_path/base_sha/branch (or pending), pm <addr>. Delegate drt seats via native host subagents (external carrier only if unavailable or standalone cross-session); use <channel> for <orche-id>/pm reporting/steering. Run mstar verify init|packet|record|status (no hand-authored JSON/packets/memos); no product/branch/plan-row edits.
 Pointers: track <id>, worktree <abs>, branch <branch>; <abs design>; anchor_dir <abs>, goal_contract_path <abs>@<rN>, prototype_path <abs>@<pN> (or none); process_lang <zh|en|auto>; 1 Assignment=>1 invoke.
 Guardrails: worktree-only; no primary-checkout edits; no self-merge without auth (PR+head SHA+green gates); report via <channel> send <orche-id>; order: <merge-order>.

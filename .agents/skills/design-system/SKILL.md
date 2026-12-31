@@ -1,7 +1,7 @@
 ---
 name: design-system
 description: "Use before editing UI styles, tokens, primitives, or layout components in this repository: read DESIGN.md tokens, resolved fixture, surface patterns, and single-source rules. Read-only; no Morning Star CLI required."
-sync_commit: "c4d3014b53628c0e89a591ef3c390f87f237d433"
+sync_commit: "c2ec7af101b928d4c6cde42a6f32cd2a8bc73cd8"
 kind: "design-system"
 covered_paths:
   - "DESIGN.md"

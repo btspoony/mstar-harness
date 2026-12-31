@@ -24,6 +24,7 @@
 1. 更新 compass `## Roadmap Position` 的 next iteration 内容、触发条件与 owner。
 2. `mstar planboard show` 后编辑 `{HARNESS_DIR}/planboard.md`：清 stale/missing；overdue 先捕获 issue 或删除；候选转捕获时在 `## Captured` 记 id 与排序理由。
 3. `{DECISIONS_DIR}` 存在时运行只读 `mstar audit health` 与 `mstar audit drift --include-decisions`，将可执行的健康度/覆盖建议按需经 `mstar planboard add "<text>" --evidence <token>` 提报；重大架构决策或子系统目标变化时更新对应文件并 bump `sync_commit`（`mstar lint --type decisions` 校验）。
+4. 读取每个受影响 app 的 `.agents/skills/verify-<app>/SKILL.md` 与 `features/README.md`；covered paths 变化时更新旅程/fixture 并 bump `sync_commit`，运行 `mstar verify doctor --app <app>`。将 `ADR:` / Spec / Knowledge / doctor 结果写入 close-delta PR 的 `## Close-out (OD-004)`。
 ## 3.4 标记迭代完成
 1. compass frontmatter 写 `status: completed` 与 `end_date: YYYY-MM-DD`。
 2. 填 `## Quality Gate Summary`：每个 plan 的验证结论、激活时的 PM Acceptance、residual issue id/severity/owner/blocker-defer；无则 `N/A — none open`。

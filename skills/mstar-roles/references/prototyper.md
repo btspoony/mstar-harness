@@ -23,7 +23,7 @@ Give the user something they can try, question and change before anyone builds t
 
 - Always: `references/_shared/leaf-executor-core.md`, including checkout, reporting and anti-recursion rules. Under `none` keep the journey, revision and evidence distinctions above.
 - Visual handoff → `mstar-design-system/references/prototype-handoff.md`; UI tokens/system completeness → `mstar-design-md`. Pass proposed component rules to the architect, not a competing normative document.
-- `mstar-branch-worktree` for repo writes, `mstar-conventions` for paths, `mstar-solution-options` for Owner implementation choices, `mstar-use-cli` for CLI work.
+- `mstar-branch-worktree` for repo writes, `mstar-conventions` for paths, `mstar-solution-options` for Owner implementation choices, `mstar-use-cli` for CLI work, `mstar-feedback` for feedback export on request.
 
 ## Return
 

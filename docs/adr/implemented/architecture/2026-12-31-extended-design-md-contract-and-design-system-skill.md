@@ -49,5 +49,5 @@ Without one machine-checked frontmatter contract and explicit opt-in gates, `DES
 
 ## Addendum (2026-12-31)
 
-- **Contrast colour formats.** `parseColorToRgb` in `packages/engine/src/domains/lint/design-md-checks.ts` also parses opaque `rgb()`/`rgba()` and `hsl()`/`hsla()` values, so the Decision bullet above listing only hex and `oklch()` is narrower than the implementation. The semantic role vocabulary (`bg-canvas`/`bg-surface`, `text-*`, `accent`, `success`/`warning`/`danger`, `body`/`emphasis`, `page-title`/`screen-title`) and generated-stylesheet dark-theme evidence remain current.
+- **Contrast colour formats.** `parseColorToRgb` in `packages/engine/src/domains/lint/design-md-checks.ts` parses opaque `rgb()`/`rgba()` and `hsl()`/`hsla()` values alongside hex and `oklch()`, as listed in the Decision above. The semantic role vocabulary (`bg-canvas`/`bg-surface`, `text-*`, `accent`, `success`/`warning`/`danger`, `body`/`emphasis`, `page-title`/`screen-title`) and generated-stylesheet dark-theme evidence remain current.
 - **Coordinated contract changes.** See [Verification closed loop and cross-host write gate](2026-12-31-verification-closed-loop-and-cross-host-write-gate.md).

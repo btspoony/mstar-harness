@@ -3,11 +3,16 @@
  * guard that the Release workflow's publish set equals the non-private
  * workspace packages.
  */
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   type PublishablePackage,
   type RegistryFetch,
+  collectStaleSyncCommits,
   decidePublishSet,
+  formatStaleSyncCommitSummary,
   readPublishablePackages,
   versionMismatches,
 } from "./release-preflight.ts";
@@ -127,5 +132,52 @@ describe("Release workflow publish set (incident-class guard)", () => {
     expect(workflow).not.toContain("inputs.commit");
     expect(workflow).toContain("github.event.pull_request.merge_commit_sha");
     expect(workflow).toContain("types: [closed]");
+  });
+});
+
+describe("stale sync_commit pre-release summary", () => {
+  test("reports stale pins, ignores fresh pins, and formats both summaries", () => {
+    const root = mkdtempSync(join(tmpdir(), "mstar-release-preflight-"));
+    try {
+      const git = (...args: string[]): string =>
+        execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+      git("init", "-q");
+      git("config", "user.email", "test@example.com");
+      git("config", "user.name", "Test");
+      mkdirSync(join(root, "docs/decisions"), { recursive: true });
+      mkdirSync(join(root, ".agents/skills/fresh"), { recursive: true });
+      writeFileSync(join(root, "covered.md"), "one\n");
+      writeFileSync(join(root, "untouched.md"), "one\n");
+      git("add", ".");
+      git("commit", "-q", "-m", "base");
+      const base = git("rev-parse", "HEAD");
+
+      writeFileSync(
+        join(root, "docs/decisions/principles.md"),
+        `---\nkind: "principles"\nsync_commit: "${base}"\ncovered_paths:\n  - "covered.md"\n---\n\n# Principles\n`,
+      );
+      writeFileSync(
+        join(root, ".agents/skills/fresh/SKILL.md"),
+        `---\nname: fresh\nsync_commit: "${base}"\ncovered_paths:\n  - "untouched.md"\n---\n\n# Fresh\n`,
+      );
+      git("add", ".");
+      git("commit", "-q", "-m", "pin");
+
+      writeFileSync(join(root, "covered.md"), "two\n");
+      git("add", "covered.md");
+      git("commit", "-q", "-m", "drift");
+
+      const pins = collectStaleSyncCommits(root);
+      expect(pins.map((pin) => pin.path)).toEqual(["docs/decisions/principles.md"]);
+      expect(pins[0]?.driftedFiles).toEqual(["covered.md"]);
+
+      const summary = formatStaleSyncCommitSummary(pins);
+      expect(summary).toContain("Stale sync_commit pre-release check: 1 pin(s) stale");
+      expect(summary).toContain("docs/decisions/principles.md");
+      expect(summary).toContain("covered.md");
+      expect(formatStaleSyncCommitSummary([])).toBe("Stale sync_commit pre-release check: none.");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

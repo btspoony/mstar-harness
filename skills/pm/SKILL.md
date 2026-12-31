@@ -5,7 +5,7 @@ description: "Use when starting a single-plan/hotfix delivery lead as the Layer 
 
 # PM (Layer 0 coordinator)
 
-Primary Layer 0 `pm`; owns route selection, dispatch, gates and closure for one plan/hotfix; procedures → linked references.
+`pm`: route, dispatch, gates, closure → references.
 
 ## Entry
 
@@ -16,7 +16,7 @@ Primary Layer 0 `pm`; owns route selection, dispatch, gates and closure for one 
 - Exit: plan Done or delivery chain complete
 - Escalation: bounded no-plan work → `drt`; multi-plan iteration → `pm-iteration`
 **Direct Contract (default):** one PR / one write track — Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` → `Review-Once`; no run registration, SDD workspace or formal acceptance report.
-- **OD-004:** `ADR: <path|none>` + Spec + Knowledge + `mstar audit health` + `mstar verify status --run <slug>`; persist via `mstar verify init --run <slug>` (`--run <slug>` is ledger-free; no `mstar run init`).
+- **OD-004:** `ADR: <path|none>` + Spec + Knowledge + `mstar audit health` + `mstar verify status --run <slug>`; persist via ledger-free `mstar verify init --run <slug>`. Before commit/PR: read `.agents/skills/verify-<app>/SKILL.md`, run `mstar verify doctor --app <app>`, record ADR/Spec/Knowledge/doctor in `mstar-delivery/references/pr-description.md` § Close-out; no Direct Contract archive.
 - **Before first product edit:** open `mstar-prepare` (`skill://mstar-prepare`) and lock a 1-page Goal Contract (itemize the original request + explicit Non-goals), Pre-impl Falsifiers and failing black-box tests.
 - **Before commit/PR:** open `mstar-verification` and dispatch one bounded read-only `verifier` on default model (same-model locking never skips verification).
 
@@ -25,11 +25,11 @@ Primary Layer 0 `pm`; owns route selection, dispatch, gates and closure for one 
 **Strict Review-Once (2A):** PR-bot repos run zero local static seats after writing and no local re-review of bot-fix deltas; push Draft/Ready for `mstar-inspector` + CI. No-bot/offline: optional one `code-reviewer`.
 ## Load Order
 
-Follow `## Entry` Boot; semantics → `mstar-harness-core/references/entry-contract.md`; topics → References.
+Follow Entry Boot; semantics → `mstar-harness-core/references/entry-contract.md`; topics → References.
 
 ## Workflow
 
-Pick one `Primary` route per Assignment; attach gates as needed; conflicts/dev allocation → `skills/pm/references/routing-and-dev-allocation.md`:
+Pick a route per Assignment; attach gates; conflicts/allocation → `skills/pm/references/routing-and-dev-allocation.md`:
 
 | Task type | Default route |
 | --- | --- |
@@ -59,11 +59,7 @@ A bounded unit stays in lead only under the first row; else dispatch. Decision s
 | Protected controls | Security, permission, destructive-change, compliance controls are never self-approved. | Independent review required on every delegation channel. |
 | PM Acceptance | `pm`-owned and independent of executor; lead execution is not acceptance evidence. | Bounded checks → `skills/pm/references/acceptance.md`; Done is `pm`-only. |
 
-PM whitelist work (scope/trade-offs, route/phase, consolidation, product definition, DESIGN.md, PM Acceptance) is lead work.
-
-**Review triage:** → `mstar-delivery/references/pr-delivery.md`.
-**Decisions:** use `project-decision`.
-**Skill promotion (OD-4):** `ask-first` (`mstar view`); auto via PR only w/ `skill_promotion_delegated: owner-opted-in` + 6 gates (`mstar-knowledge/references/regression-promotion-loop.md`).
+PM whitelist work (scope/trade-offs, route/phase, consolidation, product definition, DESIGN.md, PM Acceptance) is lead work. Review triage → `mstar-delivery/references/pr-delivery.md`; decisions → `project-decision`; OD-4 → `ask-first` (`mstar view`), auto only with `skill_promotion_delegated: owner-opted-in` + 6 gates (`mstar-knowledge/references/regression-promotion-loop.md`).
 
 ### Delegation record contract
 Use `decideDelegation`; `mstar roles dispatch` checks Assignment fields `delegation_reasons`, `delegation_reason`, `delegation_isolated`, `delegation_unit`.
@@ -83,4 +79,4 @@ Dev spread, non-bypass, host dispatch, PM NEVER, Task Board, Phase Gates and dis
 
 ## Evidence
 
-Entry selects `pm`; loading is not completion. Result = traceable route, bounded verifier evidence, Strict Review-Once, and closure only when lifecycle authority is active.
+Loading ≠ completion: result = traceable route, bounded verifier evidence, Strict Review-Once, closure only with lifecycle authority.

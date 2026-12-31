@@ -1,11 +1,11 @@
 # PR delivery: publish, merge-ready, authorize and verify
 
-> Responsibility: publish a PR, drive it to merge-ready, authorize and verify the merge, then hand off to `mstar-artifacts/references/plan-files-and-reports.md` § Run Close Out and `mstar run archive --run <id>`. **Read `mstar-harness-core` first.**
+> Responsibility: publish, drive merge-ready, authorize and verify merge, then `mstar-artifacts/references/plan-files-and-reports.md` § Run Close Out; archive only active run-ledger work. **Read `mstar-harness-core` first.**
 
 | Caller | Route inputs |
 | --- | --- |
 | Iteration | Run ledger `branch.target` (compass `target_branch`) and `delivery_worktree_path`; PR head = `iteration-stack/<run-id>/sNN`, base = target/predecessor (`mstar-iteration/references/pr-stack.md`); compass `pr_merge_policy` selects review, `PR stack` tracks the chain. |
-| Direct Contract | Single delivery branch and owner-agreed target; no registration or compound disposition. |
+| Direct Contract | Ledger-free branch/target; record Knowledge disposition and OD-004 close-out without run registration or compound disposition. |
 | Standalone development (activated lifecycle) | Registered delivery branch and target. |
 | Report-only | None (no PR; does not enter this file). |
 
@@ -13,7 +13,7 @@
 
 **Route entry.** Iteration publishes layers per `mstar-iteration/references/pr-stack.md`; only the final layer needs Phase 3 `[x]` and the close commit. Activated standalone lifecycles record knowledge-capture disposition and finalize the branch.
 
-Direct Contract needs the implementer report, verifier packet, branch/target and finalized head; no registration (`skills/pm/references/operating-contract.md` § Direct Contract dispatch and publication). A hotfix draft neither starts delivery nor authorizes merge (`mstar-phase-gates/references/playbook-vs-hotfix.md` § Hotfix 例外（full）).
+Direct Contract needs the implementer report, verifier packet, branch/target and finalized head; no run registration (`skills/pm/references/operating-contract.md` § Direct Contract). Hotfix drafts start no delivery and authorize no merge (`mstar-phase-gates/references/playbook-vs-hotfix.md` § Hotfix 例外（full）).
 
 ## Stacked PRs (iteration only)
 

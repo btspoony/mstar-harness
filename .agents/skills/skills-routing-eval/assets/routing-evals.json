@@ -465,7 +465,7 @@
       "expected_route": ["orche", "pm", "mgr"],
       "must_have_artifacts": [
         "Stage 1 writes Lead Design with locked `Verification Topology` and launches `pm` (optionally co-launching `mgr` in `awaiting-lock` mode)",
-        "Stage 2 receives `workflow_id`, `plan_id`, `plan_path`, `base_sha`, and `branch` from `pm` on `plan(locked)`",
+        "Stage 2 receives `run_id`, `plan_id`, `plan_path`, `base_sha`, and `branch` from `pm` on `plan(locked)`",
         "activates/launches `mgr` with those exact anchors and `pm` channel address to run `mstar verify init|packet|record|status`"
       ],
       "hard_fail_if": [
