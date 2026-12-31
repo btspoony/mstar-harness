@@ -220,7 +220,7 @@ mstar-harness schema --command issue.close  # the same contract as machine-reada
 mstar-harness run --help                    # init, track, status, land, archive (file-native run ledgers)
 mstar-harness planboard --help              # show, add, done, prune ({HARNESS_DIR}/planboard.md)
 mstar-harness verify --help                 # init, packet, record, resolve-memo, status, lock-tests, unlock-tests, bootstrap, doctor, journey
-mstar-harness lint --help                   # comment, corpus (adr/specs/knowledge/decisions/design-md/repo-skills), and .mstarc diff checks
+mstar-harness lint --help                   # --type <type> (code, markdown, adr, specs, knowledge, decisions, design-md, repo-skills, etc.) and diff checks
 mstar-harness harness report                # redacted issue report draft
 ```
 
