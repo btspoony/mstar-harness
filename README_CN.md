@@ -37,7 +37,7 @@ Morning Star 是一款面向已支持 AI 编程工具的确定性多代理交付
 
 ## 安装
 
-可通过各宿主原生插件管理器安装，或在支持 CLI 初始化的宿主上运行 `@mstar-harness/cli init`。完成宿主安装后，运行 `@mstar-harness/cli setup` 获取仓库本地就绪报告，并将宿主无关的 Git hooks 安装到 `.mstar/hooks`。技能默认使用 `full` 层级（全部内置技能目录，包括编排入口 `orche`、`pm`、`pm-iteration`、`mgr`、`mstar-harness-core` 与 `mstar-*` 主题技能）；如需较小的 `core` 层级可显式开启（`--level core`、omp 的 `skillTier` 插件设置，或 opencode-v2 的 `MSTAR_SKILL_LEVEL=core`），被隐藏技能仍可按路径加载。默认安装暴露 0 个 MCP tools；用 `--with-mcp`（可选 `--mcp-profile runtime|full`）显式开启。前置要求、作用域与完整校验步骤见 [`INSTALL.md`](INSTALL.md)。
+可通过各宿主原生插件管理器安装，或在支持 CLI 初始化的宿主上运行 `@mstar-harness/cli init`。完成宿主安装后，运行 `@mstar-harness/cli setup` 获取仓库本地就绪报告，并将宿主无关的 Git hooks 安装到 `.mstar/hooks`。技能默认使用 `full` 层级（全部内置技能目录，包括编排入口 `orche`、`pm`、`pm-iteration`、`mgr`、`mstar-harness-core` 与 `mstar-*` 主题技能）；如需较小的 15 技能 `core` 层级可显式开启（`--level core`、omp 的 `skillTier` 插件设置，或 opencode-v2 / omp 的 `MSTAR_SKILL_LEVEL=core`），被隐藏技能仍可按路径加载。`core` 层级包含六个入口技能（`mstar-prepare`、`mstar-coding-behavior`、`mstar-verification`、`mstar-design-md`、`mstar-design-system` 与 `drt`）加九个辅助技能。默认安装暴露 0 个 MCP tools；用 `--with-mcp`（可选 `--mcp-profile runtime|full`）显式开启。前置要求、作用域与完整校验步骤见 [`INSTALL.md`](INSTALL.md)。
 
 | 宿主 | MCP（需显式 opt-in） | 角色子代理 | 运行时门禁与 Hooks | 跨会话 `orche` | UI |
 | --- | :---: | :---: | :---: | :---: | :---: |
@@ -194,6 +194,18 @@ mstar-harness harness config --scope global --process-lang zh
 
 优先级链、`harness paths` 输出和写入安全规则见 [`docs/commands.md#process-language-configuration-mstar-harness-config`](docs/commands.md#process-language-configuration-mstar-harness-config)。
 
+### Decision OS 与项目技能
+
+四个 Git 跟踪语料承载长期项目文档：知识（`{KNOWLEDGE_DIR}`）、规格（`{SPECS_DIR}`）、ADR（`{ADR_DIR}`）与决策（`{DECISIONS_DIR}`——原则、目标、自治层级与先例，按 `.mstarc` `decisions_dir` 或 `.agents/decisions/` → `docs/decisions/` 候选链解析）。用 `mstar harness init --decisions` 播种静态 `project-decision` 路由技能与 `{DECISIONS_DIR}` 初始文档，用 `mstar lint --type decisions` 校验（`decisions.sync-commit-stale` 与 `repo-skills.sync-commit-stale` 为非阻塞 exit-`0` 提示；`sync_commit` 缺失或无效仍以 exit `1` 失败），并用 `mstar audit health` 与 `mstar audit decision-eval` 执行只读语料健康与近似决策校准检查。`mstar harness sync-agents --apply` 刷新根目录 `AGENTS.md` 的 `mstar:repo-skills` 索引块；`mstar design-md init-skill` 播种只读的 `design-system` 项目技能（`.agents/skills/design-system/SKILL.md`）并刷新已存在的标记块。
+
+```bash
+mstar-harness harness init --decisions     # 播种 project-decision 路由 + {DECISIONS_DIR}
+mstar-harness audit health                 # 只读决策语料健康检查
+mstar-harness audit decision-eval --help   # init | lint | score 校准模式
+mstar-harness design-md init-skill         # 播种 .agents/skills/design-system/SKILL.md
+mstar-harness harness sync-agents --apply  # 更新 AGENTS.md 的 mstar:repo-skills 块
+```
+
 ## 计划看板、多模式 Issues 与本地工作台
 
 辅助跟踪机制与 `orche` 及 Goal/Checkpoints/Verification 协同运行：顶层 `mstar planboard show|add|done|prune` 维护 `{HARNESS_DIR}/planboard.md` 中的短期优先级指针（`planboard.md` / 按天笔记 / `collaboration.db` 三层记忆架构的第一层），仓库级 Issues 与里程碑协同支持 `local`、`mirror` 与 `remote` 三种模式。GitHub 或 Linear 同步由 `mstar issue-sync pending|apply|ingest` 为 `local` 与 `mirror` 检出执行宿主中介的一步式同步，`pending --bundle <bundle.tar.gz>` 可在 issue 标记中追加可选的 Artifact Bundle 指针。在 `remote` 模式下，绑定的 provider 是权威来源，本地数据库只是只读观察缓存。运行 `mstar-harness view serve` 并打开输出的 `127.0.0.1` URL，即可查看工作台与只读协作视图（Issues 与 Milestones）（[`docs/runtime-reference.md#cli-contract`](docs/runtime-reference.md#cli-contract)）。
@@ -208,8 +220,8 @@ mstar-harness issue close --help            # 单个动词的选项与 payload �
 mstar-harness schema --command issue.close  # 同一份契约的机器可读 JSON
 mstar-harness run --help                    # init、track、status、land、archive（文件原生运行账本）
 mstar-harness planboard --help              # show、add、done、prune（{HARNESS_DIR}/planboard.md）
-mstar-harness verify --help                 # verify、lock-tests、unlock-tests、bootstrap、doctor、journey
-mstar-harness lint --help                   # test-hygiene、locked-paths、arch-boundary（.mstarc 规则）
+mstar-harness verify --help                 # init、packet、record、resolve-memo、status、lock-tests、unlock-tests、bootstrap、doctor、journey
+mstar-harness lint --help                   # 注释、语料（adr/specs/knowledge/decisions/design-md/repo-skills）与 .mstarc diff 检查
 mstar-harness harness report                # 脱敏问题报告草稿
 ```
 
@@ -236,7 +248,7 @@ jobs:
 
 - [`docs/runtime-reference.md`](docs/runtime-reference.md) — 组件、存储布局、角色与技能、CLI 及 MCP 参考。
 - [`INSTALL.md`](INSTALL.md) — 已支持宿主的安装与校验说明，以及 `harness report` 用法。
-- [`docs/commands.md`](docs/commands.md) — 直接命令（`amazing-*`、`codebase-*`）与 skill 入口（默认暴露全部内置技能；显式 `core` 仅含 `drt` 与辅助技能）。
+- [`docs/commands.md`](docs/commands.md) — 直接命令（`amazing-*`、`codebase-*`）与 skill 入口（默认暴露全部内置技能；显式 `core` 为六入口技能加九辅助技能的 15 技能层级）。
 - 可移植 Artifact Bundle（`mstar artifact pack|verify|unpack`）、只读偏移挖掘器（`mstar audit drift`）与提示词转技能草稿（`mstar skill-draft generate|promote`）见 [`docs/commands.md`](docs/commands.md)。
 - [`docs/reusable-lint-workflow.md`](docs/reusable-lint-workflow.md) — 完整调用工作流、输入参考、检查命令与故障排查。
 - [`CONCEPTS.md`](CONCEPTS.md) — 跨 skills 与文档共享的 harness 术语表。

@@ -90,18 +90,23 @@ matching `version`.
 
 | Input | Required | Default | Type | Constraint |
 |-------|----------|---------|------|------------|
-| `checks` | yes | none | string | Non-empty comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `skill`, `markdown`. Surrounding whitespace is ignored, duplicates are removed, and physical newlines are rejected. |
+| `checks` | yes | none | string | Non-empty comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `decisions`, `repo-skills`, `design-md`, `skill`, `markdown`. Surrounding whitespace is ignored, duplicates are removed, and physical newlines are rejected. |
 | `version` | yes | none | string | Exact published CLI version, `X.Y.Z` or `X.Y.Z-<ident>`, with no `v` prefix or range. `v<version>` must resolve to the called workflow commit. |
 | `profile` | no | `generic` | string | Must be `generic` or `mstar`. |
-| `target` | no | `.` | string | Used only by `code`, `skill`, and `markdown`. For `skill`, pre-install validation rejects blank or `.`, and the later skill step requires `<target>/SKILL.md` after installation. |
+| `target` | no | `.` | string | Used only by `code`, `design-md`, `skill`, and `markdown`. For `skill`, pre-install validation rejects blank or `.`, and the later skill step requires `<target>/SKILL.md` after installation. |
 | `strict` | no | `false` | boolean | `false` lints the change against the merge base; `true` lints the whole selected corpus. |
 | `annotations` | no | `true` | boolean | Emits one `::error` annotation per violation when the pinned CLI supports `--annotations`. |
 
 ## Choosing checks and command shapes
 
 Use `code` for source comments, `markdown` for Markdown links and structure,
-and `adr`, `specs`, or `knowledge` only when the consumer has that corpus. Use
-`skill` to lint one `SKILL.md`; it is not a directory-of-skills check.
+and `adr`, `specs`, `knowledge`, or `decisions` only when the consumer has that
+corpus. `checks` has no default: every check is opt-in, including the three
+project-corpus and skill checks added after the base set — `decisions` for a
+decision corpus, `repo-skills` for `.agents/skills/` plus the root `AGENTS.md`
+skill index, and `design-md` for `DESIGN.md` design tokens and design-system
+checks. Use `skill` to lint one `SKILL.md`; it is not a directory-of-skills
+check, whereas `repo-skills` checks every project-local `.agents/skills/*/SKILL.md`.
 
 Selected checks always run in this order, regardless of their order in
 `checks`:
@@ -110,8 +115,11 @@ Selected checks always run in this order, regardless of their order in
 2. `adr`
 3. `specs`
 4. `knowledge`
-5. `skill`
-6. `markdown`
+5. `decisions`
+6. `repo-skills`
+7. `design-md`
+8. `skill`
+9. `markdown`
 
 The workflow runs these command shapes:
 
@@ -121,6 +129,9 @@ The workflow runs these command shapes:
 | `adr` | `mstar-harness lint --type adr` |
 | `specs` | `mstar-harness lint --type specs` |
 | `knowledge` | `mstar-harness lint --type knowledge` |
+| `decisions` | `mstar-harness lint --type decisions` |
+| `repo-skills` | `mstar-harness lint --type repo-skills` |
+| `design-md` | `mstar-harness lint <target> --type design-md` |
 | `skill` | `mstar-harness lint <target>/SKILL.md --type skill` |
 | `markdown` | `mstar-harness lint <target> --type markdown` |
 
@@ -131,12 +142,18 @@ fails the job; later checks do not run.
 
 A corpus the consumer does not have is an ordinary failure, not a skipped
 check. Remove that check from `checks` or add the corpus before enabling it.
+For `decisions` and `repo-skills`, a stale `sync_commit` (`decisions.sync-commit-stale`,
+`repo-skills.sync-commit-stale`) is reported as a non-blocking advisory warning/marker
+(exit `0` when nothing else fails), while a missing or unreachable `sync_commit` and
+missing core decision files remain hard violations (exit `1`).
 
 ## Corpus setup
 
-The `adr`, `specs`, and `knowledge` checks ignore `target`. The CLI resolves
-their directories from the consumer checkout root, reading `.mstarc` there
-even when the repository has no `.mstar` directory.
+The `adr`, `specs`, `knowledge`, `decisions`, and `repo-skills` workflow steps do
+not pass `target` to the CLI (`repo-skills` inspects `.agents/skills/` and root
+`AGENTS.md` from the checkout). Corpus checks resolve their directories from the
+consumer checkout root, reading `.mstarc` there even when the repository has no
+`.mstar` directory.
 
 A `.mstarc` declaration is authoritative and resolves relative to the file
 that contains it:
@@ -146,6 +163,7 @@ that contains it:
 adr_dir=docs/adr
 specs_dir=docs/specs
 knowledge_dir=docs/knowledge
+decisions_dir=docs/decisions
 ```
 
 Declare only the corpora the repository uses. Without a declaration, the CLI
@@ -156,6 +174,7 @@ tries these standard directories in order and uses the first non-empty one:
 | `adr` | `.agents/adr/`, then `docs/adr/` |
 | `specs` | `.agents/specs/`, then `docs/specs/`, then `specs/` |
 | `knowledge` | `.agents/knowledge/` |
+| `decisions` | `.agents/decisions/`, then `docs/decisions/` |
 
 A declared path is not replaced by the fallback chain. If no corpus directory
 resolves, or the resolved path is not a directory, the check fails and names
@@ -234,7 +253,7 @@ an audit snapshot.
 | Profile | Behavior |
 |---------|----------|
 | `generic` | Default for consumer repositories. Runs comment rules, Markdown structure, frontmatter presence, and fence balance without requiring the Morning Star methodology. |
-| `mstar` | Adds Morning Star rules for ADR buckets and classes, spec sections, plan quality, strategy, reports, finding/acceptance/iteration schemas, and citations. Use it when the repository adopts the harness corpus conventions. |
+| `mstar` | Adds Morning Star methodology rules for ADR buckets, spec skeletons, plan quality, skill frontmatter contracts, and provenance citations, and enables the mstar-only document types (`plan`, `report`, `finding`, `acceptance`, `iteration`, `provenance`), which are refused or skipped under `generic`. Use it when the repository adopts the harness corpus conventions. |
 
 If the pinned CLI does not advertise `--profile`, the workflow runs without
 the flag and emits a notice. In that case a requested `mstar` profile is not
@@ -281,8 +300,8 @@ workflow ref together to a release that advertises the needed capability.
 |---------|-------|----------|
 | `lint.yml was called at ... but v<version> is tagged at ...` | The caller ref and `version` do not resolve to the same commit. | Set `version` to the exact release currently pointed to by the referenced tag. For `@v7`, update it when `v7` moves. |
 | `v<version> is not a published tag` | The exact CLI release tag does not exist. | Use a published exact version; do not use `latest`, a range, or an unpublished release. |
-| A corpus check cannot resolve its directory | The selected corpus is missing or `.mstarc` points at a missing path. | Add the corpus, declare the correct `adr_dir`, `specs_dir`, or `knowledge_dir`, or remove that check from `checks`. |
-| `checks must be a subset of ...` | A name is unsupported, the list is empty, or it contains a physical newline. | Use a non-empty comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `skill`, `markdown`. |
+| A corpus check cannot resolve its directory | The selected corpus is missing or `.mstarc` points at a missing path. | Add the corpus, declare the correct `adr_dir`, `specs_dir`, `knowledge_dir`, or `decisions_dir`, or remove that check from `checks`. |
+| `checks must be a subset of ...` | A name is unsupported, the list is empty, or it contains a physical newline. | Use a non-empty comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `decisions`, `repo-skills`, `design-md`, `skill`, `markdown`. |
 | A notice says the CLI does not advertise `--profile` or `--annotations` | The pinned CLI predates that capability. | Upgrade the CLI version and workflow ref together, or accept the documented downgrade. |
 | `the called workflow identity is empty` | `job.workflow_ref` or `job.workflow_sha` was unavailable. | Check GitHub runner/context compatibility. Do not substitute `github.workflow_*` or `GITHUB_WORKFLOW_*`; those name the caller. |
 | A same-repository call says the version/ref check is skipped | The self-test calls `./.github/workflows/lint.yml` at an unpublished PR head. | This is expected for the repository's self-test. It is not evidence that a foreign caller has been runtime-proven. |
