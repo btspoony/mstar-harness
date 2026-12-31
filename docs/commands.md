@@ -224,7 +224,7 @@ Write safety:
 
 ## Seeding the decision corpus (`mstar harness init --decisions`)
 
-`mstar harness init [path]` creates the harness directories and local notes directory, refreshes the root `AGENTS.md` project-skills marker block via `mstar harness sync-agents --apply`, and runs `mstar setup --check`. Decision OS seeding is an explicit opt-in on this verb:
+`mstar harness init [path]` scaffolds the harness directories, local notes directory, canonical `.gitignore` snippet when the default harness root applies, `.agents/AGENTS.md` harness-layer notes, and selected skill/decision seeds, then returns its created/skipped JSON report. It does **not** update root `AGENTS.md` or run readiness checks itself: run `mstar harness sync-agents --apply` and `mstar setup --check` afterward as separate follow-up steps (its `--help` description states this as an imperative). Decision OS seeding is an explicit opt-in on this verb:
 
 | Option | Behavior |
 |---|---|
@@ -242,7 +242,7 @@ Write safety:
 | `--project-dir <abs>` | Target repository root (defaults to the invocation workspace directory). A non-directory refuses `harness.sync-agents.invalid-dir`. |
 | `--apply` | Write the updated marker block to root `AGENTS.md` (omitted: print dry-run preview only). |
 
-Symlinked root `AGENTS.md` or `.agents/skills` refuse `harness.sync-agents.symlink-refused`; missing or duplicated marker blocks refuse `harness.sync-agents.markers-invalid` and direct you to restore one `start`/`end` pair. MCP publication is `mstar_harness` action `sync-agents` on the `full` profile only.
+Missing or markerless `AGENTS.md` files do **not** fail: with `--apply`, a missing root `AGENTS.md` is created with `# AGENTS.md` plus the block (`mode: "create-file"`), an existing file without markers gets the block appended (`mode: "append-block"`), and a file with one valid ordered marker pair has that block replaced (`mode: "replace-markers"`); dry-run previews the same `mode` without writing. `harness.sync-agents.markers-invalid` is refused only for duplicated (`start` or `end` count > 1), unbalanced (`start`/`end` counts differ), or reversed (`end` before `start`) markers. Symlinked root `AGENTS.md` or `.agents/skills` refuse `harness.sync-agents.symlink-refused`. MCP publication is `mstar_harness` action `sync-agents` on the `full` profile only.
 
 ## Seeding the design-system project skill (`mstar design-md init-skill`)
 

@@ -221,7 +221,7 @@ mstar-harness schema --command issue.close  # 同一份契约的机器可读 JSO
 mstar-harness run --help                    # init、track、status、land、archive（文件原生运行账本）
 mstar-harness planboard --help              # show、add、done、prune（{HARNESS_DIR}/planboard.md）
 mstar-harness verify --help                 # init、packet、record、resolve-memo、status、lock-tests、unlock-tests、bootstrap、doctor、journey
-mstar-harness lint --help                   # 注释、语料（adr/specs/knowledge/decisions/design-md/repo-skills）与 .mstarc diff 检查
+mstar-harness lint --help                   # --type <type>（code、markdown、adr、specs、knowledge、decisions、design-md、repo-skills 等）与 diff 检查
 mstar-harness harness report                # 脱敏问题报告草稿
 ```
 
