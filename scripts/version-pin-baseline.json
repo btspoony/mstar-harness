@@ -414,12 +414,6 @@
     "category": "resolved-patch"
   },
   {
-    "file": "docs/knowledge/architecture-patterns/named-role-authoring.md",
-    "line": 28,
-    "claim": "v2.1.0",
-    "category": "resolved-patch"
-  },
-  {
     "file": "docs/knowledge/conventions/skill-thinning-sink-convention.md",
     "line": 30,
     "claim": "v3.0.0",
