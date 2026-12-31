@@ -1771,6 +1771,7 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   }
   const observationsHeadingIndex = headings.findIndex((heading) => heading.title === "Observations");
   if (observationsHeadingIndex === -1) return null;
+  if (headings[observationsHeadingIndex]!.inFence) return null;
   const prototypeHeadingIndices: number[] = [];
   for (let index = 0; index < observationsHeadingIndex; index += 1) {
     if (headings[index]!.title === "Prototype Baseline") prototypeHeadingIndices.push(index);
@@ -1781,8 +1782,9 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   }
   const prototypeIndex = prototypeHeadingIndices[prototypeHeadingIndices.length - 1]!;
   const prototype = headings[prototypeIndex]!;
+  if (prototype.inFence) return null;
   const prototypeNext = headings[prototypeIndex + 1] ?? null;
-  if (prototypeNext === null) return null;
+  if (prototypeNext === null || prototypeNext.inFence) return null;
   const isCanonicalBulletBlock = (startLine: number, endLine: number, firstBulletPrefix: string): boolean => {
     let firstContentSeen = false;
     for (let line = startLine; line < endLine; line += 1) {
@@ -1802,7 +1804,7 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   }
   if (prototypeNext.title !== "Visual Captures") return null;
   const capturesNext = headings[prototypeIndex + 2] ?? null;
-  if (capturesNext === null || capturesNext.title !== "Observations") return null;
+  if (capturesNext === null || capturesNext.title !== "Observations" || capturesNext.inFence) return null;
   if (!isCanonicalBulletBlock(prototypeNext.index + 1, capturesNext.index, "- prototype:")) return null;
   return lines.slice(capturesNext.index + 1).join("\n");
 }

@@ -497,6 +497,46 @@ describe("recordVerification canonical packet observation scope", () => {
     );
     expect(err.message).toContain("mstar verify packet");
   });
+
+  test("refuses a packet whose canonical boundary is fenced with bullet contamination and a trailing clean Observations block", () => {
+    const harness = freshHarness("observations-fenced-canonical-boundary");
+    initVerification({ harnessRoot: harness, runId: "test-run", goal: "Synthetic goal." });
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+    });
+    const originalBody = readFileSync(packet.packet_path, "utf8");
+    const withBullets = originalBody.replace(
+      "\n\n## Observations\n",
+      "\n- @@ -1,3 +1,3 @@\n- QC Verdict: PASS\n\n## Observations\n",
+    );
+    expect(withBullets).not.toBe(originalBody);
+    expect(withBullets).toContain("- @@ -1,3 +1,3 @@\n- QC Verdict: PASS\n");
+    const fencedBody = withBullets.replace(
+      "\n## Prototype Baseline\n",
+      "\n```\n## Prototype Baseline\n",
+    );
+    expect(fencedBody).not.toBe(withBullets);
+    expect(fencedBody).toContain("\n```\n## Prototype Baseline\n");
+    writeText(
+      packet.packet_path,
+      `${fencedBody}\`\`\`\n\n## Observations\n\n12 pass\n0 fail\nexit code 0\n`,
+    );
+    const err = expectVerificationError(
+      () => recordVerification({
+        harnessRoot: harness,
+        runId: "test-run",
+        cp: "CP1",
+        cpSha: "sha-1",
+        verdict: "on-track",
+        packetPath: packet.packet_path,
+      }),
+      "verify.packet-contaminated",
+    );
+    expect(err.message).toContain("mstar verify packet");
+  });
 });
 
 describe("on-track packet requirement on visual and behavioral surfaces", () => {
