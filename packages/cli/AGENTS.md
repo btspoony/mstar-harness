@@ -5,7 +5,7 @@ This `packages/cli` directory hosts the standalone `@mstar-harness/cli` package 
 ## Scope
 
 - Implement CLI-only behavior for installer/setup workflows and the stdio MCP server subcommand.
-- Keep root package focused on OpenCode plugin runtime entry.
+- Keep this package focused on the `mstar-harness` CLI binary and its installer/setup and stdio MCP surfaces; the OpenCode plugin runtime entry lives in `packages/opencode-v2/`.
 - Keep MCP startup as a CLI process surface; do not add host-native MCP bridges or per-host server bundles.
 
 ## Tech Stack
@@ -23,7 +23,7 @@ This `packages/cli` directory hosts the standalone `@mstar-harness/cli` package 
 ## Tests
 
 - `bun run test` -> the package test flow: this package's build (which rebuilds the engine), then `bun test`. Prefer it whenever anything under `packages/engine/src` changed.
-- Never run a suite beside a concurrent engine build: `bun run --cwd ../engine build` from this package directory, or the standalone CLI build (`bun run build` here / `bun run cli:build` from the repo root, which runs `engine:build` first). The suites resolve `@mstar-harness/engine` through the engine package's built output (spawned CLI subprocesses included), while that build starts by removing it: a build overlapping a run can remove the module the run is loading, and the run dies with `Cannot find module '@mstar-harness/engine'` instead of reporting a test result. `test/persist.test.ts` restates this in its header.
+- Never run a suite beside a concurrent engine build: `bun run --cwd ../engine build` from this package directory, or the standalone CLI build (`bun run build` here / `bun run cli:build` from the repo root, which runs `engine:build` first). The suites resolve `@mstar-harness/engine` through the engine package's built output (spawned CLI subprocesses included), while that build starts by removing it: a build overlapping a run can remove the module the run is loading, and the run dies with `Cannot find module '@mstar-harness/engine'` instead of reporting a test result.
 
 ## Command contract (hard requirement)
 
@@ -40,5 +40,5 @@ Background: P0 issue `I-000198` (GitHub #284). An agent capturing three findings
 
 - Do not modify user secrets or credential files.
 - For config writes, only touch the target-specific install/config file chosen by user input
-  (`opencode.json`, Cursor plugin paths, Codex personal marketplace metadata, or Kimi plugin install notes).
+  (`opencode.json`, Cursor plugin paths, Codex marketplace configuration in `~/.codex/config.toml`, or Kimi plugin install notes).
 - **Cursor plugin paths must be real git checkouts** — not symlinks. Cursor does not load symlinked plugin roots; see `INSTALL.md` § Install path layout.

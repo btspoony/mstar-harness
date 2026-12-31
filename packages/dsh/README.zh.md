@@ -132,7 +132,7 @@ mstar 技能通过 dsh skill-filesystem 提供者以单一规范挂载（`provid
 
 显式 opt-in 后，一条 profile 层 `mstar-mcp` 行即整个宿主的 MCP 通道（随发行 bundle patch 不含任何行）：插件不注册自己的 MCP 客户端，subagent 共享父会话已有的连接。
 
-**工具配置：默认 `runtime` 与 `--profile full`。** opt-in 的 `mstar-mcp` 行以 `--trust-caller-session-id` 启动 `mcp` 且不传 `--profile`，因此服务 `runtime` 配置：六个家族工具（`mcp__mstar__mstar_status`、`mcp__mstar__mstar_run`、`mcp__mstar__mstar_planboard`、`mcp__mstar__mstar_verify`、`mcp__mstar__mstar_view`、`mcp__mstar__mstar_schema`）。维护类与非运行时家族（`issue`、`issue-sync`、`milestone`、`review`、`audit`、`artifact`、`pr`、`worktree`、`roles`、`host`、`harness`，以及 `lint` 与 `doctor`）仅在 `full` 配置发布；在该行的 `config.args` 加入 `--profile full` 即可发布。
+**工具配置：默认 `runtime` 与 `--profile full`。** opt-in 的 `mstar-mcp` 行以 `--trust-caller-session-id` 启动 `mcp` 且不传 `--profile`，因此服务 `runtime` 配置：六个家族工具（`mcp__mstar__mstar_status`、`mcp__mstar__mstar_run`、`mcp__mstar__mstar_planboard`、`mcp__mstar__mstar_verify`、`mcp__mstar__mstar_view`、`mcp__mstar__mstar_schema`）。维护类与非运行时家族（`issue`、`issue-sync`、`milestone`、`review`、`audit`、`artifact`、`pr`、`worktree`、`roles`、`host`、`harness`、`design-md`，以及 `lint` 与 `doctor`）仅在 `full` 配置发布；在该行的 `config.args` 加入 `--profile full` 即可发布。
 
 **control root 必须声明，绝不推断。** 它从调用声明的 `harness` 字段解析；空根只适用于无根命令（`schema`、`harness.paths`、`host.*`、`doctor` 与只读校验器）；否则调用以 `mcp.control-root-unresolved` 拒绝，恢复路径是传入 control harness 目录。命令声明的根选择器在根未固定时都是必填。
 

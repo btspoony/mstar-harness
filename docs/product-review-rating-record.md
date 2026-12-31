@@ -4,7 +4,7 @@ This is the record template for one blind product review. It is a document only:
 
 - Rubric: [`product-review-rubric.md`](product-review-rubric.md), revision `r1`
 - Blind packet and eligibility contract: [`blind-review.md`](../skills/mstar-verification/references/evaluation/blind-review.md)
-- Decision record: [RC7 light-ceremony convergence](adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md) (superseding rejected [goal-contracted delivery with independent blind product review](adr/rejected/process/2026-12-11-goal-driven-delivery.md))
+- Historical decision record (archived, cited as history only): [RC7 light-ceremony convergence](adr/archived/process/2026-12-21-rc7-light-ceremony-convergence.md) (superseding rejected historical proposal [goal-contracted delivery with independent blind product review](adr/rejected/process/2026-12-11-goal-driven-delivery.md))
 
 ## Record identity
 
@@ -14,10 +14,10 @@ This is the record template for one blind product review. It is a document only:
 | Confirmed Goal Contract revision | `<confirmed contract revision>` |
 | Applicable confirmed prototype revision | `<confirmed prototype revision>` or `N/A` with the reason the deliverable has no visual or behavioral prototype |
 | Evidence bundle reference | `<reference to the per-criterion evidence package: each locked criterion once, with goal item, definition, named evidence type, revision and actual evidence or explicit missing>` |
-| Blind presentation order | `<order in which the three inputs and materials were presented, without source, author or expected rating>` |
+| Blind presentation order | `<order in which the four sidecar blind inputs (or the three standard-packet inputs) were presented, without source, author or expected rating>` |
 | Record status | `<draft \| complete>` |
 
-The blind input set is exactly three items: the confirmed Goal Contract and revision, the applicable confirmed prototype revision or `N/A`, and the evidence package. The record notes any contamination or exclusion so PM Acceptance can treat it as uncovered rather than a pass.
+For the sidecar blind packet this record rates, the blind input set is four items: (1) the frozen confirmed Goal Contract and revision (including corrections), (2) the applicable confirmed prototype revision or `N/A` (a `## Prototype Baseline` pointer via `--prototype-file`/`--prototype-revision`, never raw source), (3) the Base Observation Bundle (or `base_status` with `base_reason`), and (4) the CP-k Observation Bundle plus In-slice/Deferred claims (judged as `CP vs. Base`, `CP vs. Goal`, and `CP vs. Prototype`). A standard non-sidecar blind packet instead uses the three inputs in `blind-review.md`. Excluded material — source, diffs, identities, plan/implementer/PM narrative, task reports, self-assessments, review views, prior verdicts/scores, human labels, operator ratings, and feedback exports — stays out of the packet. The record notes any contamination or truncation so PM Acceptance can treat the affected claims as uncovered gaps rather than a pass.
 
 ## Out-of-band reviewer profile
 
@@ -26,11 +26,11 @@ Recorded outside the blind packet, never inside it:
 | Field | Recorded value |
 |---|---|
 | Reviewer identity and profile | `<observed model identity>` or `null` with the reason identity was not observed |
-| Model-family eligibility | `<observed family different from the implementer's>` or `cross-family: unavailable` with the reason |
+| Model selection | `<host or session default model inherited>` (or observed optional override; cross-family selection is never required) |
 | Fresh-session independence | `<fresh session with no prior contribution to the design, implementation or advisory review>` or the observed limitation |
 | Truncation state | `<complete>` or `truncated` with the reason and uncovered scope |
 
-If the reviewer is `cross-family: unavailable`, prior involvement exists, the packet is contaminated, or family or session independence is unobservable, record that state and the uncovered claims. Never report such a review as a blind pass; PM Acceptance treats the product dimension as uncovered.
+Blind eligibility requires a fresh, uninvolved session and inherits the host default model with no default cross-family switch; cross-family model availability is not an eligibility condition and does not by itself leave the product dimension uncovered. If prior involvement exists, the packet is contaminated or truncated, or session independence is unobservable, record that state and the uncovered claims, never label ongoing consultation blind or report it as a blind pass, and request a clean fresh-session reassignment.
 
 ## Per-dimension observations and ratings
 
