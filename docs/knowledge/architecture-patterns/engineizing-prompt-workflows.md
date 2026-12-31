@@ -49,7 +49,7 @@ Place a fenced blockquote callout immediately after the rule it enforces:
 ```markdown
 > **Engine check (when available):** run `mstar status snapshot` (or
 > import { validateStatus } from "@mstar-harness/engine" in a host hook).
-> On `fail` -> do not proceed; fix and re-run. Skill text below remains
+> On a `refused` result -> do not proceed; fix and re-run. Skill text below remains
 > authoritative when the runtime is absent.
 ```
 
@@ -102,7 +102,7 @@ findings live at root only (reject dual-write).
 
 > **Engine check (when available):** run `mstar status snapshot`
 > (or import { validateStatus } from "@mstar-harness/engine" in a host
-> hook). On `fail` -> do not proceed; fix and re-run. Skill text below
+> hook). On a `refused` result -> do not proceed; fix and re-run. Skill text below
 > remains authoritative when the runtime is absent.
 ```
 

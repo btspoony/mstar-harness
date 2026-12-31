@@ -336,7 +336,7 @@ Settlement rules (`data` fields and types from `evaluatePrChecks`):
 | `--provider <id>` | Registered forge adapter id (default `github`); an unregistered id refuses. |
 | `--run <id>` | Optional active run id whose open Steering Memos gate this merge instead of matching the PR head branch against run tracks. |
 
-Steering gate: an explicit `--run <id>` must resolve to a readable run ledger; an unreadable or missing ledger refuses `pr.merge-gate.run-unreadable` (exit `1`, recovery `mstar run status --run <id>`). Without `--run`, every active run ledger under `{RUNS_DIR}` whose track `branch` matches the PR head branch is checked. When any selected active run has an open Steering Memo, the gate refuses `coordination.steering-unresolved` (exit `1`) with `details.open_memos` and `details.blocked_runs`, naming the `mstar verify record`, `mstar verify resolve-memo`, and `mstar view decide` recovery routes.
+Steering gate: an explicit `--run <id>` must resolve to a readable run ledger; an unreadable or missing ledger refuses `pr.merge-gate.run-unreadable` (exit `1`, recovery `mstar run status --run <id>`). Without `--run`, every active run ledger under `{RUNS_DIR}` whose track `branch` matches the PR head branch is checked; a run ledger that cannot be read while scanning also refuses `pr.merge-gate.run-unreadable`. When any selected active run has an open Steering Memo, the gate refuses `coordination.steering-unresolved` (exit `1`) with `details.open_memos` and `details.blocked_runs`, naming the `mstar verify record`, `mstar verify resolve-memo`, and `mstar view decide` recovery routes.
 
 ## Verification evidence (`mstar verify`)
 
