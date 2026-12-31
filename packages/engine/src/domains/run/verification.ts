@@ -1763,12 +1763,10 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   if (invariantsLine === -1) return null;
   const headings: Array<{ index: number; title: string; inFence: boolean }> = [];
   const bundleHeadings: Array<{ index: number; inFence: boolean }> = [];
-  const fencedLines: boolean[] = [];
   const inFence = fencedCodeTracker();
   for (let index = invariantsLine + 1; index < lines.length; index += 1) {
     const line = lines[index]!;
     const fenced = inFence(line);
-    fencedLines[index - invariantsLine - 1] = fenced;
     const match = /^ {0,3}##\s+(.*?)\s*#*\s*$/.exec(line);
     if (match !== null) {
       headings.push({ index, title: match[1]!.trim(), inFence: fenced });
@@ -1795,30 +1793,19 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   }
   if (prototypeIndex === -1) return null;
   const prototype = headings[prototypeIndex]!;
-  const hasFencedObservationContent = (bundleIndex: number): boolean => {
-    for (let index = bundleIndex + 1; index < lines.length; index += 1) {
-      if (!fencedLines[index - invariantsLine - 1]) break;
-      const raw = lines[index]!;
-      const trimmed = raw.trim();
-      if (trimmed === "") continue;
-      if (/^ {0,3}(?:`{3,}|~{3,})/.test(raw)) continue;
-      if (/^ {0,3}#{1,6}\s+/.test(raw)) continue;
-      if (!trimmed.startsWith("- ")) return true;
-    }
-    return false;
-  };
-  const hasFencedBoundaryBeforeBundle = bundleHeadings.some((bundle) => {
-    if (!bundle.inFence || bundle.index >= prototype.index) return false;
-    if (!hasFencedObservationContent(bundle.index)) return false;
-    return headings.some(
-      (heading) =>
-        heading.inFence &&
-        heading.index < bundle.index &&
-        heading.index < prototype.index &&
-        (heading.title === "Prototype Baseline" || heading.title === "Observations"),
-    );
-  });
-  if (hasFencedBoundaryBeforeBundle) return null;
+  const hasFencedCanonicalHeadingBeforePrototype = headings.some(
+    (heading) =>
+      heading.inFence &&
+      heading.index < prototype.index &&
+      (heading.title === "Prototype Baseline" ||
+        heading.title === "Observations" ||
+        heading.title === "Visual Captures"),
+  );
+  if (hasFencedCanonicalHeadingBeforePrototype) return null;
+  const hasFencedBundleBeforePrototype = bundleHeadings.some(
+    (bundle) => bundle.inFence && bundle.index < prototype.index,
+  );
+  if (hasFencedBundleBeforePrototype) return null;
   const hasUnfencedObservationsBeforePrototype = headings.some(
     (heading) => heading.title === "Observations" && !heading.inFence && heading.index < prototype.index,
   );
@@ -2815,6 +2802,17 @@ function resolvePrototypeUpdate(args: {
   return { prototypeRevision, prototypeFile, changed };
 }
 
+function escapePacketProseHeadings(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => {
+      if (/^ {0,3}##\s/.test(line)) return `\\${line}`;
+      if (/^ {0,3}###\s+(?:Producer Observation|Base Observation Bundle|CP Observation Bundle)\s*$/.test(line)) return `\\${line}`;
+      return line;
+    })
+    .join("\n");
+}
+
 /** Build an isolated blind verification packet containing only Goal Contract and observations. */
 export function buildVerificationPacket(input: BuildVerificationPacketInput): BuildVerificationPacketResult {
   const lang = resolveVerificationLang(input.harnessRoot, input.lang, input.userHome, input.env);
@@ -3093,8 +3091,8 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     mkdirSync(paths.packetsDir, { recursive: true });
     const extracted =
       planBody === null ? { inSlice: null, deferred: null } : extractCheckpointScope(planBody, safeCp);
-    const inSliceClaims = input.inSliceClaims?.trim() || extracted.inSlice || "N/A";
-    const deferredExclusions = input.deferredExclusions?.trim() || extracted.deferred || "N/A";
+    const inSliceClaims = (input.inSliceClaims?.trim() || extracted.inSlice || "N/A").replace(/\r?\n/g, " ");
+    const deferredExclusions = (input.deferredExclusions?.trim() || extracted.deferred || "N/A").replace(/\r?\n/g, " ");
     const prototypeLines: string[] = [`- prototype_revision: ${effectivePrototypeRevision}`];
     if (effectivePrototypeFile !== null) {
       prototypeLines.push(`- prototype_file: ${effectivePrototypeFile}`);
@@ -3266,7 +3264,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         : planInvariants || cliInvariants;
     const liveFeatureInvariantLines =
       extraInvariants !== ""
-        ? [...DEFAULT_LIVE_FEATURE_INVARIANTS, "", extraInvariants]
+        ? [...DEFAULT_LIVE_FEATURE_INVARIANTS, "", escapePacketProseHeadings(extraInvariants)]
         : DEFAULT_LIVE_FEATURE_INVARIANTS;
 
     const visualCaptureLines: string[] =
@@ -3303,7 +3301,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       "",
       "## Goal Contract",
       "",
-      goalContractBody,
+      escapePacketProseHeadings(goalContractBody),
       "",
       "## Live Feature Invariants (Preserve Over Mock Data)",
       "",
