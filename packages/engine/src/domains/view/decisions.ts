@@ -14,7 +14,7 @@ import type {
 } from "./types.js";
 
 const DECISIONS_FILE = "owner-decisions.md";
-const RECORD_BLOCK = /```yaml\n([\s\S]*?)\n```/g;
+const RECORD_BLOCK = /```yaml\r?\n([\s\S]*?)\r?\n```/g;
 
 function frontmatterOf(content: string): Record<string, unknown> {
   const { frontmatter, fenced } = extractFrontmatterAndBody(content);
@@ -421,7 +421,7 @@ export function readOwnerDecisions(bundleDir: string): OwnerDecisionState {
 }
 
 /** Remove one just-appended owner decision block when a post-append resolution fails. */
-export function removeOwnerDecisionReceipt(bundleDir: string, receiptId: string): boolean {
+export function removeOwnerDecisionReceipt(bundleDir: string, decisionId: string): boolean {
   const path = decisionsPath(bundleDir);
   if (!existsSync(path)) return false;
   const existing = readNoFollow(path);
@@ -435,7 +435,7 @@ export function removeOwnerDecisionReceipt(bundleDir: string, receiptId: string)
       continue;
     }
     if (typeof parsed !== "object" || parsed === null) continue;
-    if (asString((parsed as Record<string, unknown>).receipt_id) !== receiptId) continue;
+    if (asString((parsed as Record<string, unknown>).decision_id) !== decisionId) continue;
     const start = match.index ?? 0;
     const tail = existing.slice(start + match[0].length);
     next = tail.trim() === "" ? existing.slice(0, start) : existing.slice(0, start) + tail;

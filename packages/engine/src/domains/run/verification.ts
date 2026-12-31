@@ -877,7 +877,7 @@ type OwnerDecisionReceipt = {
 
 function parseOwnerDecisionReceipts(content: string, sourceFile: string): OwnerDecisionReceipt[] {
   const records: OwnerDecisionReceipt[] = [];
-  for (const match of content.matchAll(/```yaml\n([\s\S]*?)\n```/g)) {
+  for (const match of content.matchAll(/```yaml\r?\n([\s\S]*?)\r?\n```/g)) {
     const data: Record<string, string> = {};
     for (const line of match[1]!.split(/\r?\n/)) {
       const kv = /^([A-Za-z0-9_]+):\s*(.*)$/.exec(line.trim());

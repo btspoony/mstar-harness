@@ -879,7 +879,7 @@ export function appendDecision(
     try {
       resolveForTarget(receipt);
     } catch (error) {
-      removeOwnerDecisionReceipt(packet.bundleDir, receipt.receiptId);
+      removeOwnerDecisionReceipt(packet.bundleDir, receipt.decisionId);
       return refuse(
         "view.decision-write-refused",
         `${input.bundleId}/${input.decisionKey}`,
