@@ -3,8 +3,8 @@
 
 // hooks/src/mstar-write-gate.ts
 import { execFileSync as execFileSync4 } from "node:child_process";
-import { lstatSync as lstatSync2, readFileSync as readFileSync5, realpathSync as realpathSync5, statSync as statSync3, writeSync as writeSync2 } from "node:fs";
-import { basename as basename5, delimiter, dirname as dirname5, isAbsolute as isAbsolute4, join as join5, relative as relative6, resolve as resolve9, sep as sep2 } from "node:path";
+import { lstatSync as lstatSync2, readFileSync as readFileSync5, realpathSync as realpathSync4, statSync as statSync3, writeSync as writeSync2 } from "node:fs";
+import { basename as basename5, delimiter as delimiter2, dirname as dirname5, isAbsolute as isAbsolute4, join as join5, relative as relative5, resolve as resolve7, sep as sep3 } from "node:path";
 
 // hooks/src/_shared.ts
 import { execFileSync } from "node:child_process";
@@ -801,7 +801,7 @@ function isAtOrBelow(dir, root) {
   return rel === "" || !rel.startsWith("..") && !isAbsolute2(rel);
 }
 
-// packages/engine/dist/chunks/index-8yy6snwz.js
+// packages/engine/dist/chunks/index-bxcb9j9c.js
 import { execFileSync as execFileSync3 } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync as readFileSync3, realpathSync as realpathSync3, statSync as statSync2 } from "node:fs";
 import { basename as basename3, dirname as dirname4, isAbsolute as isAbsolute3, join as join4, relative as relative2, resolve as resolve5, sep } from "node:path";
@@ -877,9 +877,9 @@ function isAtOrBelow2(dir, root) {
   const rel = relative2(root, dir);
   return rel === "" || !rel.startsWith("..") && !isAbsolute3(rel);
 }
-function mstarcDirOverride2(harnessDir, key) {
+function mstarcDirOverride2(harnessDir, key, configRoot) {
   const dir = resolve5(harnessDir);
-  const rc = loadMstarc2(dir, dirname4(dir), { ignoreLanguage: true });
+  const rc = configRoot === undefined ? loadMstarc2(dir, dirname4(dir), { ignoreLanguage: true }) : loadMstarc2(join4(resolve5(configRoot), ".mstar"), resolve5(configRoot), { ignoreLanguage: true });
   const declared = rc?.config[key];
   return declared ? resolve5(rc.dir, declared) : null;
 }
@@ -7528,6 +7528,27 @@ var ISSUE_BATCH_JSON_SCHEMA2 = {
 var MOVE_COLUMNS2 = "operation_id, role, route, request_hash, issue_ref, source_issue_id, destination_issue_id, source_authority, " + "destination_authority, actor, reason, phase, payload_json, staged_counts, " + "source_store_id, source_epoch, removed_sync_rows, created_at, updated_at";
 var TOKEN_KEY_DECODER = new TextDecoder("utf-8", { fatal: true });
 
+// packages/engine/dist/chunks/index-v7pr90x4.js
+var GOAL_CONTRACT_PARTS = ["Goal", "Target users", "Expected behavior change", "Non-goals", "Success signals", "Assumptions"];
+var GOAL_CONTRACT_PART_LIST = GOAL_CONTRACT_PARTS.map((part) => `### ${part}`).join(", ");
+var TRACE_COLUMNS = ["ID", "Contract revision", "Goal items", "Evidence type", "Prototype revision", "Definition"];
+var TRACE_COLUMN_LIST = TRACE_COLUMNS.join(", ");
+var TRACE_SEPARATOR_ROW = `| ${TRACE_COLUMNS.map(() => "---").join(" | ")} |`;
+var TRACE_SEPARATOR_REFUSAL = {
+  missing: {
+    message: "## Acceptance Criteria header is followed by no separator row — a Markdown table needs a delimiter row directly below its header",
+    fix: `add the separator row ${TRACE_SEPARATOR_ROW} directly below the header`
+  },
+  malformed: {
+    message: "## Acceptance Criteria separator row is malformed — every cell needs at least three dashes, like | --- |",
+    fix: `rewrite the separator row as ${TRACE_SEPARATOR_ROW}`
+  },
+  "width-mismatch": {
+    message: `## Acceptance Criteria separator row has a different cell count than the header — a delimiter row carries one cell per column (${TRACE_COLUMNS.length})`,
+    fix: `rewrite the separator row as ${TRACE_SEPARATOR_ROW}`
+  }
+};
+
 // packages/engine/dist/chunks/index-t9n7g5z9.js
 var ALIAS = Symbol.for("yaml.alias");
 var DOC = Symbol.for("yaml.document");
@@ -10134,32 +10155,198 @@ var invalidAnchorChars = new Set(` ,[]{}
 \r	`);
 
 // packages/engine/dist/domains/run/index.js
+import { existsSync as existsSync6, statSync as statSync22 } from "node:fs";
+import { basename as basename32, dirname as dirname32, join as join7, relative as relative3, resolve as resolve52 } from "node:path";
+import { existsSync as existsSync4, readFileSync as readFileSync32, readdirSync as readdirSync2, realpathSync as realpathSync22 } from "node:fs";
+import { dirname as dirname22, join as join42, resolve as resolve32, sep as sep2 } from "node:path";
+import { basename as basename22, isAbsolute as isAbsolute32, relative as relative22, resolve as resolve42, sep as sep4 } from "node:path";
+import { readlinkSync, realpathSync as realpathSync32 } from "node:fs";
+import { basename as basename4, dirname as dirname42, relative as relative4, resolve as resolve6 } from "node:path";
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
-import { basename as basename4, isAbsolute as isAbsolute6, relative as relative3, resolve as resolve52, sep as sep4 } from "node:path";
-import { existsSync as existsSync9, statSync as statSync5 } from "node:fs";
-import { basename as basename22, dirname as dirname32, join as join9, relative as relative4, resolve as resolve7 } from "node:path";
-import { existsSync as existsSync8, readFileSync as readFileSync6, readdirSync as readdirSync2, realpathSync as realpathSync32 } from "node:fs";
-import { dirname as dirname22, join as join8, resolve as resolve6, sep as sep5 } from "node:path";
-import { readlinkSync, realpathSync as realpathSync4 } from "node:fs";
-import { basename as basename32, dirname as dirname42, relative as relative5, resolve as resolve8 } from "node:path";
-import { existsSync as existsSync10, readFileSync as readFileSync7 } from "node:fs";
-var invocation = new AsyncLocalStorage2;
-var MAX_OUTPUT_BYTES = 1024 * 1024;
-var REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);
-var REFLOG_ENABLED = new Set(["true", "1", "yes", "on", "always"]);
-function violation5(severity, code, message, fix) {
+import { existsSync as existsSync14, lstatSync as lstatSync4, readFileSync as readFileSync10, statSync as statSync9 } from "node:fs";
+import { basename as basename8, delimiter, dirname as dirname10, isAbsolute as isAbsolute10, join as join14, relative as relative9, resolve as resolve13, sep as sep8 } from "node:path";
+var RESERVED_PLAN_ID_SEGMENTS = new Set(["packets", "steering"]);
+function violation(severity, code, message, fix) {
+  return { ok: false, severity, code, message, fix };
+}
+var DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+function validateStatusV2(docOrPath, opts = {}) {
+  let doc;
+  let harnessDir = opts.harnessDir;
+  if (typeof docOrPath === "string") {
+    try {
+      doc = readJson2(docOrPath);
+      harnessDir = dirname22(resolve32(docOrPath));
+    } catch (error) {
+      return {
+        ok: false,
+        violations: [violation("high", "status.invalid-json", error.message)]
+      };
+    }
+  } else {
+    doc = docOrPath;
+  }
+  if (!isPlainObject2(doc)) {
+    return { ok: false, violations: [violation("high", "status.invalid-doc", "status document must be an object")] };
+  }
+  const migrationRecovery = "use the published 5.x release line pre-upgrade bridge described in docs/migration-6.0.md to retire the file-era " + "inputs and upgrade, then initialize a fresh execution store with mstar harness init and mstar store upgrade --operator <name>";
+  if (doc.version !== 2) {
+    return {
+      ok: false,
+      violations: [
+        violation("high", "status.migration-required", `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); ${migrationRecovery}`, `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store upgrade --operator <name>; execution state is never imported`)
+      ]
+    };
+  }
+  if (Array.isArray(doc.plans)) {
+    return {
+      ok: false,
+      violations: [
+        violation("high", "status.migration-required", `v1-shaped status.json (root plans[]) is not a v2 document — ${migrationRecovery}`, `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store upgrade --operator <name>; execution state is never imported`)
+      ]
+    };
+  }
+  if (doc.residual_findings !== undefined) {
+    return {
+      ok: false,
+      violations: [
+        violation("high", "status.migration-required", `v1-shaped status.json (root residual_findings) is not a v2 document — ${migrationRecovery}`, `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store upgrade --operator <name>; execution state is never imported`)
+      ]
+    };
+  }
+  const violations = [];
+  if (doc.updated_at === undefined) {
+    violations.push(violation("high", "status.missing-updated-at", "missing required field: updated_at"));
+  } else if (typeof doc.updated_at !== "string" || !DATE_RE.test(doc.updated_at)) {
+    violations.push(violation("medium", "status.invalid-updated-at", "updated_at must be YYYY-MM-DD"));
+  }
+  if (doc.workflows === undefined) {
+    violations.push(violation("high", "status.missing-workflows", "missing required field: workflows"));
+  } else if (!Array.isArray(doc.workflows)) {
+    violations.push(violation("high", "status.invalid-workflows", "workflows must be an array"));
+  } else {
+    const seen = new Set;
+    for (const entry of doc.workflows) {
+      violations.push(...validateWorkflowEntry2(entry).violations);
+      if (isPlainObject2(entry) && typeof entry.id === "string") {
+        if (seen.has(entry.id)) {
+          violations.push(violation("medium", "status.workflow.duplicate-id", `duplicate workflow id in workflows[]: ${JSON.stringify(entry.id)}`));
+        }
+        seen.add(entry.id);
+      }
+    }
+  }
+  if (harnessDir !== undefined && Array.isArray(doc.workflows)) {
+    let realHarnessDir = null;
+    try {
+      realHarnessDir = realpathSync22(harnessDir);
+    } catch {}
+    for (const entry of doc.workflows) {
+      if (!isPlainObject2(entry) || typeof entry.dir !== "string")
+        continue;
+      const relSnapshot = join42(entry.dir, WORKFLOW_SNAPSHOT_FILE2);
+      const snapshotPath = join42(harnessDir, relSnapshot);
+      const label = typeof entry.id === "string" ? entry.id : relSnapshot;
+      let physical;
+      try {
+        physical = realpathSync22(snapshotPath);
+      } catch {
+        violations.push(violation("high", "status.workflow.snapshot-missing", `workflows[] lists ${JSON.stringify(label)} but its snapshot does not exist at ${JSON.stringify(relSnapshot)} — the root holds active lifecycles only; unregister the id when its snapshot is removed`));
+        continue;
+      }
+      if (realHarnessDir !== null && physical !== realHarnessDir && !physical.startsWith(`${realHarnessDir}${sep2}`)) {
+        violations.push(violation("high", "status.workflow.snapshot-outside-harness", `workflows[] lists ${JSON.stringify(label)} but its snapshot resolves outside the harness dir (${JSON.stringify(physical)}) — symlinked snapshot paths are rejected; the snapshot must physically live under ${JSON.stringify(harnessDir)}`));
+        continue;
+      }
+      let snapshot;
+      try {
+        snapshot = readJson2(snapshotPath);
+      } catch (error) {
+        violations.push(violation("high", "status.workflow.snapshot-invalid", `snapshot at ${JSON.stringify(relSnapshot)} is not valid JSON: ${error.message}`));
+        continue;
+      }
+      if (typeof snapshot.status === "string" && WORKFLOW_TERMINAL_STATUSES2.includes(snapshot.status)) {
+        violations.push(violation("high", "status.workflow.terminal-listed", `workflows[] lists ${JSON.stringify(label)} whose snapshot status is terminal (${snapshot.status}) — removal-at-terminal: terminal writers unregister AFTER the snapshot write`));
+      }
+      if (typeof entry.type === "string" && typeof snapshot.type === "string" && entry.type !== snapshot.type) {
+        violations.push(violation("medium", "status.workflow.mismatched-type", `workflows[] entry ${JSON.stringify(label)} type ${JSON.stringify(entry.type)} does not match its snapshot type ${JSON.stringify(snapshot.type)} — the root entry mirrors the snapshot; align them`));
+      }
+      if (typeof entry.started_at === "string" && typeof snapshot.started_at === "string" && entry.started_at !== snapshot.started_at) {
+        violations.push(violation("medium", "status.workflow.mismatched-started-at", `workflows[] entry ${JSON.stringify(label)} started_at ${JSON.stringify(entry.started_at)} does not match its snapshot started_at ${JSON.stringify(snapshot.started_at)} — workflow ${JSON.stringify(label)} collided with another writer (e.g. a concurrent/re-run writing the same workflow id rewrote the snapshot; inspect with \`mstar run status --run <id>\`); the root entry mirrors the snapshot — align them or remove the colliding workflow`));
+      }
+    }
+  }
+  return { ok: violations.length === 0, violations };
+}
+var validateStatus = validateStatusV2;
+function resolveCompassEnforcement(harnessDir) {
+  const iterationsDir = resolveIterationDir2(harnessDir);
+  if (!existsSync4(iterationsDir))
+    return { hard: false, source: "none" };
+  let entries;
+  try {
+    entries = readdirSync2(iterationsDir, { withFileTypes: true });
+  } catch {
+    return { hard: false, source: "none" };
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory())
+      continue;
+    const compassPath = join42(iterationsDir, entry.name, "delivery-compass.md");
+    if (!existsSync4(compassPath))
+      continue;
+    let content;
+    try {
+      content = readFileSync32(compassPath, "utf8");
+    } catch {
+      continue;
+    }
+    const extraction = extractFrontmatterAndBody2(content);
+    if (!extraction.fenced)
+      continue;
+    let status;
+    try {
+      status = parseDocumentFrontmatterEntries2(extraction.frontmatter, compassPath, "flat").get("status")?.value;
+    } catch {
+      continue;
+    }
+    if (status !== "active" && status !== "locked")
+      continue;
+    const flag = parseEnforcementFlagFromFrontmatter2(extraction.frontmatter, "flat");
+    if (flag.hard)
+      return flag;
+  }
+  return { hard: false, source: "none" };
+}
+function resolveMstarcEnforcement(harnessDir) {
+  const dir = resolve32(harnessDir);
+  const rc = loadMstarc2(dir, dirname22(dir));
+  const value = rc?.config.enforcement;
+  if (value === "hard")
+    return { hard: true, source: "mstarc" };
+  if (value === "soft")
+    return { hard: false, source: "mstarc" };
+  return { hard: false, source: "none" };
+}
+function resolveRepoEnforcement(harnessDir) {
+  const rc = resolveMstarcEnforcement(harnessDir);
+  if (rc.source !== "none")
+    return rc;
+  return resolveCompassEnforcement(harnessDir);
+}
+function violation2(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }
 function validateNonEmptyString(violations, value, field, missingCode, invalidCode) {
   if (value === undefined) {
-    violations.push(violation5("high", missingCode, `missing required field: ${field}`));
+    violations.push(violation2("high", missingCode, `missing required field: ${field}`));
   } else if (typeof value !== "string" || value.trim() === "") {
-    violations.push(violation5("medium", invalidCode, `${field} must be a non-empty string`));
+    violations.push(violation2("medium", invalidCode, `${field} must be a non-empty string`));
   }
 }
 function validateWorktreePathValue(violations, value, field) {
-  if (typeof value !== "string" || value.trim() === "" || !isAbsolute6(value)) {
-    violations.push(violation5("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
+  if (typeof value !== "string" || value.trim() === "" || !isAbsolute32(value)) {
+    violations.push(violation2("high", "workflow.snapshot.invalid-delivery-worktree-path", `${field} must be a non-empty absolute path — got ${JSON.stringify(value)}`, "record the absolute delivery worktree path (delivery_worktree_path)"));
   }
 }
 var OPERATION_CHECKOUT_KEYS = [
@@ -10178,7 +10365,7 @@ function validateOperationCheckouts(value) {
     return {
       ok: false,
       violations: [
-        violation5("medium", "workflow.snapshot.invalid-operation-checkouts", "operation_checkouts must be an array of recorded operation checkouts")
+        violation2("medium", "workflow.snapshot.invalid-operation-checkouts", "operation_checkouts must be an array of recorded operation checkouts")
       ]
     };
   }
@@ -10186,47 +10373,47 @@ function validateOperationCheckouts(value) {
   value.forEach((entry, index) => {
     const field = `operation_checkouts[${String(index)}]`;
     if (!isPlainObject2(entry)) {
-      violations.push(violation5("medium", "workflow.snapshot.invalid-operation-checkout", `${field} must be an object`));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-operation-checkout", `${field} must be an object`));
       return;
     }
     const extra = Object.keys(entry).filter((key) => !OPERATION_CHECKOUT_KEYS.includes(key));
     if (extra.length > 0) {
-      violations.push(violation5("medium", "workflow.snapshot.invalid-operation-checkout", `${field} carries unexpected keys: ${extra.join(", ")} (allowed: ${OPERATION_CHECKOUT_KEYS.join(", ")})`));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-operation-checkout", `${field} carries unexpected keys: ${extra.join(", ")} (allowed: ${OPERATION_CHECKOUT_KEYS.join(", ")})`));
     }
-    if (typeof entry.path !== "string" || entry.path.trim() === "" || !isAbsolute6(entry.path)) {
-      violations.push(violation5("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.path must be a non-empty absolute checkout path — got ${JSON.stringify(entry.path)}`));
+    if (typeof entry.path !== "string" || entry.path.trim() === "" || !isAbsolute32(entry.path)) {
+      violations.push(violation2("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.path must be a non-empty absolute checkout path — got ${JSON.stringify(entry.path)}`));
     } else {
       const canonical = canonicalizeNearestExisting2(entry.path);
       const owner = seen.get(canonical);
       if (owner !== undefined) {
-        violations.push(violation5("high", "workflow.snapshot.invalid-operation-checkout", `${field}.path resolves to ${canonical}, already claimed by ${owner} — one physical checkout has one record`));
+        violations.push(violation2("high", "workflow.snapshot.invalid-operation-checkout", `${field}.path resolves to ${canonical}, already claimed by ${owner} — one physical checkout has one record`));
       } else {
         seen.set(canonical, field);
       }
     }
     if (!WORKFLOW_OPERATION_CHECKOUT_PURPOSES2.includes(entry.purpose)) {
-      violations.push(violation5("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.purpose must be one of ${WORKFLOW_OPERATION_CHECKOUT_PURPOSES2.join(" | ")} — got ${JSON.stringify(entry.purpose)}`));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.purpose must be one of ${WORKFLOW_OPERATION_CHECKOUT_PURPOSES2.join(" | ")} — got ${JSON.stringify(entry.purpose)}`));
     }
     const stateRecorded = WORKFLOW_OPERATION_CHECKOUT_STATES2.includes(entry.state);
     if (!stateRecorded) {
-      violations.push(violation5("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.state must be one of ${WORKFLOW_OPERATION_CHECKOUT_STATES2.join(" | ")} — got ${JSON.stringify(entry.state)}`));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.state must be one of ${WORKFLOW_OPERATION_CHECKOUT_STATES2.join(" | ")} — got ${JSON.stringify(entry.state)}`));
     }
     for (const member of ["head", "reason", "recorded_at"]) {
       if (typeof entry[member] !== "string" || entry[member].trim() === "") {
-        violations.push(violation5("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.${member} must be a non-empty string`));
+        violations.push(violation2("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.${member} must be a non-empty string`));
       }
     }
     if (entry.branch !== null && (typeof entry.branch !== "string" || entry.branch.trim() === "")) {
-      violations.push(violation5("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.branch must be a branch name or null (detached)`));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.branch must be a branch name or null (detached)`));
     }
     if (entry.state === "released" && entry.released_at === undefined) {
-      violations.push(violation5("high", "workflow.snapshot.invalid-operation-checkout", `${field} is released but carries no released_at`));
+      violations.push(violation2("high", "workflow.snapshot.invalid-operation-checkout", `${field} is released but carries no released_at`));
     }
     if (entry.state === "active" && entry.released_at !== undefined) {
-      violations.push(violation5("high", "workflow.snapshot.invalid-operation-checkout", `${field} is active but carries released_at`));
+      violations.push(violation2("high", "workflow.snapshot.invalid-operation-checkout", `${field} is active but carries released_at`));
     }
     if (entry.released_at !== undefined && (typeof entry.released_at !== "string" || entry.released_at.trim() === "")) {
-      violations.push(violation5("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.released_at must be a non-empty string`));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-operation-checkout", `${field}.released_at must be a non-empty string`));
     }
   });
   return { ok: violations.length === 0, violations };
@@ -10235,7 +10422,7 @@ var DELIVERY_COMMIT_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 function deliveryEvidenceViolations(value, what) {
   const violations = [];
   const invalid = (message) => {
-    violations.push(violation5("medium", "workflow.snapshot.invalid-delivery-evidence", `${what}: ${message}`));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-delivery-evidence", `${what}: ${message}`));
   };
   if (!isPlainObject2(value)) {
     invalid("must be an object");
@@ -10361,27 +10548,27 @@ function validateWorkflowSnapshot(doc) {
   if (!isPlainObject2(doc)) {
     return {
       ok: false,
-      violations: [violation5("high", "workflow.snapshot.invalid", "workflow snapshot must be an object")]
+      violations: [violation2("high", "workflow.snapshot.invalid", "workflow snapshot must be an object")]
     };
   }
   if (doc.schema_version === undefined) {
-    violations.push(violation5("high", "workflow.snapshot.missing-schema-version", "missing required field: schema_version"));
+    violations.push(violation2("high", "workflow.snapshot.missing-schema-version", "missing required field: schema_version"));
   } else if (doc.schema_version !== 1) {
-    violations.push(violation5("high", "workflow.snapshot.invalid-schema-version", `schema_version must be 1 — got ${JSON.stringify(doc.schema_version)} (version is reserved for the root file discriminator)`));
+    violations.push(violation2("high", "workflow.snapshot.invalid-schema-version", `schema_version must be 1 — got ${JSON.stringify(doc.schema_version)} (version is reserved for the root file discriminator)`));
   }
   if (doc.version !== undefined) {
-    violations.push(violation5("medium", "workflow.snapshot.reserved-version", `top-level version is reserved for the root status.json discriminator — snapshots use schema_version; remove the version key (got ${JSON.stringify(doc.version)})`, "remove the version key from the snapshot"));
+    violations.push(violation2("medium", "workflow.snapshot.reserved-version", `top-level version is reserved for the root status.json discriminator — snapshots use schema_version; remove the version key (got ${JSON.stringify(doc.version)})`, "remove the version key from the snapshot"));
   }
   validateNonEmptyString(violations, doc.id, "id", "workflow.snapshot.missing-id", "workflow.snapshot.invalid-id");
   if (doc.type === undefined) {
-    violations.push(violation5("high", "workflow.snapshot.missing-type", "missing required field: type"));
+    violations.push(violation2("high", "workflow.snapshot.missing-type", "missing required field: type"));
   } else if (typeof doc.type !== "string" || !WORKFLOW_LIFECYCLE_TYPES2.includes(doc.type)) {
-    violations.push(violation5("medium", "workflow.snapshot.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES2.join(" | ")} — got ${JSON.stringify(doc.type)}`));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-type", `type must be one of ${WORKFLOW_LIFECYCLE_TYPES2.join(" | ")} — got ${JSON.stringify(doc.type)}`));
   }
   if (doc.status === undefined) {
-    violations.push(violation5("high", "workflow.snapshot.missing-status", "missing required field: status"));
+    violations.push(violation2("high", "workflow.snapshot.missing-status", "missing required field: status"));
   } else if (typeof doc.status !== "string" || !WORKFLOW_LIFECYCLE_STATUSES2.includes(doc.status)) {
-    violations.push(violation5("medium", "workflow.snapshot.invalid-status", `status must be one of ${WORKFLOW_LIFECYCLE_STATUSES2.join(" | ")} — got ${JSON.stringify(doc.status)}`));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-status", `status must be one of ${WORKFLOW_LIFECYCLE_STATUSES2.join(" | ")} — got ${JSON.stringify(doc.status)}`));
   }
   validateNonEmptyString(violations, doc.started_at, "started_at", "workflow.snapshot.missing-started-at", "workflow.snapshot.invalid-started-at");
   validateNonEmptyString(violations, doc.updated_at, "updated_at", "workflow.snapshot.missing-updated-at", "workflow.snapshot.invalid-updated-at");
@@ -10389,12 +10576,12 @@ function validateWorkflowSnapshot(doc) {
     validateNonEmptyString(violations, doc.ended_at, "ended_at", "workflow.snapshot.missing-ended-at", "workflow.snapshot.invalid-ended-at");
   }
   if (doc.phase !== undefined && typeof doc.phase !== "string") {
-    violations.push(violation5("medium", "workflow.snapshot.invalid-phase", "phase must be a string (free-form phase machine label)"));
+    violations.push(violation2("medium", "workflow.snapshot.invalid-phase", "phase must be a string (free-form phase machine label)"));
   }
   if (doc.plans === undefined) {
-    violations.push(violation5("high", "workflow.snapshot.missing-plans", "missing required field: plans"));
+    violations.push(violation2("high", "workflow.snapshot.missing-plans", "missing required field: plans"));
   } else if (!Array.isArray(doc.plans)) {
-    violations.push(violation5("high", "workflow.snapshot.invalid-plans", "plans must be an array of legacy plan rows"));
+    violations.push(violation2("high", "workflow.snapshot.invalid-plans", "plans must be an array of legacy plan rows"));
   } else {
     const snapshotDoc = doc;
     for (const row of doc.plans) {
@@ -10411,7 +10598,7 @@ function validateWorkflowSnapshot(doc) {
   }
   if (doc.execution_policy !== undefined) {
     if (!isPlainObject2(doc.execution_policy)) {
-      violations.push(violation5("medium", "workflow.snapshot.invalid-execution-policy", "execution_policy must be an object"));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-execution-policy", "execution_policy must be an object"));
     }
   }
   if (doc.integration_merge_lease !== undefined) {
@@ -10419,11 +10606,11 @@ function validateWorkflowSnapshot(doc) {
   }
   if (doc.branch !== undefined) {
     if (!isPlainObject2(doc.branch)) {
-      violations.push(violation5("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-branch", "branch must be an object"));
     } else {
       for (const key of ["base", "work", "target"]) {
         if (doc.branch[key] !== undefined && (typeof doc.branch[key] !== "string" || doc.branch[key].trim() === "")) {
-          violations.push(violation5("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
+          violations.push(violation2("medium", "workflow.snapshot.invalid-branch", `branch.${key} must be a non-empty string`));
         }
       }
     }
@@ -10432,10 +10619,10 @@ function validateWorkflowSnapshot(doc) {
     validateWorktreePathValue(violations, doc.delivery_worktree_path, "delivery_worktree_path");
   }
   if (doc.control_worktree_path !== undefined) {
-    violations.push(violation5("high", "workflow.snapshot.retired-worktree-path", "control_worktree_path is retired — the snapshot carries only delivery_worktree_path", "rename control_worktree_path to delivery_worktree_path"));
+    violations.push(violation2("high", "workflow.snapshot.retired-worktree-path", "control_worktree_path is retired — the snapshot carries only delivery_worktree_path", "rename control_worktree_path to delivery_worktree_path"));
   }
   if (doc.legacy_metadata !== undefined) {
-    violations.push(violation5("medium", "workflow.snapshot.retired-legacy-metadata", "legacy_metadata is retired — remove the catch-all legacy metadata member", "remove legacy_metadata from the snapshot"));
+    violations.push(violation2("medium", "workflow.snapshot.retired-legacy-metadata", "legacy_metadata is retired — remove the catch-all legacy metadata member", "remove legacy_metadata from the snapshot"));
   }
   if (doc.operation_checkouts !== undefined) {
     violations.push(...validateOperationCheckouts(doc.operation_checkouts).violations);
@@ -10447,15 +10634,15 @@ function validateWorkflowSnapshot(doc) {
   if (!terminalHeader) {
     const activeBranch = isPlainObject2(doc.branch) ? doc.branch : {};
     if (activeBranch.integration !== undefined) {
-      violations.push(violation5("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
+      violations.push(violation2("high", "workflow.snapshot.retired-integration-anchor", `branch.integration is the retired integration anchor and is refused on an ACTIVE workflow — the delivery head ref advances through completion, never through a registered branch`, "register a replacement workflow under the new shape (branch base + target) instead; a terminal workflow keeps its stored anchor as inert history"));
     }
     if (doc.integration_worktree_path !== undefined) {
-      violations.push(violation5("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
+      violations.push(violation2("high", "workflow.snapshot.retired-integration-worktree-path", "integration_worktree_path is the retired checkout member and is refused on an ACTIVE workflow — record delivery_worktree_path instead", "rename the recorded checkout to delivery_worktree_path (the migration and import routes already do)"));
     }
   }
   if (doc.delivery_kind !== undefined) {
     if (typeof doc.delivery_kind !== "string" || !WORKFLOW_DELIVERY_KINDS2.includes(doc.delivery_kind)) {
-      violations.push(violation5("medium", "workflow.snapshot.invalid-delivery-kind", `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS2.join(" | ")} — got ${JSON.stringify(doc.delivery_kind)}`));
+      violations.push(violation2("medium", "workflow.snapshot.invalid-delivery-kind", `delivery_kind must be one of ${WORKFLOW_DELIVERY_KINDS2.join(" | ")} — got ${JSON.stringify(doc.delivery_kind)}`));
     }
   }
   if (doc.completion_policy !== undefined) {
@@ -10467,187 +10654,19 @@ function validateWorkflowSnapshot(doc) {
   const terminal = terminalHeader;
   if (terminal) {
     if (doc.ended_at === undefined) {
-      violations.push(violation5("high", "workflow.snapshot.missing-ended-at", `terminal status ${JSON.stringify(doc.status)} requires ended_at — a terminal snapshot must record when the lifecycle ended`));
+      violations.push(violation2("high", "workflow.snapshot.missing-ended-at", `terminal status ${JSON.stringify(doc.status)} requires ended_at — a terminal snapshot must record when the lifecycle ended`));
     }
     if (doc.integration_merge_lease !== undefined) {
-      violations.push(violation5("high", "workflow.snapshot.terminal-dangling-merge-lease", "terminal snapshot must not carry integration_merge_lease (dangling lease) — release the merge lease before the lifecycle ends"));
+      violations.push(violation2("high", "workflow.snapshot.terminal-dangling-merge-lease", "terminal snapshot must not carry integration_merge_lease (dangling lease) — release the merge lease before the lifecycle ends"));
     }
   }
   return { ok: violations.length === 0, violations };
-}
-function violation6(severity, code, message, fix) {
-  return { ok: false, severity, code, message, fix };
-}
-var DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-function validateStatusV2(docOrPath, opts = {}) {
-  let doc;
-  let harnessDir = opts.harnessDir;
-  if (typeof docOrPath === "string") {
-    try {
-      doc = readJson2(docOrPath);
-      harnessDir = dirname22(resolve6(docOrPath));
-    } catch (error) {
-      return {
-        ok: false,
-        violations: [violation6("high", "status.invalid-json", error.message)]
-      };
-    }
-  } else {
-    doc = docOrPath;
-  }
-  if (!isPlainObject2(doc)) {
-    return { ok: false, violations: [violation6("high", "status.invalid-doc", "status document must be an object")] };
-  }
-  const migrationRecovery = "use the published 5.x release line pre-upgrade bridge described in docs/migration-6.0.md to retire the file-era " + "inputs and upgrade, then initialize a fresh execution store with mstar harness init and mstar store init";
-  if (doc.version !== 2) {
-    return {
-      ok: false,
-      violations: [
-        violation6("high", "status.migration-required", `status.json schema version 2 required — got ${JSON.stringify(doc.version)} (v1 or unknown version); ${migrationRecovery}`, `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store init; execution state is never imported`)
-      ]
-    };
-  }
-  if (Array.isArray(doc.plans)) {
-    return {
-      ok: false,
-      violations: [
-        violation6("high", "status.migration-required", `v1-shaped status.json (root plans[]) is not a v2 document — ${migrationRecovery}`, `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store init; execution state is never imported`)
-      ]
-    };
-  }
-  if (doc.residual_findings !== undefined) {
-    return {
-      ok: false,
-      violations: [
-        violation6("high", "status.migration-required", `v1-shaped status.json (root residual_findings) is not a v2 document — ${migrationRecovery}`, `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store init; execution state is never imported`)
-      ]
-    };
-  }
-  const violations = [];
-  if (doc.updated_at === undefined) {
-    violations.push(violation6("high", "status.missing-updated-at", "missing required field: updated_at"));
-  } else if (typeof doc.updated_at !== "string" || !DATE_RE.test(doc.updated_at)) {
-    violations.push(violation6("medium", "status.invalid-updated-at", "updated_at must be YYYY-MM-DD"));
-  }
-  if (doc.workflows === undefined) {
-    violations.push(violation6("high", "status.missing-workflows", "missing required field: workflows"));
-  } else if (!Array.isArray(doc.workflows)) {
-    violations.push(violation6("high", "status.invalid-workflows", "workflows must be an array"));
-  } else {
-    const seen = new Set;
-    for (const entry of doc.workflows) {
-      violations.push(...validateWorkflowEntry2(entry).violations);
-      if (isPlainObject2(entry) && typeof entry.id === "string") {
-        if (seen.has(entry.id)) {
-          violations.push(violation6("medium", "status.workflow.duplicate-id", `duplicate workflow id in workflows[]: ${JSON.stringify(entry.id)}`));
-        }
-        seen.add(entry.id);
-      }
-    }
-  }
-  if (harnessDir !== undefined && Array.isArray(doc.workflows)) {
-    let realHarnessDir = null;
-    try {
-      realHarnessDir = realpathSync32(harnessDir);
-    } catch {}
-    for (const entry of doc.workflows) {
-      if (!isPlainObject2(entry) || typeof entry.dir !== "string")
-        continue;
-      const relSnapshot = join8(entry.dir, WORKFLOW_SNAPSHOT_FILE2);
-      const snapshotPath = join8(harnessDir, relSnapshot);
-      const label = typeof entry.id === "string" ? entry.id : relSnapshot;
-      let physical;
-      try {
-        physical = realpathSync32(snapshotPath);
-      } catch {
-        violations.push(violation6("high", "status.workflow.snapshot-missing", `workflows[] lists ${JSON.stringify(label)} but its snapshot does not exist at ${JSON.stringify(relSnapshot)} — the root holds active lifecycles only; unregister the id when its snapshot is removed`));
-        continue;
-      }
-      if (realHarnessDir !== null && physical !== realHarnessDir && !physical.startsWith(`${realHarnessDir}${sep5}`)) {
-        violations.push(violation6("high", "status.workflow.snapshot-outside-harness", `workflows[] lists ${JSON.stringify(label)} but its snapshot resolves outside the harness dir (${JSON.stringify(physical)}) — symlinked snapshot paths are rejected; the snapshot must physically live under ${JSON.stringify(harnessDir)}`));
-        continue;
-      }
-      let snapshot;
-      try {
-        snapshot = readJson2(snapshotPath);
-      } catch (error) {
-        violations.push(violation6("high", "status.workflow.snapshot-invalid", `snapshot at ${JSON.stringify(relSnapshot)} is not valid JSON: ${error.message}`));
-        continue;
-      }
-      if (typeof snapshot.status === "string" && WORKFLOW_TERMINAL_STATUSES2.includes(snapshot.status)) {
-        violations.push(violation6("high", "status.workflow.terminal-listed", `workflows[] lists ${JSON.stringify(label)} whose snapshot status is terminal (${snapshot.status}) — removal-at-terminal: terminal writers unregister AFTER the snapshot write`));
-      }
-      if (typeof entry.type === "string" && typeof snapshot.type === "string" && entry.type !== snapshot.type) {
-        violations.push(violation6("medium", "status.workflow.mismatched-type", `workflows[] entry ${JSON.stringify(label)} type ${JSON.stringify(entry.type)} does not match its snapshot type ${JSON.stringify(snapshot.type)} — the root entry mirrors the snapshot; align them`));
-      }
-      if (typeof entry.started_at === "string" && typeof snapshot.started_at === "string" && entry.started_at !== snapshot.started_at) {
-        violations.push(violation6("medium", "status.workflow.mismatched-started-at", `workflows[] entry ${JSON.stringify(label)} started_at ${JSON.stringify(entry.started_at)} does not match its snapshot started_at ${JSON.stringify(snapshot.started_at)} — workflow ${JSON.stringify(label)} collided with another writer (e.g. a concurrent/re-run \`mstar plan run --plan-file <absolute-plan.md>\` with the same workflow id rewrote the snapshot); the root entry mirrors the snapshot — align them or remove the colliding workflow`));
-      }
-    }
-  }
-  return { ok: violations.length === 0, violations };
-}
-var validateStatus = validateStatusV2;
-function resolveCompassEnforcement(harnessDir) {
-  const iterationsDir = resolveIterationDir2(harnessDir);
-  if (!existsSync8(iterationsDir))
-    return { hard: false, source: "none" };
-  let entries;
-  try {
-    entries = readdirSync2(iterationsDir, { withFileTypes: true });
-  } catch {
-    return { hard: false, source: "none" };
-  }
-  for (const entry of entries) {
-    if (!entry.isDirectory())
-      continue;
-    const compassPath = join8(iterationsDir, entry.name, "delivery-compass.md");
-    if (!existsSync8(compassPath))
-      continue;
-    let content;
-    try {
-      content = readFileSync6(compassPath, "utf8");
-    } catch {
-      continue;
-    }
-    const extraction = extractFrontmatterAndBody2(content);
-    if (!extraction.fenced)
-      continue;
-    let status;
-    try {
-      status = parseDocumentFrontmatterEntries2(extraction.frontmatter, compassPath, "flat").get("status")?.value;
-    } catch {
-      continue;
-    }
-    if (status !== "active" && status !== "locked")
-      continue;
-    const flag = parseEnforcementFlagFromFrontmatter2(extraction.frontmatter, "flat");
-    if (flag.hard)
-      return flag;
-  }
-  return { hard: false, source: "none" };
-}
-function resolveMstarcEnforcement(harnessDir) {
-  const dir = resolve6(harnessDir);
-  const rc = loadMstarc2(dir, dirname22(dir));
-  const value = rc?.config.enforcement;
-  if (value === "hard")
-    return { hard: true, source: "mstarc" };
-  if (value === "soft")
-    return { hard: false, source: "mstarc" };
-  return { hard: false, source: "none" };
-}
-function resolveRepoEnforcement(harnessDir) {
-  const rc = resolveMstarcEnforcement(harnessDir);
-  if (rc.source !== "none")
-    return rc;
-  return resolveCompassEnforcement(harnessDir);
 }
 var STATUS_FILE = "status.json";
 var SNAPSHOT_FILE = "snapshot.json";
 function hasEntry(dir, name) {
   try {
-    statSync5(join9(dir, name));
+    statSync22(join7(dir, name));
     return true;
   } catch {
     return false;
@@ -10668,10 +10687,10 @@ function isHarnessRootDir(dir) {
   if (hasHarnessRootMarkers(dir))
     return true;
   const parentResolved = resolveHarnessDir2(dirname32(dir));
-  return parentResolved !== null && resolve7(parentResolved) === dir;
+  return parentResolved !== null && resolve52(parentResolved) === dir;
 }
 function resolveHarnessRootOf(target) {
-  let dir = resolve7(target);
+  let dir = resolve52(target);
   for (;; ) {
     if (hasHarnessRootMarkers(dir))
       return dir;
@@ -10685,20 +10704,20 @@ function harnessDocKindOfTarget(targetPath) {
   if (typeof targetPath !== "string" || targetPath.trim() === "")
     return null;
   const resolved = realpathNearest2(targetPath);
-  const name = basename22(resolved);
+  const name = basename32(resolved);
   if (name !== STATUS_FILE && name !== SNAPSHOT_FILE)
     return null;
   const classify = (harnessDir) => {
-    const rel = relative4(harnessDir, resolved);
+    const rel = relative3(harnessDir, resolved);
     if (name === STATUS_FILE && rel === STATUS_FILE)
       return { harnessDir, kind: "status" };
     let runsDir;
     try {
       runsDir = resolveRunsDir2(harnessDir, { harnessDir });
     } catch {
-      runsDir = join9(harnessDir, "runs");
+      runsDir = join7(harnessDir, "runs");
     }
-    if (name === SNAPSHOT_FILE && /^[^/]+\/snapshot\.json$/.test(relative4(runsDir, resolved))) {
+    if (name === SNAPSHOT_FILE && /^[^/]+\/snapshot\.json$/.test(relative3(runsDir, resolved))) {
       return { harnessDir, kind: "snapshot" };
     }
     return null;
@@ -10726,7 +10745,7 @@ function oversizedViolation(filePath) {
     ok: false,
     severity: "high",
     code: "status.oversized",
-    message: `${basename22(filePath)} exceeds the ${MAX_STATUS_CONTENT_LENGTH}-byte (2 MiB) coordination-document validation budget — repair out of band or disable for this session with MSTAR_WRITE_GATE=off`
+    message: `${basename32(filePath)} exceeds the ${MAX_STATUS_CONTENT_LENGTH}-byte (2 MiB) coordination-document validation budget — repair out of band or disable for this session with MSTAR_WRITE_GATE=off`
   };
 }
 function validateStatusWriteDoc(content, filePath, kind, options = {}) {
@@ -10754,16 +10773,16 @@ function validateStatusWriteDoc(content, filePath, kind, options = {}) {
           ok: false,
           severity: "high",
           code: "status.invalid-json",
-          message: `${basename22(filePath)} content must be a JSON object`
+          message: `${basename32(filePath)} content must be a JSON object`
         }
       ];
     }
     return validateDocByKind(doc, kind);
   }
-  if (!existsSync9(filePath))
+  if (!existsSync6(filePath))
     return [];
   try {
-    if (statSync5(filePath).size > MAX_STATUS_CONTENT_LENGTH) {
+    if (statSync22(filePath).size > MAX_STATUS_CONTENT_LENGTH) {
       return oversized === "violate" ? [oversizedViolation(filePath)] : [];
     }
   } catch {
@@ -10829,12 +10848,12 @@ function caseFoldedKindOf(name) {
   return null;
 }
 function landedPathOf(filePath) {
-  let probe = resolve8(filePath);
+  let probe = resolve6(filePath);
   const suffix = [];
   let symlinkHops = 0;
   for (;; ) {
     try {
-      return resolve8(realpathSync4(probe), ...suffix);
+      return resolve6(realpathSync32(probe), ...suffix);
     } catch {
       let linkTarget;
       try {
@@ -10842,15 +10861,15 @@ function landedPathOf(filePath) {
       } catch {
         const parent = dirname42(probe);
         if (parent === probe)
-          return resolve8(filePath);
-        suffix.unshift(basename32(probe));
+          return resolve6(filePath);
+        suffix.unshift(basename4(probe));
         probe = parent;
         continue;
       }
       if (symlinkHops >= MAX_SYMLINK_HOPS)
         throw new SymlinkResolutionError;
       symlinkHops++;
-      probe = resolve8(dirname42(probe), linkTarget);
+      probe = resolve6(dirname42(probe), linkTarget);
     }
   }
 }
@@ -10861,18 +10880,18 @@ var COLLABORATION_AUTHORITY_NAMES = [
   "collaboration.db-journal"
 ];
 function isStoreAuthorityTarget(target, harnessDir) {
-  const name = basename32(target).toLowerCase();
+  const name = basename4(target).toLowerCase();
   if (COLLABORATION_AUTHORITY_NAMES.includes(name))
     return true;
   if (!isStoreAuthorityName(name))
     return false;
   if (isHarnessRootDir(dirname42(target)))
     return true;
-  return harnessDir !== undefined && resolve8(dirname42(target)) === resolve8(harnessDir);
+  return harnessDir !== undefined && resolve6(dirname42(target)) === resolve6(harnessDir);
 }
 function caseFoldedDocKind(candidate) {
-  const target = resolve8(candidate);
-  const name = basename32(target);
+  const target = resolve6(candidate);
+  const name = basename4(target);
   const kind = caseFoldedKindOf(name);
   if (kind === null)
     return null;
@@ -10884,10 +10903,10 @@ function caseFoldedDocKind(candidate) {
         try {
           base = resolveRunsDir2(dir, { harnessDir: dir });
         } catch {
-          base = resolve8(dir, "runs");
+          base = resolve6(dir, "runs");
         }
       }
-      if (CASE_FOLDED_SHAPES[kind].test(relative5(base, target)))
+      if (CASE_FOLDED_SHAPES[kind].test(relative4(base, target)))
         return { harnessDir: dir, kind };
     }
     const parent = dirname42(dir);
@@ -10896,102 +10915,6 @@ function caseFoldedDocKind(candidate) {
     dir = parent;
   }
 }
-var STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
-function refusal(code, message) {
-  return { ok: false, severity: "high", code, message };
-}
-function classify(path) {
-  return harnessDocKindOfTarget(path) ?? caseFoldedDocKind(path);
-}
-function storeDirectWriteMessage(targetPath) {
-  return `${targetPath} is the execution/collaboration store database and is owned by the runtime — a direct ` + `hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ` + `mstar store upgrade or mstar store backup`;
-}
-function provisionalEdit(current, edit) {
-  if (edit === undefined)
-    return;
-  const { oldString, newString, replaceAll } = edit;
-  if (typeof oldString !== "string" || oldString === "" || typeof newString !== "string" || replaceAll !== undefined && typeof replaceAll !== "boolean") {
-    return;
-  }
-  const hits = current.split(oldString).length - 1;
-  if (hits === 0 || hits !== 1 && replaceAll !== true)
-    return;
-  return current.split(oldString).join(newString);
-}
-function block(code, message, violating, logs) {
-  return { blocked: true, code, message, violations: violating, logs };
-}
-async function evaluateHostWriteGate(input, _deps) {
-  const logs = [];
-  if (input.tool !== "write" && input.tool !== "edit")
-    return { blocked: false, logs };
-  for (const target of input.targets) {
-    const requested = target.path;
-    let landed;
-    try {
-      landed = landedPathOf(requested);
-    } catch (error) {
-      if (error instanceof SymlinkResolutionError) {
-        return block(error.code, error.message, [refusal(error.code, error.message)], logs);
-      }
-      throw error;
-    }
-    const storeTarget = isStoreAuthorityTarget(requested, input.harnessDir) ? requested : isStoreAuthorityTarget(landed, input.harnessDir) ? landed : null;
-    if (storeTarget !== null) {
-      const message = storeDirectWriteMessage(storeTarget);
-      return block(STORE_DIRECT_WRITE_CODE, message, [refusal(STORE_DIRECT_WRITE_CODE, message)], logs);
-    }
-    const requestedDoc = classify(requested);
-    const landedDoc = landed === requested ? null : classify(landed);
-    const documents = [];
-    for (const doc of [landedDoc, requestedDoc]) {
-      if (doc === null)
-        continue;
-      if (documents.some((seen) => seen.harnessDir === doc.harnessDir && seen.kind === doc.kind))
-        continue;
-      documents.push(doc);
-    }
-    if (documents.length === 0)
-      continue;
-    const validationTarget = requestedDoc ?? landedDoc;
-    if (validationTarget === null)
-      continue;
-    let content = target.content;
-    if (input.tool === "edit" && content === undefined) {
-      try {
-        if (existsSync10(requested)) {
-          const current = readFileSync7(requested, "utf8");
-          content = provisionalEdit(current, input.edit);
-        }
-      } catch (error) {
-        logs.push({
-          level: "warn",
-          message: `Could not synthesize edit post-state for ${requested}; validating pre-edit disk state instead (${error instanceof Error ? error.message : String(error)}).`
-        });
-        content = undefined;
-      }
-    }
-    const violations = validateStatusWriteDoc(content, requested, validationTarget.kind);
-    if (violations.length === 0)
-      continue;
-    const enforcement = resolveRepoEnforcement(validationTarget.harnessDir);
-    const result = applyEnforcement2({ ok: false, violations }, { hard: enforcement.hard });
-    for (const violation of result.violations) {
-      logs.push({
-        level: enforcement.hard ? "error" : "warn",
-        message: `[${violation.severity}] ${violation.code}: ${violation.message}${violation.fix ? ` (fix: ${violation.fix})` : ""}`
-      });
-    }
-    if (result.hardBlocked) {
-      const first = result.violations[0];
-      const message = result.violations.map((violation) => `[${violation.code}] ${violation.message}${violation.fix ? ` Recovery: ${violation.fix}` : ""}`).join(`
-`);
-      return block(first.code, message, result.violations, logs);
-    }
-  }
-  return { blocked: false, logs };
-}
-var RESERVED_PLAN_ID_SEGMENTS = new Set(["packets", "steering"]);
 var LOCKED_PATHS_MANIFEST_REL = ".mstar/locked-paths.json";
 var UNLOCK_RECORD_FIELDS = ["path", "reason", "actor", "timestamp"];
 var UNLOCK_USAGE_HINT = 'mstar verify unlock-tests --paths <path> --reason "<why>"';
@@ -11051,6 +10974,340 @@ function validateLockedPathsManifestObject(parsed) {
     reason,
     ...unlockedRecords === undefined ? {} : { unlocked_records: unlockedRecords }
   };
+}
+var invocation = new AsyncLocalStorage2;
+var MAX_OUTPUT_BYTES = 1024 * 1024;
+var REFLOG_DISABLED = new Set(["false", "0", "no", "off"]);
+var REFLOG_ENABLED = new Set(["true", "1", "yes", "on", "always"]);
+var STORE_DIRECT_WRITE_CODE = "store.direct-write-refused";
+var VERIFICATION_STATE_PROTECTED_CODE = "write.verification-state-protected";
+var TAMPER_LOCK_CODE = "write.tamper-lock";
+var TAMPER_LOCK_MANIFEST_INVALID_CODE = "write.tamper-lock.manifest-invalid";
+function refusal(code, message, fix) {
+  return { ok: false, severity: "high", code, message, ...fix === undefined ? {} : { fix } };
+}
+var CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32";
+function comparisonKey(path) {
+  return CASE_INSENSITIVE_FS ? path.toLowerCase() : path;
+}
+function tamperLockRecovery(displayPath) {
+  return `mstar verify unlock-tests --paths ${displayPath} --reason "<why>"`;
+}
+function isExistingDirectory(filePath) {
+  try {
+    return statSync9(filePath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+function resolveGitMainRoot(checkoutRoot) {
+  const dotGit = join14(checkoutRoot, ".git");
+  let stats;
+  try {
+    stats = lstatSync4(dotGit);
+  } catch {
+    return null;
+  }
+  if (stats.isDirectory())
+    return checkoutRoot;
+  if (!stats.isFile())
+    return null;
+  let text;
+  try {
+    text = readFileSync10(dotGit, "utf8");
+  } catch {
+    return null;
+  }
+  const match = /^gitdir:\s*(.+)$/m.exec(text);
+  if (match === null)
+    return null;
+  const gitDir = resolve13(checkoutRoot, match[1].trim());
+  let commonDir = gitDir;
+  try {
+    const commonText = readFileSync10(join14(gitDir, "commondir"), "utf8").trim();
+    if (commonText !== "")
+      commonDir = resolve13(gitDir, commonText);
+  } catch {}
+  if (basename8(commonDir) !== ".git")
+    return null;
+  const mainRoot = dirname10(commonDir);
+  return existsSync14(join14(mainRoot, ".git")) ? mainRoot : null;
+}
+function resolveTamperLockAnchor(targetLanded) {
+  let dir = dirname10(targetLanded);
+  let checkoutRoot = null;
+  let nearestManifestRoot = null;
+  for (;; ) {
+    if (nearestManifestRoot === null && existsSync14(join14(dir, ".mstar", "locked-paths.json")))
+      nearestManifestRoot = dir;
+    if (checkoutRoot === null && existsSync14(join14(dir, ".git")))
+      checkoutRoot = dir;
+    const parent = dirname10(dir);
+    if (parent === dir)
+      break;
+    dir = parent;
+  }
+  if (checkoutRoot !== null) {
+    if (existsSync14(join14(checkoutRoot, ".mstar", "locked-paths.json"))) {
+      return { checkoutRoot, manifestRoot: checkoutRoot, lockRoots: [checkoutRoot] };
+    }
+    const mainRoot = resolveGitMainRoot(checkoutRoot);
+    const mainManifest = mainRoot !== null && mainRoot !== checkoutRoot && existsSync14(join14(mainRoot, ".mstar", "locked-paths.json")) ? mainRoot : null;
+    if (mainManifest !== null) {
+      return { checkoutRoot, manifestRoot: mainManifest, lockRoots: [checkoutRoot, mainManifest] };
+    }
+    if (nearestManifestRoot !== null) {
+      return { checkoutRoot, manifestRoot: nearestManifestRoot, lockRoots: [nearestManifestRoot] };
+    }
+    return { checkoutRoot, manifestRoot: null, lockRoots: [] };
+  }
+  if (nearestManifestRoot !== null) {
+    return { checkoutRoot: nearestManifestRoot, manifestRoot: nearestManifestRoot, lockRoots: [nearestManifestRoot] };
+  }
+  return { checkoutRoot: null, manifestRoot: null, lockRoots: [] };
+}
+function readTamperLockManifest(manifestRoot) {
+  if (manifestRoot === null)
+    return { kind: "absent" };
+  const manifestPath = join14(manifestRoot, ".mstar", "locked-paths.json");
+  let stats;
+  try {
+    stats = statSync9(manifestPath);
+  } catch (error) {
+    const code = error.code;
+    if (code === "ENOENT" || code === "ENOTDIR")
+      return { kind: "absent" };
+    return { kind: "invalid", detail: error instanceof Error ? error.message : String(error) };
+  }
+  if (!stats.isFile())
+    return { kind: "invalid", detail: "manifest path is not a regular file" };
+  if (stats.size > MAX_STATUS_CONTENT_LENGTH) {
+    return { kind: "invalid", detail: `manifest exceeds ${MAX_STATUS_CONTENT_LENGTH}-byte size limit` };
+  }
+  let rawText;
+  try {
+    rawText = readFileSync10(manifestPath, "utf8");
+  } catch (error) {
+    return { kind: "invalid", detail: error instanceof Error ? error.message : String(error) };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (error) {
+    return { kind: "invalid", detail: `malformed JSON (${error instanceof Error ? error.message : String(error)})` };
+  }
+  const validated = validateLockedPathsManifestObject(parsed);
+  if (!validated.ok)
+    return { kind: "invalid", detail: validated.detail };
+  const trimmedReason = validated.reason.trim();
+  return {
+    kind: "valid",
+    paths: validated.paths,
+    reason: trimmedReason !== "" ? trimmedReason : "listed in .mstar/locked-paths.json"
+  };
+}
+function buildTamperLockEntry(rawEntry, root, reason) {
+  const absEntry = resolve13(isAbsolute10(rawEntry) ? rawEntry : join14(root, rawEntry));
+  const canonicalPath = landedPathOf(absEntry);
+  const isDir = rawEntry.endsWith("/") || sep8 !== "/" && rawEntry.endsWith(sep8) || isExistingDirectory(canonicalPath);
+  const matchKey = comparisonKey(canonicalPath);
+  return {
+    matchKey,
+    dirPrefix: isDir ? matchKey.endsWith(sep8) ? matchKey : `${matchKey}${sep8}` : null,
+    reason
+  };
+}
+function parseEnvLockedPaths() {
+  const rawEnv = process.env.MSTAR_LOCKED_PATHS;
+  if (typeof rawEnv !== "string" || rawEnv.trim() === "")
+    return [];
+  return rawEnv.split(delimiter).map((part) => part.trim()).filter((part) => part !== "");
+}
+function displayRepoPath(targetPath, root) {
+  const rel = relative9(root, targetPath);
+  if (rel !== "" && rel !== ".." && !rel.startsWith(`..${sep8}`) && !rel.startsWith("../") && !isAbsolute10(rel)) {
+    return rel.split(sep8).join("/");
+  }
+  return targetPath;
+}
+function matchesTamperLock(targetCanonical, entries) {
+  const targetKey = comparisonKey(targetCanonical);
+  for (const entry of entries) {
+    if (targetKey === entry.matchKey)
+      return entry;
+    if (entry.dirPrefix !== null && targetKey.startsWith(entry.dirPrefix))
+      return entry;
+  }
+  return null;
+}
+function evaluateTamperLock(targetLanded, logs, envPaths) {
+  const anchor = resolveTamperLockAnchor(targetLanded);
+  const manifest = readTamperLockManifest(anchor.manifestRoot);
+  if (manifest.kind === "invalid") {
+    const message = `.mstar/locked-paths.json is invalid (${manifest.detail}) — tamper-lock fail-closed. ` + `Repair or remove .mstar/locked-paths.json outside the implementation turn, or unlock via \`${tamperLockRecovery("<path>")}\` once valid.`;
+    const fix = `repair or remove .mstar/locked-paths.json outside the implementation turn, or unlock via \`${tamperLockRecovery("<path>")}\` once valid`;
+    return block(TAMPER_LOCK_MANIFEST_INVALID_CODE, message, [refusal(TAMPER_LOCK_MANIFEST_INVALID_CODE, message, fix)], logs);
+  }
+  const manifestEntries = [];
+  if (manifest.kind === "valid" && manifest.paths.length > 0) {
+    for (const root of anchor.lockRoots) {
+      for (const rawEntry of manifest.paths) {
+        manifestEntries.push(buildTamperLockEntry(rawEntry, root, manifest.reason));
+      }
+      if (anchor.manifestRoot !== null) {
+        manifestEntries.push(buildTamperLockEntry(join14(anchor.manifestRoot, ".mstar", "locked-paths.json"), root, "tamper-lock manifest self-protection"));
+      }
+    }
+  }
+  const envRoot = anchor.checkoutRoot ?? anchor.manifestRoot ?? dirname10(targetLanded);
+  const envEntries = envPaths.map((rawEntry) => buildTamperLockEntry(rawEntry, envRoot, "listed in MSTAR_LOCKED_PATHS"));
+  const displayRoot = anchor.checkoutRoot ?? anchor.manifestRoot ?? envRoot;
+  const manifestMatch = matchesTamperLock(targetLanded, manifestEntries);
+  const lockMatch = manifestMatch ?? matchesTamperLock(targetLanded, envEntries);
+  if (lockMatch !== null) {
+    const display = displayRepoPath(targetLanded, displayRoot);
+    const recovery = tamperLockRecovery(display);
+    const message = `${display} is protected by an active tamper-lock (${lockMatch.reason}). ` + `Unlock with \`${recovery}\`, clear MSTAR_LOCKED_PATHS if env-locked, or disable for this session with MSTAR_WRITE_GATE=off.`;
+    return block(TAMPER_LOCK_CODE, message, [refusal(TAMPER_LOCK_CODE, message, recovery)], logs);
+  }
+  return null;
+}
+function classify(path) {
+  return harnessDocKindOfTarget(path) ?? caseFoldedDocKind(path);
+}
+function storeDirectWriteMessage(targetPath) {
+  return `${targetPath} is the execution/collaboration store database and is owned by the runtime — a direct ` + `hand write is refused (the schema and its WAL are managed in-process). Schema changes go through ` + `mstar store upgrade or mstar store backup`;
+}
+function relativeHarnessPath(path, harnessDir) {
+  const normalized = path.replaceAll("\\", "/");
+  if (harnessDir !== undefined && harnessDir.trim() !== "") {
+    const root = harnessDir.replaceAll("\\", "/").replace(/\/+$/, "");
+    if (normalized === root)
+      return "";
+    if (normalized.startsWith(`${root}/`))
+      return normalized.slice(root.length + 1);
+  }
+  const segments = normalized.split("/");
+  for (let index = segments.length - 1;index >= 0; index -= 1) {
+    if (segments[index].toLowerCase() === ".mstar")
+      return segments.slice(index + 1).join("/");
+  }
+  return null;
+}
+function protectedVerificationStateKind(relativePath) {
+  if (relativePath === "")
+    return null;
+  const segments = relativePath.split("/");
+  if (segments[0] === "runs" && segments.length === 3 && segments[2] === "ledger.json")
+    return "ledger";
+  if (segments[0] !== "evidence" || segments.length < 3)
+    return null;
+  const rest = segments.slice(1);
+  const last = rest[rest.length - 1];
+  if (last === "manifest.json" && (rest.length === 2 || rest.length === 3))
+    return "evidence";
+  const steeringIndex = rest.indexOf("steering");
+  if (steeringIndex >= 1 && steeringIndex <= 2 && rest.length === steeringIndex + 2 && last.toLowerCase().endsWith(".md")) {
+    return "evidence";
+  }
+  return null;
+}
+function protectedStateMessage(targetPath, kind) {
+  return kind === "ledger" ? `${targetPath} is the run ledger owned by mstar run — direct writes are refused. Update run state with mstar run init, mstar run track, mstar run land, or mstar run archive.` : `${targetPath} is verification evidence state owned by mstar verify — direct writes are refused. Record attempts with mstar verify record, resolve Steering Memos with mstar verify resolve-memo, or record Owner decisions with mstar view decide.`;
+}
+function provisionalEdit(current, edit) {
+  if (edit === undefined)
+    return;
+  const { oldString, newString, replaceAll } = edit;
+  if (typeof oldString !== "string" || oldString === "" || typeof newString !== "string" || replaceAll !== undefined && typeof replaceAll !== "boolean") {
+    return;
+  }
+  const hits = current.split(oldString).length - 1;
+  if (hits === 0 || hits !== 1 && replaceAll !== true)
+    return;
+  return current.split(oldString).join(newString);
+}
+function block(code, message, violating, logs) {
+  return { blocked: true, code, message, violations: violating, logs };
+}
+async function evaluateHostWriteGate(input, _deps) {
+  const logs = [];
+  if (input.tool !== "write" && input.tool !== "edit")
+    return { blocked: false, logs };
+  const envLockedPaths = parseEnvLockedPaths();
+  for (const target of input.targets) {
+    const requested = target.path;
+    let landed;
+    try {
+      landed = landedPathOf(requested);
+    } catch (error) {
+      if (error instanceof SymlinkResolutionError) {
+        return block(error.code, error.message, [refusal(error.code, error.message)], logs);
+      }
+      throw error;
+    }
+    const tamper = evaluateTamperLock(landed, logs, envLockedPaths);
+    if (tamper !== null)
+      return tamper;
+    const storeTarget = isStoreAuthorityTarget(requested, input.harnessDir) ? requested : isStoreAuthorityTarget(landed, input.harnessDir) ? landed : null;
+    if (storeTarget !== null) {
+      const message = storeDirectWriteMessage(storeTarget);
+      return block(STORE_DIRECT_WRITE_CODE, message, [refusal(STORE_DIRECT_WRITE_CODE, message)], logs);
+    }
+    const protectedKind = protectedVerificationStateKind(relativeHarnessPath(requested, input.harnessDir) ?? "") ?? (landed === requested ? null : protectedVerificationStateKind(relativeHarnessPath(landed, input.harnessDir) ?? ""));
+    if (protectedKind !== null) {
+      const message = protectedStateMessage(requested, protectedKind);
+      return block(VERIFICATION_STATE_PROTECTED_CODE, message, [refusal(VERIFICATION_STATE_PROTECTED_CODE, message)], logs);
+    }
+    const requestedDoc = classify(requested);
+    const landedDoc = landed === requested ? null : classify(landed);
+    const documents = [];
+    for (const doc of [landedDoc, requestedDoc]) {
+      if (doc === null)
+        continue;
+      if (documents.some((seen) => seen.harnessDir === doc.harnessDir && seen.kind === doc.kind))
+        continue;
+      documents.push(doc);
+    }
+    if (documents.length === 0)
+      continue;
+    const validationTarget = requestedDoc ?? landedDoc;
+    if (validationTarget === null)
+      continue;
+    let content = target.content;
+    if (input.tool === "edit" && content === undefined) {
+      try {
+        if (existsSync14(requested)) {
+          const current = readFileSync10(requested, "utf8");
+          content = provisionalEdit(current, input.edit);
+        }
+      } catch (error) {
+        logs.push({
+          level: "warn",
+          message: `Could not synthesize edit post-state for ${requested}; validating pre-edit disk state instead (${error instanceof Error ? error.message : String(error)}).`
+        });
+        content = undefined;
+      }
+    }
+    const violations = validateStatusWriteDoc(content, requested, validationTarget.kind);
+    if (violations.length === 0)
+      continue;
+    const enforcement = resolveRepoEnforcement(validationTarget.harnessDir);
+    const result = applyEnforcement2({ ok: false, violations }, { hard: enforcement.hard });
+    for (const violation of result.violations) {
+      logs.push({
+        level: enforcement.hard ? "error" : "warn",
+        message: `[${violation.severity}] ${violation.code}: ${violation.message}${violation.fix ? ` (fix: ${violation.fix})` : ""}`
+      });
+    }
+    if (result.hardBlocked) {
+      const first = result.violations[0];
+      const message = result.violations.map((violation) => `[${violation.code}] ${violation.message}${violation.fix ? ` Recovery: ${violation.fix}` : ""}`).join(`
+`);
+      return block(first.code, message, result.violations, logs);
+    }
+  }
+  return { blocked: false, logs };
 }
 var JOURNEY_MAX_BUFFER_BYTES = 10 * 1024 * 1024;
 function makeBuiltinMeta(recommended, ids) {
@@ -11174,14 +11431,14 @@ function emitHookStatus(update, io = {}) {
 var SKILL_POINTER = "skill: mstar-artifacts/references/status-and-residuals.md";
 var ENFORCEMENT_LINE = "Enforcement: hard — this repo opts in via .mstarc/compass; disable for this session with MSTAR_WRITE_GATE=off.";
 var AUTHORITY_LINE = "Authority invariant (not the enforcement flag) — harness authority state is not hand-writable; disable for this session with MSTAR_WRITE_GATE=off.";
-var TAMPER_LOCK_CODE = "write.tamper-lock";
-var TAMPER_LOCK_MANIFEST_INVALID_CODE = "write.tamper-lock.manifest-invalid";
+var TAMPER_LOCK_CODE2 = "write.tamper-lock";
+var TAMPER_LOCK_MANIFEST_INVALID_CODE2 = "write.tamper-lock.manifest-invalid";
 var TAMPER_LOCK_SKILL_POINTER = "skill: mstar-phase-gates/references/execute-gates.md";
 var TAMPER_LOCK_MANIFEST_REL = ".mstar/locked-paths.json";
 var TAMPER_LOCK_MANIFEST_FIX = "repair or remove .mstar/locked-paths.json outside the implementation turn, or set MSTAR_WRITE_GATE=off";
 var TAMPER_LOCK_RECOVERY_LINE = 'Tamper-lock active: unlock with `mstar verify unlock-tests --paths <path> --reason "<why>"`, clear MSTAR_LOCKED_PATHS if env-locked, or disable for this session with MSTAR_WRITE_GATE=off.';
 var TAMPER_LOCK_MANIFEST_RECOVERY_LINE = 'Tamper-lock fail-closed: repair or remove .mstar/locked-paths.json outside the implementation turn (or unlock via `mstar verify unlock-tests --paths <path> --reason "<why>"` once valid), or disable for this session with MSTAR_WRITE_GATE=off.';
-var CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32";
+var CASE_INSENSITIVE_FS2 = process.platform === "darwin" || process.platform === "win32";
 var AUTHORITY_DECISION_CODES = new Set([
   STORE_DIRECT_WRITE_CODE,
   "write.symlink-resolution-refused"
@@ -11214,22 +11471,22 @@ function blockDocumentWrite(toolName, display, violations) {
 `);
   process.exit(2);
 }
-function comparisonKey(canonicalPath) {
-  return CASE_INSENSITIVE_FS ? canonicalPath.toLowerCase() : canonicalPath;
+function comparisonKey2(canonicalPath) {
+  return CASE_INSENSITIVE_FS2 ? canonicalPath.toLowerCase() : canonicalPath;
 }
 function errnoCodeOf(error) {
   return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string" ? error.code : "";
 }
 function tryRealpathDir(dirPath) {
   try {
-    const real = realpathSync5(dirPath);
+    const real = realpathSync4(dirPath);
     return statSync3(real).isDirectory() ? real : null;
   } catch {
     return null;
   }
 }
 function nearestExistingCanonicalDir(dirPath) {
-  let current = resolve9(dirPath);
+  let current = resolve7(dirPath);
   for (;; ) {
     const real = tryRealpathDir(current);
     if (real !== null)
@@ -11257,7 +11514,7 @@ function hasLinkedGitFile(dir) {
   }
 }
 function scanAncestorLockHints(startDir) {
-  let current = resolve9(startDir);
+  let current = resolve7(startDir);
   let ancestorManifest = null;
   let hasLinkedGit = false;
   for (;; ) {
@@ -11287,7 +11544,7 @@ function resolveMainWorktreeRoot(dir) {
     }).trim();
     if (raw === "")
       return null;
-    const commonDir = resolve9(dir, raw);
+    const commonDir = resolve7(dir, raw);
     if (basename5(commonDir) !== ".git")
       return null;
     return canonicalizePath(dirname5(commonDir));
@@ -11296,7 +11553,7 @@ function resolveMainWorktreeRoot(dir) {
   }
 }
 function resolveGitToplevelCached(existingDir, cache) {
-  const key = comparisonKey(existingDir);
+  const key = comparisonKey2(existingDir);
   if (cache.has(key))
     return cache.get(key);
   const resolvedRoot = resolveGitToplevel(existingDir);
@@ -11304,7 +11561,7 @@ function resolveGitToplevelCached(existingDir, cache) {
   return resolvedRoot;
 }
 function resolveMainWorktreeRootCached(existingDir, cache) {
-  const key = comparisonKey(existingDir);
+  const key = comparisonKey2(existingDir);
   if (cache.has(key))
     return cache.get(key);
   const resolvedRoot = resolveMainWorktreeRoot(existingDir);
@@ -11315,7 +11572,7 @@ function resolveManifestSourcesForDir(dir, caches) {
   const existingDir = nearestExistingCanonicalDir(dir);
   if (existingDir === null)
     return { activeRoot: null, sources: [] };
-  const dirKey = comparisonKey(existingDir);
+  const dirKey = comparisonKey2(existingDir);
   const cached = caches.resolved.get(dirKey);
   if (cached !== undefined)
     return cached;
@@ -11331,7 +11588,7 @@ function resolveManifestSourcesForDir(dir, caches) {
   if (toplevel !== null) {
     const canonicalToplevel = canonicalizePath(toplevel);
     const canonicalMainRoot = mainRoot !== null ? canonicalizePath(mainRoot) : null;
-    const isLinkedWorktree = canonicalMainRoot !== null && comparisonKey(canonicalMainRoot) !== comparisonKey(canonicalToplevel);
+    const isLinkedWorktree = canonicalMainRoot !== null && comparisonKey2(canonicalMainRoot) !== comparisonKey2(canonicalToplevel);
     if (hasManifestEntry(toplevel)) {
       sources.push({ manifestRoot: toplevel, checkoutRoots: [toplevel] });
     } else if (!isLinkedWorktree && ancestorManifest !== null) {
@@ -11355,30 +11612,30 @@ function resolveManifestSourcesForDir(dir, caches) {
   return result;
 }
 function tamperLockSourceKey(source) {
-  const manifestKey = comparisonKey(canonicalizePath(source.manifestRoot));
-  const checkoutKeys = source.checkoutRoots.map((root) => comparisonKey(canonicalizePath(root))).join("|");
+  const manifestKey = comparisonKey2(canonicalizePath(source.manifestRoot));
+  const checkoutKeys = source.checkoutRoots.map((root) => comparisonKey2(canonicalizePath(root))).join("|");
   return `${manifestKey}::${checkoutKeys}`;
 }
 function isInsideRelative(rel) {
-  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep2}`) && !rel.startsWith("../") && !isAbsolute4(rel);
+  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep3}`) && !rel.startsWith("../") && !isAbsolute4(rel);
 }
 function displayTargetInRoot(targetPath, checkoutRoot, canonicalCheckoutRoot) {
-  const directRel = relative6(checkoutRoot, targetPath);
+  const directRel = relative5(checkoutRoot, targetPath);
   if (isInsideRelative(directRel))
     return displaySafe(directRel);
-  const canonicalRel = relative6(canonicalCheckoutRoot, targetPath);
+  const canonicalRel = relative5(canonicalCheckoutRoot, targetPath);
   if (isInsideRelative(canonicalRel))
     return displaySafe(canonicalRel);
   const parentCanonical = canonicalizePath(dirname5(targetPath));
-  const viaParentRel = relative6(canonicalCheckoutRoot, join5(parentCanonical, basename5(targetPath)));
+  const viaParentRel = relative5(canonicalCheckoutRoot, join5(parentCanonical, basename5(targetPath)));
   if (isInsideRelative(viaParentRel))
     return displaySafe(viaParentRel);
   return displaySafe(targetPath);
 }
 function hasTrailingSeparator(rawEntry) {
-  return rawEntry.endsWith("/") || sep2 !== "/" && rawEntry.endsWith(sep2);
+  return rawEntry.endsWith("/") || sep3 !== "/" && rawEntry.endsWith(sep3);
 }
-function isExistingDirectory(filePath) {
+function isExistingDirectory2(filePath) {
   try {
     return statSync3(filePath).isDirectory();
   } catch {
@@ -11386,18 +11643,18 @@ function isExistingDirectory(filePath) {
   }
 }
 function buildLockEntry(rawEntry, checkoutRoot, reason) {
-  const absEntry = resolve9(isAbsolute4(rawEntry) ? rawEntry : join5(checkoutRoot, rawEntry));
+  const absEntry = resolve7(isAbsolute4(rawEntry) ? rawEntry : join5(checkoutRoot, rawEntry));
   const canonicalPath = landedPathOf(absEntry);
-  const isDir = hasTrailingSeparator(rawEntry) || isExistingDirectory(canonicalPath);
-  const matchKey = comparisonKey(canonicalPath);
-  const dirPrefix = isDir ? matchKey.endsWith(sep2) ? matchKey : `${matchKey}${sep2}` : null;
+  const isDir = hasTrailingSeparator(rawEntry) || isExistingDirectory2(canonicalPath);
+  const matchKey = comparisonKey2(canonicalPath);
+  const dirPrefix = isDir ? matchKey.endsWith(sep3) ? matchKey : `${matchKey}${sep3}` : null;
   return { matchKey, dirPrefix, reason };
 }
-function parseEnvLockedPaths(rawEnv) {
+function parseEnvLockedPaths2(rawEnv) {
   if (typeof rawEnv !== "string" || rawEnv.trim() === "")
     return [];
   const entries = [];
-  for (const part of rawEnv.split(delimiter)) {
+  for (const part of rawEnv.split(delimiter2)) {
     const trimmed = part.trim();
     if (trimmed !== "")
       entries.push(trimmed);
@@ -11445,7 +11702,7 @@ function readManifestLock(checkoutRoot) {
   };
 }
 function readManifestLockCached(manifestRoot, cache) {
-  const cacheKey = comparisonKey(canonicalizePath(manifestRoot));
+  const cacheKey = comparisonKey2(canonicalizePath(manifestRoot));
   const cached = cache.get(cacheKey);
   if (cached !== undefined)
     return cached;
@@ -11469,7 +11726,7 @@ function loadManifestSourceConfig(source, caches) {
     const seenRoots = new Set;
     try {
       for (const checkoutRoot of source.checkoutRoots) {
-        const rootKey = comparisonKey(canonicalizePath(checkoutRoot));
+        const rootKey = comparisonKey2(canonicalizePath(checkoutRoot));
         if (seenRoots.has(rootKey))
           continue;
         seenRoots.add(rootKey);
@@ -11490,8 +11747,8 @@ function loadManifestSourceConfig(source, caches) {
   caches.config.set(cacheKey, loaded);
   return loaded;
 }
-function matchesTamperLock(targetCanonical, entries) {
-  const targetKey = comparisonKey(targetCanonical);
+function matchesTamperLock2(targetCanonical, entries) {
+  const targetKey = comparisonKey2(targetCanonical);
   for (const entry of entries) {
     if (targetKey === entry.matchKey)
       return entry;
@@ -11504,7 +11761,7 @@ function blockTamperLock(toolName, display, reason) {
   const violation = {
     ok: false,
     severity: "high",
-    code: TAMPER_LOCK_CODE,
+    code: TAMPER_LOCK_CODE2,
     message: `${display} is protected by an active tamper-lock (${displaySafe(reason)})`
   };
   emitHookStatus({ state: "blocked", kind: "permission" });
@@ -11536,7 +11793,7 @@ function blockTamperLockManifestInvalid(toolName, display, detail) {
   const violation = {
     ok: false,
     severity: "high",
-    code: TAMPER_LOCK_MANIFEST_INVALID_CODE,
+    code: TAMPER_LOCK_MANIFEST_INVALID_CODE2,
     message: `${TAMPER_LOCK_MANIFEST_REL} is invalid (${displaySafe(detail)})`,
     fix: TAMPER_LOCK_MANIFEST_FIX
   };
@@ -11572,7 +11829,7 @@ function blockDecision(toolName, targetPath, displayDir, decision) {
 }
 var MAX_GATED_TARGETS = 32;
 function displayTarget(targetPath, harnessDir) {
-  const rel = relative6(harnessDir, targetPath);
+  const rel = relative5(harnessDir, targetPath);
   return displaySafe(rel && !rel.startsWith("..") && !isAbsolute4(rel) ? rel : targetPath);
 }
 function writeTargetPaths(toolInput) {
@@ -11630,7 +11887,7 @@ try {
   const targetPaths = writeTargetPaths(tool);
   if (targetPaths.length === 0)
     process.exit(0);
-  const resolvedTargets = targetPaths.map((rawPath) => resolve9(isAbsolute4(rawPath) ? rawPath : join5(cwd, rawPath)));
+  const resolvedTargets = targetPaths.map((rawPath) => resolve7(isAbsolute4(rawPath) ? rawPath : join5(cwd, rawPath)));
   const caches = {
     resolved: new Map,
     toplevel: new Map,
@@ -11638,10 +11895,10 @@ try {
     manifest: new Map,
     config: new Map
   };
-  const envPaths = parseEnvLockedPaths(process.env.MSTAR_LOCKED_PATHS);
+  const envPaths = parseEnvLockedPaths2(process.env.MSTAR_LOCKED_PATHS);
   const cwdResolved = resolveManifestSourcesForDir(cwd, caches);
   const cwdManifestRoot = cwdResolved.sources.length > 0 ? cwdResolved.activeRoot : null;
-  const cwdCheckoutRoot = envPaths.length > 0 ? cwdResolved.activeRoot ?? resolveGitToplevelCached(nearestExistingCanonicalDir(cwd) ?? resolve9(cwd), caches.toplevel) ?? resolve9(cwd) : cwdManifestRoot;
+  const cwdCheckoutRoot = envPaths.length > 0 ? cwdResolved.activeRoot ?? resolveGitToplevelCached(nearestExistingCanonicalDir(cwd) ?? resolve7(cwd), caches.toplevel) ?? resolve7(cwd) : cwdManifestRoot;
   const canonicalCwdRoot = cwdCheckoutRoot !== null ? canonicalizePath(cwdCheckoutRoot) : null;
   const cwdSourceKeys = new Set;
   let cwdManifestEntries = [];
@@ -11686,13 +11943,13 @@ try {
       throw error;
     }
     if (cwdCheckoutRoot !== null && canonicalCwdRoot !== null) {
-      const cwdMatch = matchesTamperLock(landedTarget, cwdManifestEntries) ?? matchesTamperLock(landedTarget, envEntries);
+      const cwdMatch = matchesTamperLock2(landedTarget, cwdManifestEntries) ?? matchesTamperLock2(landedTarget, envEntries);
       if (cwdMatch !== null) {
         const display = displayTargetInRoot(targetPath, cwdCheckoutRoot, canonicalCwdRoot);
         blockTamperLock(toolName, display, cwdMatch.reason);
       }
     }
-    const targetProbeDir = isExistingDirectory(landedTarget) ? landedTarget : dirname5(landedTarget);
+    const targetProbeDir = isExistingDirectory2(landedTarget) ? landedTarget : dirname5(landedTarget);
     const targetResolved = resolveManifestSourcesForDir(targetProbeDir, caches);
     if (targetResolved.activeRoot !== null && targetResolved.sources.length > 0) {
       const canonicalTargetRoot = canonicalizePath(targetResolved.activeRoot);
@@ -11709,7 +11966,7 @@ try {
           blockTamperLockSymlinkRefused(toolName, display, targetConfig.code, targetConfig.message);
         }
         if (targetConfig.kind === "active") {
-          const targetMatch = matchesTamperLock(landedTarget, targetConfig.entries);
+          const targetMatch = matchesTamperLock2(landedTarget, targetConfig.entries);
           if (targetMatch !== null) {
             const display = displayTargetInRoot(targetPath, targetResolved.activeRoot, canonicalTargetRoot);
             blockTamperLock(toolName, display, targetMatch.reason);

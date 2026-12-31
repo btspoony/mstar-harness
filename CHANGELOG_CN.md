@@ -6,6 +6,61 @@
 
 ## [Unreleased]
 
+## [7.1.0] - 2026-12-31
+
+### Added
+
+- CI 新增项目级 `decisions`、`repo-skills`、`design-md`、`knowledge` lint 门禁，以及 `verify doctor --app mstar` 与 `audit health`。
+- 可复用 lint workflow 新增可选 `decisions`、`repo-skills`、`design-md` 检查，既有默认行为保持不变。
+- 在运行时技能中接通四层 tracked 语料，并修正验证、知识生命周期及 CLI 引用中的过时说明。
+- `mstar view serve --bind` 默认值改为 `auto`：优先选择第一个非内部 Tailscale（`100.64.0.0/10`）IPv4 接口，否则回落 `127.0.0.1`；显式 `--bind tailscale` 仍 fail-closed，显式 `127.0.0.1` 仍仅回环。
+- `mstar harness init` 刷新已存在的根 `AGENTS.md` `mstar:repo-skills` 索引块；`--refresh-skills` 在无 `--decisions` 时也会刷新已存在的 `project-decision/SKILL.md`；仓库已有提交后重跑会把 `design-system/SKILL.md` 的 `sync_commit: "unpinned"` 钉到当前 `HEAD`。
+- `mstar skill-draft promote --to knowledge` 在提供 `--covered-paths` 或 `--affected-paths` 时写入当前 `HEAD` 的 `sync_commit`（及 `affected_paths`）。
+- `mstar setup --check` 新增检查 tracked 语料、`.agents/skills/`、根 `AGENTS.md` repo-skills 索引、`verify-<app>` 验证驾驶舱与 `collaboration.db`，每项给出可执行恢复命令；缺少 `.mstar/` 时建议运行 `mstar harness init`。
+- 修正 `DESIGN.md` `consumerRoots` 指向 `packages/dsh/src/client/panel`，并将 `panel.module.css` 中未声明的 `--ms-*` 变量替换为 `design-system/tokens.css` 已声明的 token。
+
+### Changed
+
+- 将根文档、命令与运行时参考、迁移指南、包 README 及 specs 刷新至当前 7.x 事实：文件原生 `mstar run` 账本、默认 `full` 技能层级与 15 技能 `core` opt-in（`omp` 与 `opencode-v2` 均支持 `MSTAR_SKILL_LEVEL=core`）、默认 0 个 MCP tools 与六个 runtime 折叠工具（含 `run.status`）、仅 CLI 的 `store.*`/`view.decide`/`skill-draft.*`、12 个直达命令、协作库 `v14` 架构升级（`mstar store upgrade --operator <name>` 与远端重绑定），以及 Steering Memo 硬门禁与共享宿主写入门禁防篡改检查。
+- 在命令文档、运行时参考、迁移指南与可复用 CI lint workflow 文档中补充 Decision OS v2（`{DECISIONS_DIR}`、`mstar harness init --decisions`、`mstar lint --type decisions`、`mstar audit health`、`mstar audit decision-eval`）、`design-system` 项目技能与 `mstar design-md init-skill`、`mstar harness sync-agents`、`skill-draft` 结构化输入与晋升目标、`audit drift` 新参数，以及 `decisions`/`repo-skills`/`design-md` 语料 lint（含 `sync-commit-stale` 提示化而缺失/无效 `sync_commit` 仍为硬失败）。
+- 更新评审与术语文档：四语料模型（加入 `docs/decisions/`）、Coordinator 术语对应文件原生运行、盲审与宿主默认模型继承及四输入 sidecar 包对齐，并移除 `DESIGN.md` 中已删除的 React 组件引用。
+- 归档 6 个已被取代的 ADR 并配齐 `Superseded-by:`/`Supersedes:` 关联、标注部分被取代的 ADR，新增 4 个 ADR 分别记录主动知识召回与 `repo-skills`/`sync-agents`、扩展 `DESIGN.md` 与 `design-system` 技能契约、漂移转技能晋升闭环，以及 `STRATEGY.md` 退役与 `decision-eval` 校准。
+- 清理 `docs/knowledge/` 中过时与偏移条目，刷新可复用条目并采用 `sync_commit`/`affected_paths` 固定与 v7.x 模式条目，重建 `docs/knowledge/README.md` 索引全部现存有效条目。
+- **补齐 `#1529`、`#1530` 与 `#1531` 的文档覆盖。** `docs/commands.md`、`docs/runtime-reference.md`、`docs/migration-7.0.md` 与架构规格文档现记录恢复的 Steering Memo 门禁（`run land`、`run archive`、`pr merge-gate` 的 `coordination.steering-unresolved`，含 `--run`/头分支匹配与 `pr.merge-gate.run-unreadable`）、`verify resolve-memo` 加固（`fixed-and-reverified` 证明、`owner-waived` receipt 与原因、`plan-reopened` 范围、`verify.leaf-seat-forbidden`）、`verify packet`/`record`/`init` 出处与修订规则、`verify bootstrap`/`doctor` glob 覆盖、多计划 `view` 包发现、`skill-draft promote` 的 10 类知识白名单，以及 `lint --diff-base` 引用升级。
+- **对齐跨宿主写入闸门契约。** `evaluateHostWriteGate` 文档现覆盖 `dsh`、`omp`、`opencode-v2` 与 hook 的 tamper-lock（`write.tamper-lock`、`write.tamper-lock.manifest-invalid`）与受保护验证状态（`write.verification-state-protected`），涉及 `docs/runtime-reference.md`、`docs/specs/architecture/store-authority.md`、`docs/specs/architecture/overview.md`、`CONCEPTS.md`、`INSTALL.md` 与 `omp`/`opencode-v2` README。
+- **刷新维护与语料指引。** `AGENTS.md` 列出 CI 语料/健康检查，`README.md`/`README_CN.md` 成对补上 `--refresh-skills`，`packages/cli/AGENTS.md` 列出 `dsh`、`omp`、`zcode`、`agy` 目标，`docs/reusable-lint-workflow.md` 记录 `knowledge` 的 diff-base 升级，`docs/specs/architecture/{refusal-recovery,collaboration-authority}.md` 移除已退役标识。
+- **清理 `docs/knowledge/**` 并重钉 `docs/decisions/**`。** 知识条目改指现行的 `packages/commands/src/view/assets.generated.ts` 路径与现行状态动词，对比度条目记录 `rgb()`/`hsl()` 解析，修复两处笔误；`principles.md`/`goals.md` 的 `sync_commit` 重钉到既有 `origin/main` 提交 `c4d3014b53628c0e89a591ef3c390f87f237d433`，covered paths 保持不变。
+- 对齐 DSH 0.4.1-alpha.1：通过 `engines.dsh` 声明支持范围，将 DSH peer 裁剪到实际导入的模块，把剩余走廊版本与根插件管理器 override 推进到 alpha 线，并把 `ctx.plugin` 调用迁移为 `ctx.use`。
+- 删除已退役的 `workflow`/`ralph` 闸门、脚本、测试与模型可见指引；只读扇出改为多个 `subagent` 调用（Agent Mode 下在一个 `run_code` 程序中调用 `tools.subagent`）。
+- Agent Teams 提示契约仅在承载 agent 的 `agentTeams.isEnabled(agent)` 为真时注入，补齐 Agent Mode（`ptc`/`run_code`）门禁覆盖说明，并将 `dsh.client.inject` 对齐为信息性声明的语义。
+- **统一 CLI 文法防漂移门禁**：抽取共享 `extractCliGrammar()`/`argvFailure()` 至 `scripts/cli-grammar.ts`；`lint:refusal-quality` 现遍历全部六个运行时包扫描退役 CLI 泄露，结构化信封证明仍由 engine/commands 规范生产者覆盖；Guard 1 校验 skills、rules、agents、codex TOML 壳、opencode agents 与 hooks 中的真实命令动词和 flag；新增 Guard 25 `SEAT_ACTIONS` parity；加固 Guard 23/24（`.toml` 覆盖、真实跟踪的 `packages/opencode-v2/agents/`、逗号子句否定、`mstar-feedback` 角色菜单、对称括号排除、双向角色行校验）。
+- **消灭 CI 假绿与 stale pin 暴露**：`ci.yml` 为 `design-md`/`knowledge` 传递 `--diff-base`、纳入根 Markdown、运行 `routing-evals.test.ts` 与 `lint:test-hygiene`，并将 stale `sync_commit` advisory 写入 step summary 与 warning 注解而不阻断无关 PR；`release-preflight.ts` 输出 stale pin 摘要；可复用 `lint.yml` 新增可选 `verify-doctor` 检查。
+- **parity 与 Direct Contract 闭环**：修复 verify-mstar 的 SQLite 描述、引擎导入路径、DSH bundle、Direct Contract 与 PR description 收口、`workflow_id` → `run_id`、成对副本、`.gitignore`，并记录 OD-004 Tailscale `--bind auto` 行为。
+
+### Fixed
+
+- **恢复 Steering Memo 硬门禁。** 存在未关闭 Steering Memo 时，`mstar run land`、`mstar run archive` 与 `mstar pr merge-gate` 以 `coordination.steering-unresolved` 拒绝并给出可执行恢复路径；`mstar run status` 同时展示磁盘扫描的未关闭 memo 与待处理 steering 决策。
+- **封堵 resolve-memo 与尝试有效性绕过。** `fixed-and-reverified` 必须绑定失败后同 checkpoint 的恢复尝试，`owner-waived` 必须带非空原因和匹配的 Owner receipt，`plan-reopened` 不再永久豁免 checkpoint，最新尝试 freshness 生效，并保护验证证据/ledger 写入及叶席位操作。
+- **加固盲包与 `verify record`。** 记录时复检 packet 出处与污染，visual/behavioral 的 `on-track` 记录要求 canonical packet，observation 命中先验 verdict 文本即拒绝，扩展源码与 diff 标记纳入硬污染，packet 副本脱敏，verifier 壳层严格只读。
+- **传播 Anchor Bundle 修订并支持轻量运行。** `VerificationAttempt` 记录目标契约与原型修订，向前推进修订会使旧尝试失效，盲包头部与实时计划一致，统一 checkpoint 解析，`--run <slug>` 无 ledger 也可用，`run init --plan` 运行计划质量门禁。
+- **统一多计划视图与 Steering 决策。** `mstar view list`、`mstar view decisions` 与 `mstar view serve` 发现嵌套证据包和 steering memo；`mstar view decide` 关闭 steering memo 并保留 append-only receipt。
+- **向所有宿主写入闸门传播 tamper-lock。** OMP、OpenCode 与 DSH 通过共享宿主写入闸门执行 `.mstar/locked-paths.json`，返回一致的 `write.tamper-lock` 拒绝与 `mstar verify unlock-tests` 恢复命令。
+- **加固 `verify doctor` 与 `verify bootstrap`。** doctor 报告声明但缺失的 covered path；bootstrap 生成带 `kind: "verify"` 与 starter `covered_paths` 的 `SKILL.md`，并在根 `AGENTS.md` 存在标记时刷新 repo-skills 索引。
+- 修复 `mstar store upgrade --operator <name>`：无损就地结算 pre-7.0 遗留 `key_space='composite'` 未确认操作并输出结算数量，使 `mstar store backup` 在拒绝 `collaboration.backup-incomplete` 时指向该恢复路径而不是已退役动词。
+- 修复 `mstar worktree verify --run <id> --entry`：按 `--main-branch`、一致的已注册 plan 头部、文件原生 ledger target 顺序解析 `expectedMainBranch`，不再误拒 `worktree.main.expected-branch-missing`。
+- 修复 plan lint 的 `skills/` 根锚定，并按目标仓库 `package.json` scripts 门控 harness 私有脚本要求（`validation:drift`、`lint:ascii-literals`），消费仓触碰 `.agents/skills/**` 可通过而 `mstar-harness` 自身保持 100% 强制。
+- 修复在 linked worktree 内运行 `mstar harness init --decisions`：Git-tracked 工作区文件写入调用方 worktree checkout，gitignored 的 `{HARNESS_DIR}` 过程目录仍锚定主检出。
+- 修复 `mstar init --target agy`：从 harness checkout 的干净临时副本安装（排除 `.git`、`.mstar`、`.tmp`、`node_modules` 与 socket/FIFO/设备文件）并在 `finally` 清理，fsmonitor socket 不再中断 agent 刷新与退役。
+- 修复 `mstar run land` 在 `gh pr merge --delete-branch` 后的落地证明：回退到主检出，并依据记录的 track head 或严格 post-base 的 `--merge-commit <sha>` 证明落地，对未合并、pre-base 或无关提交继续保持 fail-closed 拒绝。
+- 将活跃技能、规则、agent shell、仓库本地 `.agents/skills/` 与 scaffold `PRECEDENTS_README` 模板对齐到 v7.1 运行时契约。
+- 新增 Drift Guard 23（已退役 CLI/store 指令）与 Guard 24（角色预设一致性），使退役的 v6 流程和 `mstar-roles`/`drt` 预设漂移会在 `validation:drift` 中失败。
+- 将 `docs/decisions/{goals,autonomy}.md` 与 `.agents/skills/verify-mstar/{SKILL.md,features/README.md}` 在 squash 合并后失效的 `sync_commit` 重新 pin 到合并后的 `main` 提交。
+- 将 `decisions.sync-commit-stale` 与 `repo-skills.sync-commit-stale` 降级为非阻塞 advisory 警告/marker（exit 0）；`sync_commit` 缺失或不可达仍保持硬违规。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.1.0**。
+
 ## [7.0.0] - 2026-12-30
 
 ### Changed
