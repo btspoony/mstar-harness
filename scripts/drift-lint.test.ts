@@ -1,4 +1,4 @@
-/** see scripts/drift-lint.ts — Guard 1–22 semantics.
+/** see scripts/drift-lint.ts — Guard 1–24 semantics.
  * Guard 12 walks scripts/adr-check.ts; per-code semantics: see scripts/adr-check.test.ts */
 import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -69,6 +69,9 @@ import {
   checkTerminologyConsistency,
   checkUserFacingDocReferences,
   runParagraphAnchoringGuard,
+  checkRetiredCliStoreInstructions,
+  readRetiredCliStoreCorpus,
+  checkRolePresetParity,
   type EngineExportIndex,
   type GateSurfaceInput,
   type ManifestEntry,
@@ -3310,5 +3313,210 @@ describe("Guard 22 terminology consistency", () => {
         expect(result.failures).toEqual([]);
       },
     );
+  });
+});
+
+describe("Guard 23 retired CLI/store instructions", () => {
+  const fixtureRel = "skills/sample/SKILL.md";
+
+  const failuresForLine = (line: string) =>
+    withTempDir({ [fixtureRel]: line }, (dir) => {
+      const corpus = readRetiredCliStoreCorpus(dir);
+      expect(corpus.readFailures).toEqual([]);
+      return checkRetiredCliStoreInstructions(corpus).failures;
+    });
+
+  test.each([
+    ["mstar status validate", "Read state with `mstar status validate`.\n"],
+    ["mstar store init", "Bootstrap with `mstar store init`.\n"],
+    ["mstar plan run", "Register work with `mstar plan run`.\n"],
+    ["mstar plan prepare", "Stage inputs with `mstar plan prepare`.\n"],
+    ["mstar plan status", "Inspect work with `mstar plan status`.\n"],
+    ["mstar plan done", "Close work with `mstar plan done`.\n"],
+    ["store.db authority", "Execution authority lives in `{HARNESS_DIR}/store.db`.\n"],
+    ["store.db write", "Write progress directly to `{HARNESS_DIR}/store.db`.\n"],
+  ] as Array<[string, string]>)("flags active %s instruction", (_, line) => {
+    const failures = failuresForLine(line);
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures.join("\n")).toContain(`${fixtureRel}:1`);
+  });
+
+  test.each([
+    ["Chinese retirement", "**store.db 执行态已彻底退役**\n"],
+    ["English retirement", "The legacy `store.db` flow is retired.\n"],
+    ["never write directly", "Never write directly to `store.db` or mutate a live `.mstar/` directory.\n"],
+    ["do not use store.db", "Do not use `store.db` for new work.\n"],
+  ] as Array<[string, string]>)("accepts %s clause", (_, line) => {
+    expect(failuresForLine(line)).toEqual([]);
+  });
+
+  test("readRetiredCliStoreCorpus covers every active root and excludes unrelated docs", () => {
+    const violation = "Track progress in `{HARNESS_DIR}/store.db`.\n";
+    const scanned = [
+      "skills/sample/SKILL.md",
+      "rules/sample.mdc",
+      "agents/sample.md",
+      "agy/agents/sample.md",
+      "codex/agents/sample.md",
+      "commands/sample.md",
+      ".agents/skills/sample/SKILL.md",
+      "scripts/package-qoder-plugin.ts",
+    ];
+    withTempDir(
+      {
+        ...Object.fromEntries(scanned.map((rel) => [rel, violation])),
+        "docs/guide.md": violation,
+      },
+      (dir) => {
+        const corpus = readRetiredCliStoreCorpus(dir);
+        expect(corpus.readFailures).toEqual([]);
+        expect(corpus.files.map((file) => file.rel).sort()).toEqual([...scanned].sort());
+        const result = checkRetiredCliStoreInstructions(corpus);
+        expect(result.filesScanned).toBe(scanned.length);
+        const joined = result.failures.join("\n");
+        for (const rel of scanned) expect(joined).toContain(rel);
+      },
+    );
+  });
+
+  test("shipped active surfaces have no retired CLI/store instructions", () => {
+    const corpus = readRetiredCliStoreCorpus(REPO_ROOT);
+    expect(corpus.readFailures).toEqual([]);
+    const result = checkRetiredCliStoreInstructions(corpus);
+    expect(result.filesScanned).toBeGreaterThan(0);
+    expect(result.failures).toEqual([]);
+  });
+});
+
+describe("Guard 24 role preset parity", () => {
+  const CAPABILITY_JSON = "skills/mstar-roles/references/capability-declarations.json";
+  const ROLES_SKILL = "skills/mstar-roles/SKILL.md";
+  const ROLE_REF = "skills/mstar-roles/references/code-reviewer.md";
+  const REQUEST_KINDS = "skills/drt/references/closure-and-request-kinds.md";
+  const MENU = ["mstar-conventions", "mstar-prose"];
+
+  const declarations = {
+    schemaVersion: 1,
+    presets: {
+      direct: "every identity-owned target plus triggered task-selected targets",
+      none: "mandatory identity and triggered role-owned methods",
+      standard: "lead/PM engine use only",
+    },
+    presetRules: {
+      direct: { leadOnly: false, excludes: [], standardTag: "implicit", roleOwnedOnly: false },
+      none: { leadOnly: false, excludes: [], standardTag: "excluded", roleOwnedOnly: true },
+      standard: { leadOnly: true, excludes: [], standardTag: "implicit", roleOwnedOnly: false },
+    },
+    roleOwnedPrefix: "references/",
+    triggerImplications: {},
+    directExclusions: [],
+    coordinatorSeat: "pm",
+    layer0Identities: ["orche", "mgr", "pm", "drt"],
+    sharedFamilies: [],
+    devTrackParams: [],
+    presetIndependent: [],
+    triggers: { standard: "the standard preset", prose: "prose review" },
+    requestKinds: { "sample-kind": { roleId: "code-reviewer", triggers: [] } },
+    declarations: [
+      { role_id: "code-reviewer", load_class: "identity-owned", target: "references/code-reviewer.md", delegation: "forbidden" },
+      { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-conventions", trigger: "standard", delegation: "forbidden" },
+      { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-prose", trigger: "prose", delegation: "forbidden" },
+      { role_id: "code-reviewer", load_class: "escalation-only", target: "pm", delegation: "forbidden" },
+    ],
+  };
+
+  const rolesSkillDoc = (menu: string[]): string =>
+    [
+      "# mstar-roles",
+      "",
+      "## Role Reference Mapping",
+      "",
+      "| Agent id | Reference file | Parameterized slots |",
+      "| --- | --- | --- |",
+      "| `code-reviewer` | `references/code-reviewer.md` | — |",
+      "",
+      "### Role → skill presets (PM-activated)",
+      "",
+      "| Role | Preset menu |",
+      "| --- | --- |",
+      `| \`code-reviewer\` | ${menu.map((skill) => `\`${skill}\``).join(", ")} |`,
+      "",
+    ].join("\n");
+
+  const roleRefDoc = (skills: string[]): string =>
+    [
+      "# Role Reference: code-reviewer",
+      "",
+      "## Skill Preset (PM-Activated)",
+      "",
+      ...skills.map((skill, index) => `${index + 1}. \`${skill}\``),
+      "",
+    ].join("\n");
+
+  const requestKindsDoc = (kinds: string[]): string =>
+    [
+      "# drt closure, request kinds and triggers",
+      "",
+      "## Request kinds",
+      "",
+      ...kinds.map((kind) => `- \`${kind}\` → \`code-reviewer\` + \`sample-trigger\``),
+      "",
+    ].join("\n");
+
+  const fixture = (
+    overrides: { menu?: string[]; refSkills?: string[]; kinds?: string[] } = {},
+  ): Record<string, string> => ({
+    [CAPABILITY_JSON]: JSON.stringify(declarations),
+    [ROLES_SKILL]: rolesSkillDoc(overrides.menu ?? MENU),
+    [ROLE_REF]: roleRefDoc(overrides.refSkills ?? MENU),
+    [REQUEST_KINDS]: requestKindsDoc(overrides.kinds ?? ["sample-kind"]),
+  });
+
+  const failuresFor = (overrides: Parameters<typeof fixture>[0] = {}) =>
+    withTempDir(fixture(overrides), (dir) => checkRolePresetParity(dir).failures);
+
+  test("accepts a fixture whose preset docs match capability-declarations.json", () => {
+    expect(failuresFor()).toEqual([]);
+  });
+
+  test("fails when the mstar-roles/SKILL.md preset row misses or adds a skill", () => {
+    const missing = failuresFor({ menu: ["mstar-conventions"] });
+    expect(missing.length).toBeGreaterThan(0);
+    expect(missing.join("\n")).toContain(ROLES_SKILL);
+    expect(missing.join("\n")).toContain("mstar-prose");
+
+    const extra = failuresFor({ menu: ["mstar-conventions", "mstar-prose", "mstar-ghost"] });
+    expect(extra.length).toBeGreaterThan(0);
+    expect(extra.join("\n")).toContain(ROLES_SKILL);
+    expect(extra.join("\n")).toContain("mstar-ghost");
+  });
+
+  test("fails when a role reference Skill Preset section misses or adds a skill", () => {
+    const missing = failuresFor({ refSkills: ["mstar-conventions"] });
+    expect(missing.length).toBeGreaterThan(0);
+    expect(missing.join("\n")).toContain(ROLE_REF);
+    expect(missing.join("\n")).toContain("mstar-prose");
+
+    const extra = failuresFor({ refSkills: ["mstar-conventions", "mstar-prose", "mstar-ghost"] });
+    expect(extra.length).toBeGreaterThan(0);
+    expect(extra.join("\n")).toContain(ROLE_REF);
+    expect(extra.join("\n")).toContain("mstar-ghost");
+  });
+
+  test("fails when closure-and-request-kinds.md misses or adds a request kind", () => {
+    const missing = failuresFor({ kinds: [] });
+    expect(missing.length).toBeGreaterThan(0);
+    expect(missing.join("\n")).toContain(REQUEST_KINDS);
+    expect(missing.join("\n")).toContain("sample-kind");
+
+    const extra = failuresFor({ kinds: ["sample-kind", "ghost-kind"] });
+    expect(extra.length).toBeGreaterThan(0);
+    expect(extra.join("\n")).toContain(REQUEST_KINDS);
+    expect(extra.join("\n")).toContain("ghost-kind");
+  });
+
+  test("passes against shipped mstar-roles and drt files", () => {
+    const result = checkRolePresetParity(REPO_ROOT);
+    expect(result.failures).toEqual([]);
   });
 });
