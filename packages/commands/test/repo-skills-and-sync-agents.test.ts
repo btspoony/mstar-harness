@@ -815,6 +815,7 @@ describe("cold-start closure (harness init index refresh, project-decision refre
   });
 
   test("harness init warns without failing when the root AGENTS.md index cannot be read", async () => {
+    if (typeof process.getuid !== "function" || process.getuid() === 0) return;
     const repo = makeTempRepo("mstar-init-agents-unreadable-");
     writeFile(repo, "README.md", "# Unreadable\n");
     writeFile(repo, "AGENTS.md", "<!-- mstar:repo-skills:start -->\n<!-- mstar:repo-skills:end -->\n");

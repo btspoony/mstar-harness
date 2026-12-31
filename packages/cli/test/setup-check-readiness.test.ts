@@ -153,6 +153,7 @@ describe("setup --check harness artifact readiness", () => {
   });
 
   test("reports an unreadable root AGENTS.md as a failed index check without aborting the report", () => {
+    if (typeof process.getuid !== "function" || process.getuid() === 0) return;
     const fixture = createFixture();
     try {
       seedReadyArtifacts(fixture);
