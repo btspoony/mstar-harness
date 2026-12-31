@@ -362,6 +362,66 @@ function goalContractSectionViolations(
 
 const ASYNC_VERIFICATION_FIELDS = ["base_sha", "bootstrap", "probe", "scenarios", "redaction"] as const;
 
+/** One checkpoint declaration parsed from a visible `## Verification Checkpoints` section. Bullets,
+ * headings, and table rows share this parse so plan admission and the verification runtime agree. */
+export type CheckpointDeclaration = {
+  id: string;
+  body: string;
+  goals: string[];
+  probe: string | null;
+  inSlice: string | null;
+  deferred: string | null;
+};
+
+const CHECKPOINT_BULLET_RE = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
+const CHECKPOINT_HEADING_RE = /^\s*#{3,6}\s+(CP\d+)\s*:?\s*(.*)$/i;
+const CHECKPOINT_TABLE_RE = /^\s*\|\s*`?(CP\d+)`?\s*\|(.*)$/i;
+
+/** see skills/mstar-phase-gates/references/verification.md - Parse each CP declaration form (bullet, heading,
+ * table row) once. Goal references come from `goals=` when present, otherwise from any `G<N>` token in the
+ * declaration so older plans keep their intent. */
+export function parseCheckpointSection(lines: readonly string[]): CheckpointDeclaration[] {
+  const declarations: CheckpointDeclaration[] = [];
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (line === "") continue;
+    let rawId: string | null = null;
+    let body = "";
+    const bullet = CHECKPOINT_BULLET_RE.exec(line);
+    if (bullet !== null) {
+      rawId = bullet[1]!;
+      body = bullet[2]!.trim();
+    } else {
+      const heading = CHECKPOINT_HEADING_RE.exec(line);
+      if (heading !== null) {
+        rawId = heading[1]!;
+        body = heading[2]!.trim();
+      } else {
+        const table = CHECKPOINT_TABLE_RE.exec(line);
+        if (table !== null) {
+          rawId = table[1]!;
+          body = table[2]!.replace(/\|\s*$/, "").trim();
+        }
+      }
+    }
+    if (rawId === null) continue;
+    const goalsField = /\bgoals\s*=\s*([^;|]*)/i.exec(body);
+    const goals = [...new Set((goalsField !== null ? goalsField[1]! : body).match(/\bG\d+\b/g) ?? [])].map((goal) => goal.toUpperCase());
+    const probeMatch = /\bprobe\s*[=:]\s*([^;|]*)/i.exec(body);
+    const inSliceMatch = /\bin[_-]?slice\s*=\s*([^;]*)/i.exec(body);
+    const deferredMatch = /\bdeferred\s*=\s*([^;]*)/i.exec(body);
+    declarations.push({
+      id: rawId.toUpperCase(),
+      body,
+      goals,
+      probe: probeMatch !== null ? probeMatch[1]!.trim() : null,
+      inSlice: inSliceMatch?.[1]?.trim() || body || null,
+      deferred: deferredMatch?.[1]?.trim() || null,
+    });
+  }
+  return declarations;
+}
+
 /** see skills/mstar-phase-gates/references/verification.md - A cadence section must carry its required fields.
  * The section ends at the next level-1/2 heading; fenced, commented and guidance lines are already masked out. */
 function level2Section(visible: readonly string[], name: string): string[] | null {
@@ -405,14 +465,11 @@ function verificationCadenceViolations(visible: readonly string[], frontmatter: 
         ),
       ];
     }
-    const record = /^\s*[-*+]\s+CP\d+\s*:\s*(\S.*)$/;
-    const hasCheckpoint = section.some((line) => {
-      const match = record.exec(line);
-      if (match === null) return false;
-      const body = match[1]!.trim();
-      const probe = /\bprobe\s*[=:]\s*([^;]*)/i.exec(body);
-      const probeValue = probe?.[1]?.trim() ?? "";
-      return /\bG\d+\b/.test(body) && probeValue !== "" && !/^<.*>$|^\[.*\]$/.test(probeValue);
+    const declarations = parseCheckpointSection(section);
+    const hasCheckpoint = declarations.some((decl) => {
+      if (decl.goals.length === 0 || decl.probe === null) return false;
+      const probeValue = decl.probe.trim();
+      return probeValue !== "" && !/^<.*>$|^\[.*\]$/.test(probeValue);
     });
     if (!hasCheckpoint) {
       return [
@@ -424,7 +481,24 @@ function verificationCadenceViolations(visible: readonly string[], frontmatter: 
         ),
       ];
     }
-    return [];
+    const goalSection = level2Section(visible, "Goal Contract");
+    if (goalSection === null) return [];
+    const declaredGoals = new Set(declaredGoalIdsFromLines(goalSection));
+    const goalViolations: ValidationResult[] = [];
+    for (const decl of declarations) {
+      for (const goal of decl.goals) {
+        if (declaredGoals.has(goal)) continue;
+        goalViolations.push(
+          violation(
+            "high",
+            "lint.plan.verification.checkpoint-goal",
+            `Verification checkpoint ${decl.id} references goal ${goal} that is not declared in ## Goal Contract`,
+            `declare "- ${goal}: <outcome>" under ### Expected behavior change or ### Success signals in ## Goal Contract, or correct the ${decl.id} goal reference`,
+          ),
+        );
+      }
+    }
+    return goalViolations;
   }
   if (cadence === "async-sidecar") {
     const section = level2Section(visible, "Async Verification");
@@ -495,6 +569,17 @@ const TRACE_GOAL_PARTS: Readonly<Record<string, true>> = { "expected behavior ch
 /** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - A goal item is DECLARED by its own list item,
  * never by a prose mention, so "- **G2:** supersedes G1" declares G2 alone and a criterion can only map a declared id. */
 const TRACE_GOAL_DECLARATION_RE = /^(?:[-*+]|\d+[.)])\s+\*{0,2}G(\d+)(?![\w-])/;
+
+/** see docs/adr/implemented/process/2026-12-21-rc7-light-ceremony-convergence.md - Goal ids declared as list items
+ * anywhere inside `## Goal Contract`; checkpoint goal references resolve against this universe. */
+export function declaredGoalIdsFromLines(lines: readonly string[]): string[] {
+  const goals = new Set<string>();
+  for (const rawLine of lines) {
+    const declared = TRACE_GOAL_DECLARATION_RE.exec(rawLine.trim());
+    if (declared !== null) goals.add(`G${declared[1]!}`);
+  }
+  return [...goals].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+}
 /** see packages/engine/src/domains/run/compass.ts - Task recognition matches the SDD consumers' `^#+[ \t]+Task[ \t]+\d+`
  * on the trimmed heading text: any number of leading `#` is a heading there, and the number run ends at the first
  * non-digit, so `## Task 1_setup` is task 1 for SDD and a task block here. */

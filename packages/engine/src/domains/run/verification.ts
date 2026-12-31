@@ -22,6 +22,7 @@ import {
   parseDocumentFrontmatter,
 } from "../../kernel/document-frontmatter.js";
 import { resolveLanguagePreferences } from "../../kernel/language.js";
+import { declaredGoalIdsFromLines, parseCheckpointSection } from "../../kernel/plan-quality.js";
 import type { ProcessLanguage } from "../../kernel/mstarc.js";
 import {
   detectEmbeddedUnitOnlyRunner,
@@ -112,6 +113,8 @@ export type VerificationAttempt = {
   gap: string | null;
   reusable_l4_scope: string | null;
   ability_to_fail?: string | null;
+  goal_contract_revision?: string;
+  prototype_revision?: string;
   recorded_at: string;
 };
 
@@ -128,6 +131,8 @@ export type VerificationMemo = {
   recovery_cp_sha: string | null;
   recovery_attempt_id: string | null;
   recovery_note: string | null;
+  goal_contract_revision?: string | null;
+  prototype_revision?: string | null;
   created_at: string;
   resolved_at: string | null;
 };
@@ -245,6 +250,7 @@ export type RecordVerificationInput = {
   gap?: string;
   scope?: string;
   abilityToFail?: string;
+  viaJourney?: boolean;
   goal?: string;
   goalFile?: string;
   prototypeRevision?: string;
@@ -276,6 +282,8 @@ export type ResolveSteeringMemoInput = {
   disposition: MemoDisposition;
   recoveryAttemptId?: string;
   reason?: string;
+  ownerWaiverReceipt?: string;
+  ownerDecisionFile?: string;
   lang?: ProcessLanguage;
   userHome?: string;
   env?: Record<string, string | undefined>;
@@ -360,7 +368,7 @@ const WAIVER_ACTIONS: Record<string, true> = {
 const FIXTURE_UNTRACKED_WARNING =
   "verify.fixture-untracked: visual verification has no tracked --fixture-file; mstar-design-system Rule 1/2 unverified.";
 const TRACKED_FIXTURE_MISSING_LINE = "- tracked_fixture: missing (mstar-design-system Rule 1/2 unverified)";
-const SOURCE_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs)$/i;
+const SOURCE_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|swift|c|cpp|h|cs|rb|php|sh|css|scss|vue|svelte|sql|html)$/i;
 const HARD_CONTAMINATED_BASENAME_PATTERNS: readonly RegExp[] = [
   /\.diff$/i,
   /\.patch$/i,
@@ -368,9 +376,9 @@ const HARD_CONTAMINATED_BASENAME_PATTERNS: readonly RegExp[] = [
   /^task-.+-review\.md$/i,
   /^qc-.*\.md$/i,
   /^pm-acceptance\.md$/i,
+  /^code-review\.md$/i,
 ];
 const SOFT_CONTAMINATED_TEXT_MARKERS: ReadonlyArray<{ label: string; test: (text: string) => boolean }> = [
-  { label: "@@ -", test: (text) => text.includes("@@ -") },
   { label: "## Findings", test: (text) => /(?:^|\r?\n)## Findings\b/.test(text) },
   { label: "mstar-feedback", test: (text) => text.includes("mstar-feedback") },
   { label: "PM Acceptance Report", test: (text) => text.includes("PM Acceptance Report") },
@@ -860,6 +868,7 @@ type OwnerDecisionReceipt = {
   receiptId: string;
   supersedes: string | null;
   action: string;
+  selectedOption: string | null;
   decisionKey: string;
   targetRevision: string;
   bundleId: string;
@@ -868,7 +877,7 @@ type OwnerDecisionReceipt = {
 
 function parseOwnerDecisionReceipts(content: string, sourceFile: string): OwnerDecisionReceipt[] {
   const records: OwnerDecisionReceipt[] = [];
-  for (const match of content.matchAll(/```yaml\n([\s\S]*?)\n```/g)) {
+  for (const match of content.matchAll(/```yaml\r?\n([\s\S]*?)\r?\n```/g)) {
     const data: Record<string, string> = {};
     for (const line of match[1]!.split(/\r?\n/)) {
       const kv = /^([A-Za-z0-9_]+):\s*(.*)$/.exec(line.trim());
@@ -889,6 +898,7 @@ function parseOwnerDecisionReceipts(content: string, sourceFile: string): OwnerD
         receiptId: data.receipt_id,
         supersedes: data.supersedes ?? null,
         action: data.action ?? "",
+        selectedOption: data.selected_option ?? null,
         decisionKey: data.decision_key ?? "",
         targetRevision: data.target_revision ?? "",
         bundleId: data.bundle_id ?? "",
@@ -936,7 +946,9 @@ function activeOwnerReceiptMatches(
   return records.some((record) => {
     if (superseded.has(record.decisionId)) return false;
     if (record.receiptId !== receiptQuery && record.decisionId !== receiptQuery) return false;
-    if (WAIVER_ACTIONS[record.action.trim().toLowerCase()] !== true) return false;
+    const waiverAction = record.action.trim().toLowerCase();
+    const selectedWaiver = (record.selectedOption ?? "").trim().toLowerCase();
+    if (WAIVER_ACTIONS[waiverAction === "select" && selectedWaiver !== "" ? selectedWaiver : waiverAction] !== true) return false;
     const target = record.targetRevision.trim();
     if (target !== "" && target !== "N/A") {
       const segments = target.split("+").map((segment) => segment.trim()).filter(Boolean);
@@ -951,6 +963,123 @@ function activeOwnerReceiptMatches(
     }
     return false;
   });
+}
+
+function ownerWaiverBundleMatchesIds(bundleId: string, ids: ReadonlySet<string>): boolean {
+  if (ids.has(bundleId)) return true;
+  if (bundleId.startsWith("evidence:")) {
+    const segments = bundleId.slice("evidence:".length).split("/").filter((segment) => segment !== "");
+    return segments.length > 0 && segments.length <= 2 && segments.every((segment) => ids.has(segment));
+  }
+  const notes = /^notes:\d{4}-\d{2}-\d{2}\/([^/]+)$/.exec(bundleId);
+  return notes !== null && ids.has(notes[1]!);
+}
+
+function activeOwnerWaiverReceiptForMemo(args: {
+  files: readonly string[];
+  memoId: string;
+  receiptQuery: string | null;
+  bundleCandidates: ReadonlySet<string>;
+  prototypeRevision: string | null;
+  goalContractRevision: string | null;
+}): OwnerDecisionReceipt | null {
+  const records = args.files.flatMap((file) => {
+    try {
+      return parseOwnerDecisionReceipts(readFileSync(file, "utf8"), file);
+    } catch {
+      return [];
+    }
+  });
+  const superseded = new Set(
+    records.map((record) => record.supersedes).filter((id): id is string => typeof id === "string" && id !== ""),
+  );
+  for (const record of records) {
+    if (superseded.has(record.decisionId)) continue;
+    const waiverAction = record.action.trim().toLowerCase();
+    const selectedWaiver = (record.selectedOption ?? "").trim().toLowerCase();
+    if (WAIVER_ACTIONS[waiverAction === "select" && selectedWaiver !== "" ? selectedWaiver : waiverAction] !== true) continue;
+    if (args.receiptQuery !== null && record.receiptId !== args.receiptQuery && record.decisionId !== args.receiptQuery) continue;
+    const key = record.decisionKey.trim();
+    if (key !== `steering:${args.memoId}` && key !== args.memoId) continue;
+    const target = record.targetRevision.trim();
+    if (target !== "" && target !== "N/A") {
+      const goalKnown =
+        args.goalContractRevision !== null &&
+        args.goalContractRevision !== "" &&
+        args.goalContractRevision !== "N/A" &&
+        args.goalContractRevision !== "ad-hoc";
+      const protoKnown = args.prototypeRevision !== null && args.prototypeRevision !== "";
+      if (target.includes("+")) {
+        if (goalKnown && protoKnown) {
+          if (target !== `${args.goalContractRevision}+${args.prototypeRevision}`) continue;
+        } else if (goalKnown) {
+          if (target !== args.goalContractRevision && target !== `${args.goalContractRevision}+N/A`) continue;
+        } else if (protoKnown) {
+          if (!target.endsWith(`+${args.prototypeRevision}`)) continue;
+        }
+      } else if (protoKnown && target !== args.prototypeRevision) {
+        if (!(goalKnown && target === args.goalContractRevision)) continue;
+      } else if (!protoKnown && goalKnown && target !== args.goalContractRevision) {
+        continue;
+      }
+    }
+    const bundle = record.bundleId.trim();
+    if (bundle === "") continue;
+    if (ownerWaiverBundleMatchesIds(bundle, args.bundleCandidates)) return record;
+  }
+  return null;
+}
+
+function assertOwnerWaivedAttested(args: {
+  harnessRoot: string;
+  runId: string;
+  planId?: string;
+  memoId: string;
+  reason: string | null;
+  ownerWaiverReceipt: string | null;
+  ownerDecisionFile: string | null;
+  prototypeRevision: string | null;
+  goalContractRevision: string | null;
+  bundleIds: readonly (string | null | undefined)[];
+}): void {
+  const ownerRecovery =
+    `Record a matching active Owner decision with mstar view decide (owner-decisions.md, decision_key steering:${args.memoId}, action owner-waive) ` +
+    `or pass --owner-waiver-receipt <OD-NNN|dec-...> for an existing receipt, then retry mstar verify resolve-memo --run ${args.runId} --memo ${args.memoId} --disposition owner-waived --reason "<why>"`;
+  const details: Record<string, unknown> = {
+    run_id: args.runId,
+    memo_id: args.memoId,
+    disposition: "owner-waived",
+    ...(args.planId === undefined ? {} : { plan_id: args.planId }),
+    recovery: ownerRecovery,
+  };
+  if (args.reason === null) {
+    throw new VerificationError("verify.recovery-invalid", `owner-waived requires a non-empty --reason <text>. ${ownerRecovery}`, details);
+  }
+  const files = [
+    ...new Set([
+      ...(args.ownerDecisionFile === null ? [] : [args.ownerDecisionFile]),
+      ...collectOwnerDecisionFiles(args.harnessRoot),
+    ]),
+  ];
+  const bundleCandidates = new Set<string>();
+  for (const id of [args.runId, args.planId, ...args.bundleIds]) {
+    if (typeof id === "string" && id.trim() !== "") bundleCandidates.add(id.trim());
+  }
+  const receipt = activeOwnerWaiverReceiptForMemo({
+    files,
+    memoId: args.memoId,
+    receiptQuery: args.ownerWaiverReceipt,
+    bundleCandidates,
+    prototypeRevision: args.prototypeRevision,
+    goalContractRevision: args.goalContractRevision,
+  });
+  if (receipt === null) {
+    throw new VerificationError(
+      "verify.recovery-invalid",
+      `owner-waived requires a matching active Owner decision receipt bound to ${args.memoId}; none found in owner-decisions.md. ${ownerRecovery}`,
+      details,
+    );
+  }
 }
 
 function escapeHtml(value: string): string {
@@ -1079,16 +1208,52 @@ function renderVisualCompareHtml(args: {
   ].join("\n");
 }
 
+function revisionAdvanceState(previous: string, next: string): "same" | "forward" | "backward" | "unknown" {
+  if (previous === next) return "same";
+  const ordinal = (value: string): { prefix: string; number: number } | null => {
+    const match = /^(.*?)(\d+)$/.exec(value.trim());
+    return match === null ? null : { prefix: match[1]!, number: Number(match[2]!) };
+  };
+  const from = ordinal(previous);
+  const to = ordinal(next);
+  if (from === null || to === null || from.prefix !== to.prefix) return "unknown";
+  return to.number > from.number ? "forward" : "backward";
+}
+
+function assertGoalContractRevisionAdvance(
+  runId: string,
+  manifestPath: string,
+  planId: string,
+  existingRevision: string,
+  requestedRevision: string,
+): void {
+  if (existingRevision === "ad-hoc" || existingRevision === "N/A" || existingRevision.trim() === "") return;
+  if (requestedRevision === existingRevision) return;
+  if (revisionAdvanceState(existingRevision, requestedRevision) !== "backward") return;
+  const recovery = `mstar verify init --run ${runId} --plan ${planId}`;
+  throw new VerificationError(
+    "verify.manifest-conflict",
+    `Goal Contract revision regression refused: manifest records ${existingRevision} but the plan declares ${requestedRevision}. Restore goal_contract_revision: ${existingRevision} (or advance it to a newer revision) in the plan, then rerun ${recovery}.`,
+    {
+      manifest_path: manifestPath,
+      existing_goal_contract_revision: existingRevision,
+      requested_goal_contract_revision: requestedRevision,
+      recovery,
+    },
+  );
+}
+
 function assertPrototypeRevisionMatches(
   runId: string,
   manifestPath: string,
   sourceKey: "existing_prototype_revision" | "plan_prototype_revision",
   recordedRevision: string,
   requestedRevision: string | undefined,
-  options: { allowExistingUpdate?: boolean } = {},
+  options: { allowExistingUpdate?: boolean; allowForwardUpdate?: boolean } = {},
 ): void {
   if (requestedRevision === undefined) return;
   if (sourceKey === "existing_prototype_revision" && options.allowExistingUpdate === true) return;
+  if (sourceKey === "plan_prototype_revision" && options.allowForwardUpdate === true) return;
   const conflicts =
     sourceKey === "existing_prototype_revision"
       ? isPinnedPrototypeRevision(recordedRevision)
@@ -1110,38 +1275,26 @@ function assertPrototypeRevisionMatches(
 function parseDeclaredCheckpoints(body: string, warnings?: string[]): string[] {
   const section = extractLevel2SectionVisible(body, "Verification Checkpoints");
   if (section === null) return [];
-  const bulletPattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
-  const headingPattern = /^\s*#{3,6}\s+(CP\d+)\b/i;
-  const tableRowPattern = /^\s*\|\s*`?(CP\d+)`?\s*\|/i;
+  const declarations = parseCheckpointSection(section);
+  const goalSection = extractLevel2SectionVisible(body, "Goal Contract");
+  const declaredGoals = goalSection === null ? null : new Set(declaredGoalIdsFromLines(goalSection));
   const seen = new Set<string>();
   const checkpoints: string[] = [];
-  const addId = (rawId: string): string => {
-    const id = rawId.toUpperCase();
+  for (const decl of declarations) {
+    const id = decl.id.toUpperCase();
     if (!seen.has(id)) {
       seen.add(id);
       checkpoints.push(id);
     }
-    return id;
-  };
-  for (const line of section) {
-    const bulletMatch = bulletPattern.exec(line);
-    if (bulletMatch !== null) {
-      const id = addId(bulletMatch[1]!);
-      const rest = bulletMatch[2]!.trim();
-      const probeMatch = /(?:^|;)\s*probe\s*=\s*([^;]*)/i.exec(rest);
-      if (probeMatch !== null && isPlaceholder(probeMatch[1]!)) {
-        warnings?.push(`Checkpoint ${id} has an empty or placeholder probe= value under ## Verification Checkpoints.`);
-      }
-      continue;
+    if (decl.probe !== null && isPlaceholder(decl.probe)) {
+      warnings?.push(`Checkpoint ${id} has an empty or placeholder probe= value under ## Verification Checkpoints.`);
     }
-    const headingMatch = headingPattern.exec(line);
-    if (headingMatch !== null) {
-      addId(headingMatch[1]!);
-      continue;
-    }
-    const tableMatch = tableRowPattern.exec(line);
-    if (tableMatch !== null) {
-      addId(tableMatch[1]!);
+    if (declaredGoals === null) continue;
+    for (const goal of decl.goals) {
+      if (declaredGoals.has(goal)) continue;
+      warnings?.push(
+        `Checkpoint ${id} references goal ${goal} that is not declared under ## Goal Contract; declare "- ${goal}: <outcome>" under ### Expected behavior change or ### Success signals, or correct the ${id} goal reference.`,
+      );
     }
   }
   return checkpoints;
@@ -1151,18 +1304,9 @@ function extractCheckpointScope(body: string, cp: string): { inSlice: string | n
   const section = extractLevel2SectionVisible(body, "Verification Checkpoints");
   if (section === null) return { inSlice: null, deferred: null };
   const target = normalizeCp(cp);
-  const pattern = /^\s*[-*+]\s+(CP\d+)\s*:\s*(\S.*)$/i;
-  for (const line of section) {
-    const match = pattern.exec(line);
-    if (match === null || match[1]!.toUpperCase() !== target) continue;
-    const rest = match[2]!.trim();
-    const inSliceMatch = /(?:^|;)\s*in[_-]?slice\s*=\s*([^;]*)/i.exec(rest);
-    const deferredMatch = /(?:^|;)\s*deferred\s*=\s*([^;]*)/i.exec(rest);
-    const inSlice = inSliceMatch?.[1]?.trim() || rest;
-    const deferred = deferredMatch?.[1]?.trim() || null;
-    return { inSlice, deferred };
-  }
-  return { inSlice: null, deferred: null };
+  const declaration = parseCheckpointSection(section).find((entry) => normalizeCp(entry.id) === target);
+  if (declaration === undefined) return { inSlice: null, deferred: null };
+  return { inSlice: declaration.inSlice, deferred: declaration.deferred };
 }
 
 function parseAsyncConfig(
@@ -1563,15 +1707,20 @@ function checkObservationTextRules(
       { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: "diff --git " },
     );
   }
-  if (packetGuards) {
-    for (const marker of HARD_PRIOR_VERDICT_TEXT_MARKERS) {
-      if (marker.pattern.test(content)) {
-        throw new VerificationError(
-          "verify.packet-contaminated",
-          `Observation content is contaminated with a prior verdict/score marker ("${marker.label}"). ${recovery}`,
-          { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: marker.label, recovery_authoritative: true },
-        );
-      }
+  if (content.includes("@@ -")) {
+    throw new VerificationError(
+      "verify.packet-contaminated",
+      `Observation content is contaminated with a diff hunk marker ("@@ -"). ${recovery}`,
+      { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: "@@ -", recovery_authoritative: true },
+    );
+  }
+  for (const marker of HARD_PRIOR_VERDICT_TEXT_MARKERS) {
+    if (marker.pattern.test(content)) {
+      throw new VerificationError(
+        "verify.packet-contaminated",
+        `Observation content is contaminated with a prior verdict/score marker ("${marker.label}"). ${recovery}`,
+        { field, ...(resolvedPath === null ? {} : { path: resolvedPath, real_path: realPath }), matched_marker: marker.label, recovery_authoritative: true },
+      );
     }
   }
   for (const marker of SOFT_CONTAMINATED_TEXT_MARKERS) {
@@ -1579,12 +1728,45 @@ function checkObservationTextRules(
       warnings.push(`Observation content contains borderline marker "${marker.label}"; double-check blind-packet cleanliness.`);
     }
   }
-  if (!packetGuards && content.includes("QC Verdict:")) {
-    warnings.push('Observation content contains borderline marker "QC Verdict:"; double-check blind-packet cleanliness.');
-  }
   if (packetGuards && !TEST_OUTPUT_EVIDENCE_PATTERNS.some((pattern) => pattern.test(content))) {
     warnings.push(MISSING_TEST_OUTPUT_WARNING);
   }
+}
+
+const CANONICAL_PACKET_METADATA_MARKERS = [
+  "\n- run_id: ",
+  "\n- plan_id: ",
+  "\n- cp: ",
+  "\n- attempt_id: ",
+  "\n- verification_cadence: ",
+  "\n## Goal Contract",
+  "\n## Live Feature Invariants (Preserve Over Mock Data)",
+  "\n## Observations",
+] as const;
+
+function hasCanonicalPacketProvenance(content: string): boolean {
+  const firstLine = content.split(/\r?\n/, 1)[0] ?? "";
+  if (!/^# Verification Packet: .+ \([^)]+\)$/.test(firstLine)) return false;
+  return CANONICAL_PACKET_METADATA_MARKERS.every((marker) => content.includes(marker));
+}
+
+type PacketHeaderMetadata = {
+  runId: string | null;
+  planId: string | null;
+  cp: string | null;
+  goalContractRevision: string | null;
+  prototypeRevision: string | null;
+};
+
+function parsePacketHeaderMetadata(content: string): PacketHeaderMetadata {
+  const header = content.split(/\r?\n##\s+/, 1)[0] ?? "";
+  return {
+    runId: parseHeaderField(header, "run_id"),
+    planId: parseHeaderField(header, "plan_id"),
+    cp: parseHeaderField(header, "cp"),
+    goalContractRevision: parseHeaderField(header, "goal_contract_revision"),
+    prototypeRevision: parseHeaderField(header, "prototype_revision"),
+  };
 }
 
 function inspectObservationFile(
@@ -1644,6 +1826,8 @@ function formatMemoFile(
     `attempt_id: ${memo.attempt_id}`,
     `verdict: ${memo.verdict}`,
     `disposition: ${memo.disposition ?? "pending"}`,
+    `goal_contract_revision: ${memo.goal_contract_revision ?? manifest.goal_contract_revision}`,
+    `prototype_revision: ${memo.prototype_revision ?? manifest.prototype_revision}`,
     "---",
     "",
     `# ${title}`,
@@ -1671,8 +1855,8 @@ function formatMemoFile(
     isZh ? "\u4F7F\u7528\u4EE5\u4E0B\u547D\u4EE4\u5904\u7F6E\u6B64\u5907\u5FD8\u5F55\uFF1A" : "Resolve this memo using:",
     "",
     isZh
-      ? `- \`mstar verify resolve-memo --run <run-id>${planHint} --memo <memo-id> --disposition fixed-and-reverified\`\uFF08\u81EA\u52A8\u7ED1\u5B9A\u5931\u8D25\u540E\u540C\u4E00\u68C0\u67E5\u70B9\u7684\u6700\u65B0 on-track \u5C1D\u8BD5\uFF0C\u6216\u663E\u5F0F\u4F20\u5165 \`--recovery-attempt <attempt-id>\` / \`--reason <text>\`\uFF09`
-      : `- \`mstar verify resolve-memo --run <run-id>${planHint} --memo <memo-id> --disposition fixed-and-reverified\` (auto-binds latest post-failure on-track attempt, or pass \`--recovery-attempt <attempt-id>\` / \`--reason <text>\`)`,
+      ? `- \`mstar verify resolve-memo --run <run-id>${planHint} --memo <memo-id> --disposition fixed-and-reverified\`\uFF08\u81EA\u52A8\u7ED1\u5B9A\u5931\u8D25\u540E\u540C\u4E00\u68C0\u67E5\u70B9\u7684\u6700\u65B0 on-track \u5C1D\u8BD5\uFF0C\u6216\u663E\u5F0F\u4F20\u5165 \`--recovery-attempt <attempt-id>\`\uFF09`
+      : `- \`mstar verify resolve-memo --run <run-id>${planHint} --memo <memo-id> --disposition fixed-and-reverified\` (auto-binds latest post-failure on-track attempt, or pass \`--recovery-attempt <attempt-id>\`)`,
     `- \`mstar verify resolve-memo --run <run-id>${planHint} --memo <memo-id> --disposition plan-reopened --reason <reopen-record>\``,
     `- \`mstar verify resolve-memo --run <run-id>${planHint} --memo <memo-id> --disposition owner-waived --reason <owner-rationale>\``,
     "",
@@ -1885,6 +2069,8 @@ function loadDiskMemoById(steeringDir: string, memoId: string): VerificationMemo
       recovery_cp_sha: recoveryCpSha === "N/A" ? null : recoveryCpSha,
       recovery_attempt_id: recoveryAttemptId === "N/A" ? null : recoveryAttemptId,
       recovery_note: recoveryNote === "N/A" ? null : recoveryNote,
+      goal_contract_revision: parseHeaderField(header, "goal_contract_revision"),
+      prototype_revision: parseHeaderField(header, "prototype_revision"),
       created_at: parseHeaderField(header, "created_at") ?? new Date().toISOString(),
       resolved_at: resolvedAt === "N/A" ? null : resolvedAt,
     };
@@ -1921,6 +2107,40 @@ function scanOpenMemos(steeringDir: string, manifestMemos: readonly Verification
       } catch {
       }
     }
+  }
+  return [...openIds].sort();
+}
+
+function openMemoIdsFromManifest(manifestPath: string): string[] {
+  try {
+    const parsed = JSON.parse(readFileSync(manifestPath, "utf8")) as { memos?: unknown };
+    if (!Array.isArray(parsed.memos)) return [];
+    const ids: string[] = [];
+    for (const entry of parsed.memos) {
+      if (entry === null || typeof entry !== "object") continue;
+      const memo = entry as Record<string, unknown>;
+      if (memo.status === "open" && typeof memo.memo_id === "string" && memo.memo_id.trim() !== "") ids.push(memo.memo_id);
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+/** Open Steering Memo ids across run-level and plan-level evidence dirs (manifests and steering/*.md). */
+export function scanRunOpenSteeringMemos(harnessRoot: string, runId: string): string[] {
+  const evidenceRoot = join(resolve(harnessRoot), "evidence", runId);
+  const memoDirs = [evidenceRoot];
+  try {
+    for (const entry of readdirSync(evidenceRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || entry.name === "steering" || entry.name === "packets") continue;
+      memoDirs.push(join(evidenceRoot, entry.name));
+    }
+  } catch {}
+  const openIds = new Set<string>();
+  for (const dir of memoDirs) {
+    for (const id of openMemoIdsFromManifest(join(dir, "manifest.json"))) openIds.add(id);
+    for (const id of scanOpenMemos(join(dir, "steering"), [])) openIds.add(id);
   }
   return [...openIds].sort();
 }
@@ -2009,20 +2229,32 @@ function missingCheckpointsFor(
   planBody: string | null,
 ): string[] {
   if (cadence === "ad-hoc") return [];
-  const attempts = manifest?.attempts ?? [];
+  const currentGoalRevision = manifest?.goal_contract_revision;
+  const currentPrototypeRevision = manifest?.prototype_revision;
+  // see skills/mstar-phase-gates/references/verification.md - missing revision stamps fail closed; historical attempts remain readable in attempts[].
+  const attempts = (manifest?.attempts ?? []).filter(
+    (attempt) =>
+      attempt.goal_contract_revision === currentGoalRevision &&
+      attempt.prototype_revision === currentPrototypeRevision,
+  );
   const memos = manifest?.memos ?? [];
   const waivedWhole = (cpNormalized: string | null): boolean =>
     memos.some(
       (m) =>
         m.status === "resolved" &&
-        (m.disposition === "plan-reopened" || m.disposition === "owner-waived") &&
+        m.disposition === "owner-waived" &&
+        m.goal_contract_revision === currentGoalRevision &&
+        m.prototype_revision === currentPrototypeRevision &&
         (cpNormalized === null || normalizeCp(m.cp) === cpNormalized),
     );
 
   if (cadence === "async-sidecar") {
-    const hasPairedPass = attempts.some(
-      (a) => a.verdict === "on-track" && a.base_observation_path !== null && a.cp_observation_path !== null,
-    );
+    const latest = attempts[attempts.length - 1];
+    const hasPairedPass =
+      latest !== undefined &&
+      latest.verdict === "on-track" &&
+      latest.base_observation_path !== null &&
+      latest.cp_observation_path !== null;
     if (hasPairedPass || waivedWhole(null)) return [];
     return ["sidecar"];
   }
@@ -2038,7 +2270,9 @@ function missingCheckpointsFor(
   const missing: string[] = [];
   for (const cp of declared) {
     const target = normalizeCp(cp);
-    const hasPass = attempts.some((a) => normalizeCp(a.cp) === target && a.verdict === "on-track");
+    const cpAttempts = attempts.filter((a) => normalizeCp(a.cp) === target);
+    const latest = cpAttempts[cpAttempts.length - 1];
+    const hasPass = latest !== undefined && latest.verdict === "on-track";
     if (!hasPass && !waivedWhole(target)) {
       missing.push(cp);
     }
@@ -2066,6 +2300,7 @@ function preparePlanManifestState(args: {
   manifestPath: string;
   planFilePath: string;
   prototypeRevision?: string;
+  existingPrototypeRevision?: string;
   baseShaOverride?: string;
   cwd?: string;
   warnings: string[];
@@ -2073,12 +2308,26 @@ function preparePlanManifestState(args: {
   const { frontmatter, body, resolvedPath } = parsePlanDocument(args.planFilePath);
   const { cadence: rawCadence, surface, goalContractRevision, prototypeRevision: planPrototypeRevision } =
     extractCadenceAndSurface(frontmatter);
+  const existingAdvance =
+    args.existingPrototypeRevision === undefined
+      ? "unknown"
+      : args.prototypeRevision === args.existingPrototypeRevision
+        ? "same"
+        : revisionAdvanceState(args.existingPrototypeRevision, args.prototypeRevision ?? "");
+  const explicitForwardFromManifest =
+    args.prototypeRevision !== undefined &&
+    args.existingPrototypeRevision !== undefined &&
+    isPinnedPrototypeRevision(planPrototypeRevision) &&
+    (existingAdvance === "forward" || existingAdvance === "same") &&
+    (revisionAdvanceState(planPrototypeRevision, args.prototypeRevision) === "forward" ||
+      planPrototypeRevision === args.prototypeRevision);
   assertPrototypeRevisionMatches(
     args.runId,
     args.manifestPath,
     "plan_prototype_revision",
     planPrototypeRevision,
     args.prototypeRevision,
+    { allowForwardUpdate: explicitForwardFromManifest },
   );
 
   const cadence = resolvePlanCadence(rawCadence);
@@ -2219,13 +2468,17 @@ export function initVerification(input: InitVerificationInput): InitVerification
             },
           );
         }
+        const adHocForwardAdvance =
+          prototypeRevision !== undefined &&
+          (!isPinnedPrototypeRevision(existing.prototype_revision) ||
+            revisionAdvanceState(existing.prototype_revision, prototypeRevision) === "forward");
         assertPrototypeRevisionMatches(
           input.runId,
           paths.manifestPath,
           "existing_prototype_revision",
           existing.prototype_revision,
           prototypeRevision,
-          { allowExistingUpdate: true },
+          { allowExistingUpdate: adHocForwardAdvance },
         );
         const nextPrototypeRevision =
           prototypeRevision !== undefined
@@ -2289,11 +2542,13 @@ export function initVerification(input: InitVerificationInput): InitVerification
   }
 
   const warnings: string[] = [];
+  const existingManifestSnapshot = existsSync(paths.manifestPath) ? readManifest(paths) : null;
   const planState = preparePlanManifestState({
     runId: input.runId,
     manifestPath: paths.manifestPath,
     planFilePath: candidatePlanPath,
     prototypeRevision,
+    ...(existingManifestSnapshot === null ? {} : { existingPrototypeRevision: existingManifestSnapshot.prototype_revision }),
     baseShaOverride: input.baseSha,
     cwd: input.cwd,
     warnings,
@@ -2334,18 +2589,39 @@ export function initVerification(input: InitVerificationInput): InitVerification
         planSurface,
         requested: requestedSurface,
       });
+      const planDrivenPrototypeAdvance =
+        prototypeRevision !== undefined &&
+        planPrototypeRevision !== "N/A" &&
+        prototypeRevision === planPrototypeRevision &&
+        revisionAdvanceState(existing.prototype_revision, prototypeRevision) === "forward";
+      const planPinnedExplicitPrototypeAdvance =
+        prototypeRevision !== undefined &&
+        isPinnedPrototypeRevision(planPrototypeRevision) &&
+        revisionAdvanceState(existing.prototype_revision, prototypeRevision) === "forward" &&
+        (revisionAdvanceState(planPrototypeRevision, prototypeRevision) === "forward" ||
+          planPrototypeRevision === prototypeRevision);
       assertPrototypeRevisionMatches(
         input.runId,
         paths.manifestPath,
         "existing_prototype_revision",
         existing.prototype_revision,
         prototypeRevision,
+        { allowExistingUpdate: planDrivenPrototypeAdvance || planPinnedExplicitPrototypeAdvance },
+      );
+      const requestedGoalRevision = goalContractRevision !== "N/A" ? goalContractRevision : existing.goal_contract_revision;
+      assertGoalContractRevisionAdvance(
+        input.runId,
+        paths.manifestPath,
+        safePlanId,
+        existing.goal_contract_revision,
+        requestedGoalRevision,
       );
       const nextPrototypeRevision =
-        planPrototypeRevision !== "N/A"
-          ? planPrototypeRevision
-          : prototypeRevision !== undefined
-            ? prototypeRevision
+        prototypeRevision !== undefined
+          ? prototypeRevision
+          : planPrototypeRevision !== "N/A" &&
+              revisionAdvanceState(existing.prototype_revision, planPrototypeRevision) !== "backward"
+            ? planPrototypeRevision
             : isPinnedPrototypeRevision(existing.prototype_revision)
               ? existing.prototype_revision
               : (prototypeFile ?? existing.prototype_file) !== null
@@ -2356,7 +2632,7 @@ export function initVerification(input: InitVerificationInput): InitVerification
         ...existing,
         plan_path: resolvedPath,
         verification_surface: effectiveSurface,
-        goal_contract_revision: goalContractRevision,
+        goal_contract_revision: requestedGoalRevision,
         prototype_revision: nextPrototypeRevision,
         prototype_file: prototypeFile ?? existing.prototype_file,
         fixture_file: fixtureFile ?? existing.fixture_file,
@@ -2480,15 +2756,15 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     const baseObs = inspectObservationFile(input.baseObservationPath!, "baseObservationPath", sddCtx, true);
     const cpObs = inspectObservationFile(input.cpObservationPath!, "cpObservationPath", sddCtx, true);
     warnings.push(...baseObs.warnings, ...cpObs.warnings);
-    observations.push({ heading: "### Base Observation Bundle", content: baseObs.content });
-    observations.push({ heading: "### CP Observation Bundle", content: cpObs.content });
+    observations.push({ heading: "### Base Observation Bundle", content: redactVerificationSecrets(baseObs.content) });
+    observations.push({ heading: "### CP Observation Bundle", content: redactVerificationSecrets(cpObs.content) });
   } else if (hasObsFile) {
     const obs = inspectObservationFile(input.observationPath!, "observationPath", sddCtx, true);
     warnings.push(...obs.warnings);
-    observations.push({ heading: "### Producer Observation", content: obs.content });
+    observations.push({ heading: "### Producer Observation", content: redactVerificationSecrets(obs.content) });
   } else if (hasObsText) {
     checkObservationTextRules(input.observationText!, "observationText", null, null, warnings, true);
-    observations.push({ heading: "### Producer Observation", content: input.observationText! });
+    observations.push({ heading: "### Producer Observation", content: redactVerificationSecrets(input.observationText!) });
   } else {
     throw new VerificationError(
       "verify.invalid-input",
@@ -2632,7 +2908,8 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     let goalContractBody = manifest.goal_contract?.trim() ?? "";
     if (manifest.plan_path.trim() !== "") {
       const parsed = parsePlanDocument(manifest.plan_path);
-      planPrototypeRevision = extractCadenceAndSurface(parsed.frontmatter).prototypeRevision;
+      const planMeta = extractCadenceAndSurface(parsed.frontmatter);
+      planPrototypeRevision = planMeta.prototypeRevision;
       assertPrototypeRevisionMatches(
         input.runId,
         paths.manifestPath,
@@ -2640,10 +2917,41 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         planPrototypeRevision,
         prototypeRevision,
       );
+      const planGoalRevision = planMeta.goalContractRevision;
+      if (planGoalRevision !== "N/A" && planGoalRevision !== manifest.goal_contract_revision) {
+        const planFlag = manifest.plan_id !== "ad-hoc" ? manifest.plan_id : (input.planId ?? manifest.plan_id);
+        const recovery = `mstar verify init --run ${input.runId} --plan ${planFlag}`;
+        throw new VerificationError(
+          "verify.manifest-conflict",
+          `Plan goal_contract_revision is ${planGoalRevision} but the verification manifest still records ${manifest.goal_contract_revision}; packets would mix plan content with a stale revision header. Rerun ${recovery} to advance the manifest before building the packet.`,
+          {
+            manifest_path: paths.manifestPath,
+            manifest_goal_contract_revision: manifest.goal_contract_revision,
+            plan_goal_contract_revision: planGoalRevision,
+            recovery,
+          },
+        );
+      }
       planBody = parsed.body;
       const goalContractLines = extractLevel2SectionRaw(planBody, "Goal Contract");
       goalContractBody =
         goalContractLines === null ? "" : stripHtmlComments(goalContractLines.join("\n")).trim();
+    }
+    if (
+      prototypeRevision !== undefined &&
+      revisionAdvanceState(manifest.prototype_revision, prototypeRevision) === "backward"
+    ) {
+      const recovery = `mstar verify status --run ${input.runId}`;
+      throw new VerificationError(
+        "verify.manifest-conflict",
+        `Prototype revision regression refused: manifest records ${manifest.prototype_revision} but --prototype-revision requested ${prototypeRevision}. Restore the recorded revision or advance it forward, then rerun; inspect the manifest with ${recovery}.`,
+        {
+          manifest_path: paths.manifestPath,
+          existing_prototype_revision: manifest.prototype_revision,
+          requested_prototype_revision: prototypeRevision,
+          recovery,
+        },
+      );
     }
     const protoUpdate = resolvePrototypeUpdate({
       manifest,
@@ -2736,7 +3044,8 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
           },
         );
       }
-      const waiverPhrase = detectPrototypeWaiverPhrase(inSliceClaims);
+      const waiverPhrase =
+        detectPrototypeWaiverPhrase(inSliceClaims) ?? detectPrototypeWaiverPhrase(deferredExclusions);
       if (effectivePrototypeFile !== null && waiverPhrase !== null) {
         const decisionFiles = [
           ...(ownerDecisionFile === null ? [] : [ownerDecisionFile]),
@@ -2759,10 +3068,10 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
           activeOwnerReceiptMatches(ownerWaiverReceipt!, receipts, effectivePrototypeRevision, bundleCandidates);
         if (!attested) {
           const recovery =
-            "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then pass --owner-waiver-receipt <OD-NNN|dec-...> (optionally with --owner-decision-file <abs-path>), or remove the waiver claim from --in-slice.";
+            "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then pass --owner-waiver-receipt <OD-NNN|dec-...> (optionally with --owner-decision-file <abs-path>), or remove the waiver claim from --in-slice / --deferred.";
           throw new VerificationError(
             "verify.prototype-waiver-unattested",
-            `In-slice claims contain prototype waiver intent ("${waiverPhrase}") without an active Owner decision receipt. ${recovery}`,
+            `Packet claims or deferred exclusions contain prototype waiver intent ("${waiverPhrase}") without an active Owner decision receipt. ${recovery}`,
             {
               verification_surface: "visual",
               matched_phrase: waiverPhrase,
@@ -2964,6 +3273,8 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
   }
   const trimmedPacketPath = input.packetPath?.trim() ?? "";
   let packetPath: string | null = null;
+  let packetMeta: PacketHeaderMetadata | null = null;
+  const packetRecovery = `Regenerate the blind packet with mstar verify packet --run ${input.runId} --cp ${cp} --observation <abs-path> (or --observation-text <text>), then retry mstar verify record --run ${input.runId} --cp ${cp} --verdict ${input.verdict} --packet <packet-path>.`;
   if (trimmedPacketPath !== "") {
     packetPath = assertPathInsideDir(
       resolve(trimmedPacketPath),
@@ -2973,6 +3284,34 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       "packets_dir",
     );
     ensureReadableFile(packetPath, "packetPath");
+    const inspectedPacket = inspectObservationFile(packetPath, "packetPath", sddCtx, true);
+    if (!hasCanonicalPacketProvenance(inspectedPacket.content)) {
+      throw new VerificationError(
+        "verify.packet-contaminated",
+        `Packet is missing canonical mstar verify packet provenance (header or metadata markers); hand-authored packets are refused. ${packetRecovery}`,
+        { field: "packetPath", path: packetPath, recovery: packetRecovery },
+      );
+    }
+    packetMeta = parsePacketHeaderMetadata(inspectedPacket.content);
+    const requestedPlanId = input.planId?.trim() ?? "";
+    const packetTargetMatches =
+      packetMeta.runId !== null &&
+      packetMeta.runId === input.runId &&
+      packetMeta.cp !== null &&
+      normalizeCp(packetMeta.cp) === normalizeCp(cp) &&
+      (requestedPlanId === "" || packetMeta.planId === null || packetMeta.planId === requestedPlanId);
+    if (!packetTargetMatches) {
+      const message =
+        `Packet header metadata does not match this record target (packet run_id=${packetMeta.runId ?? "missing"}, cp=${packetMeta.cp ?? "missing"}, plan_id=${packetMeta.planId ?? "missing"}; target run_id=${input.runId}, cp=${cp}${requestedPlanId === "" ? "" : `, plan_id=${requestedPlanId}`}). Packets are bound to one run, checkpoint, and plan and cannot be replayed across targets. ${packetRecovery}`;
+      throw new VerificationError("verify.packet-contaminated", message, {
+        field: "packetPath",
+        path: packetPath,
+        packet_run_id: packetMeta.runId,
+        packet_cp: packetMeta.cp,
+        packet_plan_id: packetMeta.planId,
+        recovery: packetRecovery,
+      });
+    }
   }
   const obsWarnings: string[] = [];
   const trimmedBaseObs = input.baseObservationPath?.trim() ?? "";
@@ -2997,13 +3336,29 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
     let manifest: VerificationManifest;
     if (manifestExisted) {
       manifest = readManifest(paths);
+      if (
+        prototypeRevision !== undefined &&
+        revisionAdvanceState(manifest.prototype_revision, prototypeRevision) === "backward"
+      ) {
+        const recovery = `mstar verify status --run ${input.runId}`;
+        throw new VerificationError(
+          "verify.manifest-conflict",
+          `Prototype revision regression refused: manifest records ${manifest.prototype_revision} but --prototype-revision requested ${prototypeRevision}. Restore the recorded revision or advance it forward, then rerun; inspect the manifest with ${recovery}.`,
+          {
+            manifest_path: paths.manifestPath,
+            existing_prototype_revision: manifest.prototype_revision,
+            requested_prototype_revision: prototypeRevision,
+            recovery,
+          },
+        );
+      }
       assertPrototypeRevisionMatches(
         input.runId,
         paths.manifestPath,
         "existing_prototype_revision",
         manifest.prototype_revision,
         prototypeRevision,
-        { allowExistingUpdate: manifest.plan_path.trim() === "" },
+        { allowExistingUpdate: manifest.plan_path.trim() === "" && trimmedPacketPath === "" },
       );
       if (
         (prototypeRevision !== undefined || prototypeFile !== undefined) &&
@@ -3064,6 +3419,18 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         warnings.push("Auto-initialized ad-hoc verification workspace.");
       }
     }
+    const requiresPacketSurface =
+      manifest.verification_surface === "visual" || manifest.verification_surface === "behavioral";
+    if (input.verdict === "on-track" && packetPath === null && requiresPacketSurface && input.viaJourney !== true) {
+      const planFlag = manifest.plan_id !== "ad-hoc" ? ` --plan ${manifest.plan_id}` : "";
+      const recovery = `Build a canonical blind packet with mstar verify packet --run ${input.runId}${planFlag} --cp ${cp} --observation <abs-path> (or --observation-text <text>), then retry mstar verify record --run ${input.runId}${planFlag} --cp ${cp} --verdict on-track --packet <packet-path>.`;
+      throw new VerificationError(
+        "verify.packet-contaminated",
+        `on-track verdict on ${manifest.verification_surface} surface requires --packet from mstar verify packet. ${recovery}`,
+        { field: "packetPath", verification_surface: manifest.verification_surface, recovery },
+      );
+    }
+
     const attemptId =
       input.attemptId !== undefined
         ? safeComponent(input.attemptId, "attemptId")
@@ -3090,6 +3457,45 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       }
     }
 
+    const preUpdatePrototypeRevision = manifest.prototype_revision;
+    if (packetMeta !== null) {
+      const goalRevisionMismatch = packetMeta.goalContractRevision !== manifest.goal_contract_revision;
+      const prototypeRevisionMismatch = packetMeta.prototypeRevision !== preUpdatePrototypeRevision;
+      if (goalRevisionMismatch || prototypeRevisionMismatch) {
+        const message =
+          `Packet revision header does not match the current verification manifest (packet goal_contract_revision=${packetMeta.goalContractRevision ?? "missing"}, prototype_revision=${packetMeta.prototypeRevision ?? "missing"}; manifest goal_contract_revision=${manifest.goal_contract_revision}, prototype_revision=${preUpdatePrototypeRevision}). Regenerate the packet at the current revisions. ${packetRecovery}`;
+        throw new VerificationError("verify.packet-contaminated", message, {
+          field: "packetPath",
+          path: packetPath,
+          packet_goal_contract_revision: packetMeta.goalContractRevision,
+          packet_prototype_revision: packetMeta.prototypeRevision,
+          manifest_goal_contract_revision: manifest.goal_contract_revision,
+          manifest_prototype_revision: preUpdatePrototypeRevision,
+          recovery: packetRecovery,
+        });
+      }
+    }
+    if (manifestExisted) {
+      const protoUpdate = resolvePrototypeUpdate({
+        manifest,
+        prototypeRevision,
+        prototypeFile,
+        planPrototypeRevision,
+      });
+      if (protoUpdate.changed) {
+        manifest.prototype_revision = protoUpdate.prototypeRevision;
+        manifest.prototype_file = protoUpdate.prototypeFile;
+      }
+      const nextBase = resolveBaseState(manifest, validatedBase, isPaired);
+      if (nextBase.changed) {
+        manifest.base_status = nextBase.base_status;
+        manifest.base_reason = nextBase.base_reason;
+      }
+      if (fixtureFile !== undefined) {
+        manifest.fixture_file = fixtureFile;
+      }
+    }
+
     const now = new Date().toISOString();
     const attempt: VerificationAttempt = {
       attempt_id: attemptId,
@@ -3105,6 +3511,8 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       gap: input.gap?.trim() || null,
       reusable_l4_scope: input.scope?.trim() || (input.verdict === "on-track" ? cp : null),
       ability_to_fail: input.abilityToFail?.trim() || null,
+      goal_contract_revision: manifest.goal_contract_revision,
+      prototype_revision: manifest.prototype_revision,
       recorded_at: now,
     };
     manifest.attempts.push(attempt);
@@ -3142,6 +3550,8 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         recovery_cp_sha: null,
         recovery_attempt_id: null,
         recovery_note: null,
+        goal_contract_revision: manifest.goal_contract_revision,
+        prototype_revision: manifest.prototype_revision,
         created_at: now,
         resolved_at: null,
       };
@@ -3151,27 +3561,6 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       );
       manifest.memos.push(memo);
       message = formatChannelMessage(manifest, memo, attempt, lang);
-    }
-
-    if (manifestExisted) {
-      const protoUpdate = resolvePrototypeUpdate({
-        manifest,
-        prototypeRevision,
-        prototypeFile,
-        planPrototypeRevision,
-      });
-      if (protoUpdate.changed) {
-        manifest.prototype_revision = protoUpdate.prototypeRevision;
-        manifest.prototype_file = protoUpdate.prototypeFile;
-      }
-      const nextBase = resolveBaseState(manifest, validatedBase, isPaired);
-      if (nextBase.changed) {
-        manifest.base_status = nextBase.base_status;
-        manifest.base_reason = nextBase.base_reason;
-      }
-      if (fixtureFile !== undefined) {
-        manifest.fixture_file = fixtureFile;
-      }
     }
 
     manifest.updated_at = now;
@@ -3197,21 +3586,46 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
   });
 }
 
+function findMemoFailingAttemptIndex(manifest: VerificationManifest, memo: VerificationMemo): number {
+  if (memo.attempt_id === "") return -1;
+  const index = manifest.attempts.findIndex((a) => a.attempt_id === memo.attempt_id);
+  if (index === -1) return -1;
+  const anchor = manifest.attempts[index]!;
+  if (anchor.verdict === "on-track") return -1;
+  if (memo.cp !== "unspecified" && normalizeCp(anchor.cp) !== normalizeCp(memo.cp)) return -1;
+  return index;
+}
+
 function findLatestPostFailureRecovery(
   manifest: VerificationManifest,
   memo: VerificationMemo,
 ): VerificationAttempt | null {
-  const failingIndex = memo.attempt_id !== ""
-    ? manifest.attempts.findIndex((a) => a.attempt_id === memo.attempt_id)
-    : -1;
-  for (let i = manifest.attempts.length - 1; i > failingIndex; i -= 1) {
+  const memoCp = memo.cp !== "unspecified" ? normalizeCp(memo.cp) : null;
+  const failingIndex = findMemoFailingAttemptIndex(manifest, memo);
+  if (failingIndex === -1) return null;
+  let latestIndex = -1;
+  for (let i = manifest.attempts.length - 1; i >= 0; i -= 1) {
     const candidate = manifest.attempts[i]!;
-    if (candidate.verdict !== "on-track") continue;
-    if (memo.cp !== "unspecified" && normalizeCp(candidate.cp) !== normalizeCp(memo.cp)) continue;
-    if (candidate.cp_sha.trim() === "") continue;
-    return candidate;
+    if (memoCp !== null && normalizeCp(candidate.cp) !== memoCp) continue;
+    latestIndex = i;
+    break;
   }
-  return null;
+  if (latestIndex <= failingIndex) return null;
+  const latest = manifest.attempts[latestIndex]!;
+  if (latest.verdict !== "on-track") return null;
+  if (latest.cp_sha.trim() === "") return null;
+  return latest;
+}
+
+function recoveryRecordCommand(args: {
+  runId: string;
+  planId?: string;
+  cp: string;
+  includeObservationFlags: boolean;
+}): string {
+  const planFlag = args.planId !== undefined && args.planId !== "" && args.planId !== args.runId ? ` --plan ${args.planId}` : "";
+  const observationFlags = args.includeObservationFlags ? " --base-observation <abs-path> --cp-observation <abs-path>" : "";
+  return `mstar verify record --run ${args.runId}${planFlag} --cp ${args.cp} --verdict on-track${observationFlags}`;
 }
 
 /** Resolve an open Steering Memo while keeping the original failing attempt immutable. */
@@ -3226,6 +3640,14 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
       { disposition: input.disposition },
     );
   }
+  const requestedOwnerWaiverReceipt = input.ownerWaiverReceipt?.trim() || null;
+  if (input.ownerWaiverReceipt !== undefined && requestedOwnerWaiverReceipt === null) {
+    throw new VerificationError("verify.invalid-input", "ownerWaiverReceipt must be a non-empty receipt id.", {
+      field: "ownerWaiverReceipt",
+    });
+  }
+  const ownerDecisionFile = input.ownerDecisionFile?.trim() ? resolve(input.ownerDecisionFile.trim()) : null;
+  if (ownerDecisionFile !== null) ensureReadableFile(ownerDecisionFile, "ownerDecisionFile");
 
   return withManifestLock(paths, () => {
     const requestedRecoveryAttemptId = input.recoveryAttemptId?.trim() || null;
@@ -3274,21 +3696,37 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
       }
 
       if (input.disposition === "fixed-and-reverified") {
-        if (requestedRecoveryAttemptId !== null) {
-          throw new VerificationError(
-            "verify.recovery-invalid",
-            "fixed-and-reverified with --recovery-attempt requires a verification manifest. Initialize verification with mstar verify init --run <run-id> --plan <plan-id> and record an on-track attempt, or omit --recovery-attempt and pass --reason <text>.",
-            { memo_id: memo.memo_id, disposition: input.disposition },
-          );
-        }
-        if (requestedReason === null) {
-          throw new VerificationError(
-            "verify.recovery-invalid",
-            "fixed-and-reverified requires either a post-failure on-track attempt in the manifest or a non-empty --reason <text>.",
-            { memo_id: memo.memo_id, disposition: input.disposition },
-          );
-        }
-        warnings.push("No verification manifest found; resolved disk-only memo as fixed-and-reverified using supplied --reason.");
+        const recoveryCommand = recoveryRecordCommand({
+          runId: input.runId,
+          ...(input.planId === undefined ? {} : { planId: input.planId }),
+          cp: memo.cp !== "unspecified" && memo.cp.trim() !== "" ? memo.cp : "<CPk>",
+          includeObservationFlags: false,
+        });
+        throw new VerificationError(
+          "verify.recovery-invalid",
+          `fixed-and-reverified requires a post-failure on-track attempt for the same CP from a verification manifest; no manifest exists for run ${input.runId}. Record one with \`${recoveryCommand}\`, then retry mstar verify resolve-memo --run ${input.runId} --memo ${memo.memo_id} --disposition fixed-and-reverified.`,
+          {
+            run_id: input.runId,
+            memo_id: memo.memo_id,
+            disposition: input.disposition,
+            ...(input.planId === undefined ? {} : { plan_id: input.planId }),
+            recovery: recoveryCommand,
+          },
+        );
+      }
+      if (input.disposition === "owner-waived") {
+        assertOwnerWaivedAttested({
+          harnessRoot: input.harnessRoot,
+          runId: input.runId,
+          ...(input.planId === undefined ? {} : { planId: input.planId }),
+          memoId: memo.memo_id,
+          reason: requestedReason,
+          ownerWaiverReceipt: requestedOwnerWaiverReceipt,
+          ownerDecisionFile,
+          prototypeRevision: null,
+          goalContractRevision: null,
+          bundleIds: [input.planId, input.runId],
+        });
       } else if (requestedReason === null) {
         warnings.push(`No --reason supplied for ${input.disposition}; recorded default note.`);
       }
@@ -3360,68 +3798,117 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
     let recoveryNote: string | null = requestedReason;
 
     if (input.disposition === "fixed-and-reverified") {
+      const recoveryPlanIdRaw = (input.planId ?? manifest.plan_id).trim();
+      const recoveryPlanId =
+        recoveryPlanIdRaw !== "" && recoveryPlanIdRaw !== "ad-hoc" && recoveryPlanIdRaw !== input.runId
+          ? recoveryPlanIdRaw
+          : undefined;
+      const recoveryCommand = recoveryRecordCommand({
+        runId: input.runId,
+        ...(recoveryPlanId === undefined ? {} : { planId: recoveryPlanId }),
+        cp: memo.cp !== "unspecified" && memo.cp.trim() !== "" ? memo.cp : "<CPk>",
+        includeObservationFlags: manifest.verification_cadence === "async-sidecar" || memo.cp === "sidecar",
+      });
+      const recoveryDetails = {
+        run_id: input.runId,
+        memo_id: memo.memo_id,
+        ...(recoveryPlanId === undefined ? {} : { plan_id: recoveryPlanId }),
+        cp: memo.cp,
+        disposition: input.disposition,
+        recovery: recoveryCommand,
+      };
       if (requestedRecoveryAttemptId !== null) {
         const recoveryIndex = manifest.attempts.findIndex((a) => a.attempt_id === requestedRecoveryAttemptId);
         const recovery = recoveryIndex === -1 ? undefined : manifest.attempts[recoveryIndex];
         if (recovery === undefined) {
           throw new VerificationError(
             "verify.recovery-invalid",
-            "Recovery attempt does not exist in verification manifest.",
-            { memo_id: memo.memo_id, recovery_attempt_id: requestedRecoveryAttemptId },
+            `Recovery attempt does not exist in verification manifest. Record one with \`${recoveryCommand}\`, then retry.`,
+            { ...recoveryDetails, recovery_attempt_id: requestedRecoveryAttemptId },
           );
         }
         if (recovery.verdict !== "on-track") {
           throw new VerificationError(
             "verify.recovery-invalid",
-            "Recovery attempt must have verdict on-track.",
-            { memo_id: memo.memo_id, recovery_attempt_id: recovery.attempt_id, verdict: recovery.verdict },
+            `Recovery attempt must have verdict on-track. Record one with \`${recoveryCommand}\`, then retry.`,
+            { ...recoveryDetails, recovery_attempt_id: recovery.attempt_id, verdict: recovery.verdict },
           );
         }
         if (memo.cp !== "unspecified" && normalizeCp(recovery.cp) !== normalizeCp(memo.cp)) {
           throw new VerificationError(
             "verify.recovery-invalid",
-            "Recovery attempt must belong to the same checkpoint as the memo.",
-            { memo_id: memo.memo_id, memo_cp: memo.cp, recovery_cp: recovery.cp },
+            `Recovery attempt must belong to the same checkpoint as the memo. Record one with \`${recoveryCommand}\`, then retry.`,
+            { ...recoveryDetails, memo_cp: memo.cp, recovery_cp: recovery.cp, recovery_attempt_id: recovery.attempt_id },
           );
         }
         if (recovery.cp_sha.trim() === "") {
           throw new VerificationError(
             "verify.recovery-invalid",
-            "Recovery attempt must carry a non-empty cp_sha.",
-            { memo_id: memo.memo_id, recovery_attempt_id: recovery.attempt_id },
+            `Recovery attempt must carry a non-empty cp_sha. Record one with \`${recoveryCommand}\`, then retry.`,
+            { ...recoveryDetails, recovery_attempt_id: recovery.attempt_id },
           );
         }
-        if (memo.attempt_id !== "") {
-          const memoAttemptIndex = manifest.attempts.findIndex((a) => a.attempt_id === memo!.attempt_id);
-          if (memoAttemptIndex !== -1 && recoveryIndex <= memoAttemptIndex) {
-            throw new VerificationError(
-              "verify.recovery-invalid",
-              "Recovery attempt must be recorded after the failing attempt that opened the memo.",
-              {
-                memo_id: memo.memo_id,
-                memo_attempt_id: memo.attempt_id,
-                recovery_attempt_id: recovery.attempt_id,
-              },
-            );
+        let failingAnchorIndex = findMemoFailingAttemptIndex(manifest, memo);
+        if (failingAnchorIndex === -1) {
+          for (let i = recoveryIndex - 1; i >= 0; i -= 1) {
+            const candidate = manifest.attempts[i]!;
+            if (memo.cp !== "unspecified" && normalizeCp(candidate.cp) !== normalizeCp(memo.cp)) continue;
+            if (candidate.verdict === "on-track") continue;
+            failingAnchorIndex = i;
+            break;
           }
+        }
+        if (failingAnchorIndex === -1 || recoveryIndex <= failingAnchorIndex) {
+          throw new VerificationError(
+            "verify.recovery-invalid",
+            `Recovery attempt must be recorded after a failing attempt for checkpoint ${memo.cp} that opened the memo. Record a failing attempt, then record an on-track attempt with \`${recoveryCommand}\`, then retry.`,
+            {
+              ...recoveryDetails,
+              ...(failingAnchorIndex === -1 ? {} : { failing_attempt_id: manifest.attempts[failingAnchorIndex]!.attempt_id }),
+              recovery_attempt_id: recovery.attempt_id,
+            },
+          );
+        }
+        const hasLaterSameCp = manifest.attempts
+          .slice(recoveryIndex + 1)
+          .some((a) => memo.cp === "unspecified" || normalizeCp(a.cp) === normalizeCp(memo.cp));
+        if (hasLaterSameCp) {
+          throw new VerificationError(
+            "verify.recovery-invalid",
+            `Recovery attempt is not the latest attempt for checkpoint ${memo.cp}. Record a fresh post-failure on-track attempt with \`${recoveryCommand}\`, then retry.`,
+            { ...recoveryDetails, recovery_attempt_id: recovery.attempt_id },
+          );
         }
         recoveryAttemptId = recovery.attempt_id;
         recoveryCpSha = recovery.cp_sha;
       } else {
         const autoRecovery = findLatestPostFailureRecovery(manifest, memo);
-        if (autoRecovery !== null) {
-          recoveryAttemptId = autoRecovery.attempt_id;
-          recoveryCpSha = autoRecovery.cp_sha;
-        } else if (requestedReason !== null) {
-          warnings.push("No post-failure on-track attempt found for this CP; resolved as fixed-and-reverified using supplied --reason.");
-        } else {
+        if (autoRecovery === null) {
           throw new VerificationError(
             "verify.recovery-invalid",
-            "fixed-and-reverified requires a post-failure on-track attempt for the same CP, or a non-empty --reason <text>.",
-            { memo_id: memo.memo_id, disposition: input.disposition },
+            `fixed-and-reverified requires the latest attempt for checkpoint ${memo.cp} to be a post-failure on-track attempt; none found in the verification manifest. Record one with \`${recoveryCommand}\`, then retry mstar verify resolve-memo --run ${input.runId} --memo ${memo.memo_id} --disposition fixed-and-reverified.`,
+            recoveryDetails,
           );
         }
+        recoveryAttemptId = autoRecovery.attempt_id;
+        recoveryCpSha = autoRecovery.cp_sha;
       }
+    } else if (input.disposition === "owner-waived") {
+      assertOwnerWaivedAttested({
+        harnessRoot: input.harnessRoot,
+        runId: input.runId,
+        ...(input.planId === undefined ? {} : { planId: input.planId }),
+        memoId: memo.memo_id,
+        reason: requestedReason,
+        ownerWaiverReceipt: requestedOwnerWaiverReceipt,
+        ownerDecisionFile,
+        prototypeRevision:
+          manifest.prototype_revision.trim() === "" || manifest.prototype_revision.trim() === "N/A"
+            ? null
+            : manifest.prototype_revision.trim(),
+        goalContractRevision: manifest.goal_contract_revision,
+        bundleIds: [input.planId, manifest.plan_id, manifest.run_id, input.runId],
+      });
     } else if (requestedReason === null) {
       recoveryNote = defaultNote;
       warnings.push(`No --reason supplied for ${input.disposition}; recorded default note.`);
@@ -3430,6 +3917,10 @@ export function resolveSteeringMemo(input: ResolveSteeringMemoInput): ResolveSte
     const now = new Date().toISOString();
     memo.status = "resolved";
     memo.disposition = input.disposition;
+    if (input.disposition === "owner-waived") {
+      memo.goal_contract_revision = manifest.goal_contract_revision;
+      memo.prototype_revision = manifest.prototype_revision;
+    }
     memo.recovery_attempt_id = recoveryAttemptId;
     memo.recovery_cp_sha = recoveryCpSha;
     memo.recovery_note = recoveryNote;
@@ -3807,10 +4298,24 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
     if (hasRecovery) {
       next.push(resolveMemoCmd);
     } else {
+      const memoCp = memo !== undefined && memo.cp !== "unspecified" && memo.cp.trim() !== "" ? memo.cp : "<CPk>";
+      const recordCmd = [
+        "mstar",
+        "verify",
+        "record",
+        "--run",
+        input.runId,
+        ...planArgs,
+        "--cp",
+        memoCp,
+        "--verdict",
+        "on-track",
+        ...(memoCp === "sidecar" ? ["--base-observation", "<abs-path>", "--cp-observation", "<abs-path>"] : []),
+      ];
       warnings.push(
-        `Open Steering Memo ${memoId} has no post-failure on-track recovery attempt; pass --reason "<reason>" or record one with mstar verify record --cp <cp> --verdict on-track before resolving.`,
+        `Open Steering Memo ${memoId} has no post-failure on-track recovery attempt for the same CP; record one with \`${recordCmd.join(" ")}\` before resolving.`,
       );
-      next.push([...resolveMemoCmd, "--reason", "<reason>"]);
+      next.push(recordCmd);
     }
   }
   if (gate !== null && gate.applicable && gate.missing_checkpoints.length > 0) {

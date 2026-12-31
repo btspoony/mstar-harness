@@ -53,7 +53,11 @@ const SEAT_FAMILIES: readonly string[] = [];
  * Family → the coordinator-seat actions of an otherwise leaf-reachable family.
  * see docs/specs/architecture/object-first-command-surface.md (Seats and identity)
  */
-const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {};
+const SEAT_ACTIONS: Readonly<Record<string, readonly string[]>> = {
+  verify: ["resolve-memo", "unlock-tests"],
+  run: ["archive"],
+  view: ["decide"],
+};
 
 /**
  * Existing-binding actions a leaf may execute: they mint no seat and act

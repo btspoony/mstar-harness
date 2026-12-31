@@ -368,9 +368,16 @@ describe("run commands", () => {
     expect(status.pendingDecisions.map((decision) => `${decision.bundleId}:${decision.decisionKey}:${decision.kind}`).sort()).toEqual([
       "evidence:r1/plan-x:approve:approval",
       "evidence:r1/plan-x:plan-mode:choice",
+      "evidence:r1/plan-x:steering:memo-002:steering",
       "evidence:r1:pick-db:choice",
+      "evidence:r1:steering:memo-001:steering",
     ]);
-    expect(status.verification.openMemos.map((memo) => memo.memoId).sort()).toEqual(["memo-open", "memo-plan-open"]);
+    expect(status.verification.openMemos.map((memo) => memo.memoId).sort()).toEqual([
+      "memo-001",
+      "memo-002",
+      "memo-open",
+      "memo-plan-open",
+    ]);
 
     const outsideManifest = path.join(tempRoot, "outside-manifest.json");
     writeFileSync(outsideManifest, JSON.stringify({ goal_contract_revision: "evil", prototype_revision: "p9" }));

@@ -179,6 +179,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     disposition: z.enum(MEMO_DISPOSITIONS),
     recoveryAttempt: nonBlank.optional(),
     reason: z.string().optional(),
+    ownerWaiverReceipt: nonBlank.optional(),
+    ownerDecisionFile: absolutePath.optional(),
     lang: z.enum(PROCESS_LANGUAGES).optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
@@ -337,7 +339,7 @@ function failed(
     recovery: error.code === "verify.manifest-not-found"
       ? "Initialize verification state with mstar verify init --run <id> --plan <plan-id> (scoping evidence to <run-id>/<plan-id> when distinct), then retry."
       : error.code === "verify.manifest-conflict"
-        ? "Inspect the existing manifest with mstar verify status --run <id> [--plan <plan-id>], then rerun the same command with matching flags (for example matching --prototype-revision, or matching plan id and cadence on init), or use a distinct --run id."
+        ? "Inspect the existing manifest with mstar verify status --run <id> --plan <plan-id>. For goal-contract or prototype revision drift, advance the manifest with mstar verify init --run <id> --plan <plan-id> using the current revisions; otherwise rerun with matching flags or use a distinct --run id."
         : error.code === "verify.packet-contaminated"
           ? id === "verify.packet"
             ? "Remove prior verdict/score lines and any source files, diff headers, or review reports from the observation, then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --observation <abs-path> (or --observation-text <text>, or --base-observation <abs-path> --cp-observation <abs-path> for async-sidecar)."
@@ -349,7 +351,7 @@ function failed(
               : error.code === "verify.fixture-not-tracked"
                 ? "Store the derived fixture as a tracked repository file (not under {HARNESS_DIR} or .mstar/) and retry with --fixture-file <tracked-path> on verify init/packet/record."
                 : error.code === "verify.prototype-waiver-unattested"
-                  ? "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --owner-waiver-receipt <OD-NNN|dec-...> [--owner-decision-file <abs-path>], or remove the waiver claim from --in-slice."
+                  ? "Record an active Owner decision receipt via mstar view serve / mstar view decide (owner-decisions.md), then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --owner-waiver-receipt <OD-NNN|dec-...> [--owner-decision-file <abs-path>], or remove the waiver claim from --in-slice / --deferred."
                   : error.code === "verify.design-metrics-failed"
                     ? "Fix the reported overflow, missing card border, or control height delta (> +/-2px), recapture design-metrics.json per mstar-verification/references/execution/browser.md, then retry mstar verify packet --run <id> [--plan <plan-id>] --cp <CPk> --surface visual."
                     : error.code === "verify.attempt-duplicate"
@@ -359,7 +361,7 @@ function failed(
               : error.code === "verify.memo-already-resolved"
                 ? "Inspect the resolved memo with mstar verify status --run <id> [--plan <plan-id>]; resolved memos are immutable, so record a new attempt with mstar verify record --run <id> [--plan <plan-id>] --cp <CPk> --verdict <verdict> if verification changed."
                 : error.code === "verify.recovery-invalid"
-                  ? "For fixed-and-reverified, either record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>) or pass a non-empty --reason <text>; then retry mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>."
+                  ? "For fixed-and-reverified, record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>), then retry mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition fixed-and-reverified; for owner-waived, pass a non-empty --reason <text> and record a matching active Owner decision receipt via mstar view decide (owner-decisions.md) or --owner-waiver-receipt <OD-NNN|dec-...> first."
                   : id === "verify.init"
                     ? "Correct the inputs and rerun mstar verify init --run <id> --plan <plan-id>."
                     : id === "verify.packet"
@@ -398,6 +400,21 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
   }
   const parsed = schema.safeParse(input);
   if (!parsed.success) return invalidInput(id, parsed.error, input);
+  // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): the CLI stamps leafSeat only when a command declares a session selector, so these families also read the same trusted shell markers.
+  if ((verb === "resolve-memo" || verb === "unlock-tests")
+    && (context.leafSeat === true || process.env.MSTAR_LEAF_SEAT === "1" || process.env.DSH_MSTAR_LEAF_SEAT === "1")) {
+    // reachability: manual — the action-word scanner reads `--run <id>` as a second command; leaf-seat-cli-authority.test.ts pins the executable recovery.
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: "verify.leaf-seat-forbidden",
+      exitCode: 1,
+      message: `Leaf-seat sessions cannot run ${id}: resolving Steering Memos and unlocking locked tests require the coordinator seat.`,
+      recovery: verb === "resolve-memo"
+        ? "Run mstar verify resolve-memo --run <id> --plan <plan-id> --memo <memo-id> --disposition fixed-and-reverified --recovery-attempt <attempt-id> from the non-leaf coordinator/PM session."
+        : 'Run mstar verify unlock-tests --paths <path> --reason "<why>" from the non-leaf coordinator/PM session.',
+    });
+  }
   const trimOpt = (value: string | undefined): string | undefined =>
     value === undefined ? undefined : value.trim();
   const data = {
@@ -514,6 +531,8 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         disposition: data.disposition as MemoDisposition,
         ...(data.recoveryAttempt === undefined ? {} : { recoveryAttemptId: data.recoveryAttempt }),
         ...(data.reason === undefined ? {} : { reason: data.reason }),
+        ...(data.ownerWaiverReceipt === undefined ? {} : { ownerWaiverReceipt: data.ownerWaiverReceipt.trim() }),
+        ...(data.ownerDecisionFile === undefined ? {} : { ownerDecisionFile: data.ownerDecisionFile }),
         ...(data.lang === undefined ? {} : { lang: data.lang }),
       }));
     }
@@ -686,7 +705,7 @@ const contract: Record<VerifyVerb, {
   init: {
     path: ["verify", "init"],
     options: [
-      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory; works for Direct Contract runs with no run ledger and no prior mstar run init." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; when --plan-file is omitted, reads <harness>/plans/<plan>.md if it exists, otherwise initializes an ad-hoc workspace." },
       { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Optional; explicit plan path override. Without it, --plan reads <harness>/plans/<plan>.md when that file exists, otherwise initializes ad-hoc." },
       { key: "goal", flags: "--goal <text>", required: false, help: "Inline Goal Contract; without a plan file the workspace initializes as ad-hoc." },
@@ -707,7 +726,7 @@ const contract: Record<VerifyVerb, {
   packet: {
     path: ["verify", "packet"],
     options: [
-      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory; works for Direct Contract runs with no run ledger and no prior mstar run init." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "cp", flags: "--cp <CPk>", required: true, help: "Verification checkpoint id (for example CP1)." },
       { key: "observation", flags: "--observation <abs-path>", required: false, help: "Observation file for non-visual/ad-hoc verification, or visual with --base-status feature-absent." },
@@ -737,7 +756,7 @@ const contract: Record<VerifyVerb, {
   record: {
     path: ["verify", "record"],
     options: [
-      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory; works for Direct Contract runs with no run ledger and no prior mstar run init." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "cp", flags: "--cp <CPk>", required: true, help: "Verification checkpoint id (for example CP1)." },
       { key: "cpSha", flags: "--cp-sha <sha>", required: false, help: "Defaults to git rev-parse HEAD or unpinned." },
@@ -768,12 +787,14 @@ const contract: Record<VerifyVerb, {
   "resolve-memo": {
     path: ["verify", "resolve-memo"],
     options: [
-      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory; works for Direct Contract runs with no run ledger and no prior mstar run init." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "memo", flags: "--memo <memo-id>", required: true, help: "Open Steering Memo id to resolve." },
       { key: "disposition", flags: "--disposition <fixed-and-reverified|plan-reopened|owner-waived>", required: true, help: "Resolution disposition (fixed-and-reverified | plan-reopened | owner-waived)." },
       { key: "recoveryAttempt", flags: "--recovery-attempt <attempt-id>", required: false, help: "Optional for fixed-and-reverified; auto-binds latest post-failure on-track attempt for the same CP when omitted." },
-      { key: "reason", flags: "--reason <text>", required: false, help: "Recommended rationale for plan-reopened/owner-waived, or fallback note when fixed-and-reverified has no post-failure on-track attempt." },
+      { key: "reason", flags: "--reason <text>", required: false, help: "Required rationale for owner-waived; recommended rationale for plan-reopened." },
+      { key: "ownerWaiverReceipt", flags: "--owner-waiver-receipt <OD-NNN|dec-...>", required: false, help: "Active Owner decision receipt id bound to the memo for owner-waived; optional when an active owner-decisions.md receipt already matches." },
+      { key: "ownerDecisionFile", flags: "--owner-decision-file <abs-path>", required: false, help: "Owner decisions file (owner-decisions.md) used to verify the owner-waived receipt instead of scanning {HARNESS_DIR}/{notes,evidence}/**." },
       { key: "lang", flags: `--lang <${PROCESS_LANGUAGES.join("|")}>`, required: false, help: "Process language for generated verification artifacts (auto | zh | en)." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
     ],
@@ -783,7 +804,7 @@ const contract: Record<VerifyVerb, {
   status: {
     path: ["verify", "status"],
     options: [
-      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory; works for Direct Contract runs with no run ledger and no prior mstar run init." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "planFile", flags: "--plan-file <abs-path>", required: false, help: "Optional plan document path used to evaluate applicability and gate status." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory containing evidence storage." },
@@ -840,7 +861,7 @@ const contract: Record<VerifyVerb, {
   journey: {
     path: ["verify", "journey"],
     options: [
-      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory." },
+      { key: "run", flags: "--run <id>", required: true, help: "Run id owning the verification evidence directory; works for Direct Contract runs with no run ledger and no prior mstar run init." },
       { key: "plan", flags: "--plan <id>", required: false, help: "Optional; scopes evidence to <harness>/evidence/<run-id>/<plan-id>/ when distinct from --run." },
       { key: "scenario", flags: "--scenario <id>", required: true, help: "Journey scenario id recorded as the verification checkpoint." },
       { key: "command", flags: "--command <cmd>", required: false, help: "Hermetic behavioral command to execute (refuses pure unit-test runners targeting src/)." },

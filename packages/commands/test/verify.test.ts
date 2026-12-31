@@ -401,10 +401,13 @@ describe("verify command family", () => {
 
   test("exposes CLI option contracts and non-seat classification across verify verbs", () => {
     expect(foldedFamilyToolName("verify")).toBe("mstar_verify");
-    for (const verb of ["init", "packet", "record", "resolve-memo", "status"]) {
+    for (const verb of ["init", "packet", "record", "status"]) {
       expect(isCoordinatorSeatCommand(`verify.${verb}`)).toBe(false);
+    }
+    for (const verb of ["init", "packet", "record", "resolve-memo", "status"]) {
       expect(verifyFlags(verb)).toContain("--plan <id>");
     }
+    expect(isCoordinatorSeatCommand("verify.resolve-memo")).toBe(true);
     for (const verb of ["init", "packet", "record"]) {
       const flags = verifyFlags(verb);
       expect(flags).toContain("--prototype-revision <rev>");
@@ -515,7 +518,7 @@ describe("verify command family", () => {
     expect(dataOf(await executeCommand("verify.status", { run: "iter-x", plan: "plan-a", harness: f.harness }, ctx)).open_memos).toEqual([memoA]);
     expect(dataOf(await executeCommand("verify.status", { run: "iter-x", plan: "plan-b", harness: f.harness }, ctx)).open_memos).toEqual([]);
 
-    expect((await executeCommand("verify.resolve-memo", { run: "iter-x", plan: "plan-a", memo: memoA, disposition: "owner-waived", reason: "Isolated waive", harness: f.harness }, ctx)).status).toBe("ok");
+    expect((await executeCommand("verify.resolve-memo", { run: "iter-x", plan: "plan-a", memo: memoA, disposition: "plan-reopened", reason: "Isolated waive", harness: f.harness }, ctx)).status).toBe("ok");
     expect(dataOf(await executeCommand("verify.status", { run: "iter-x", plan: "plan-a", harness: f.harness }, ctx)).open_memos).toEqual([]);
   });
 
@@ -552,7 +555,7 @@ describe("verify command family", () => {
     expectRefusal(await executeCommand("verify.resolve-memo", { run: "wf-rec-msg", plan: "plan-sync", memo: "memo-does-not-exist", disposition: "owner-waived", reason: "none", harness: f.harness }, ctx), "verify.memo-not-found", ["--plan <plan-id>"]);
     expectRefusal(await executeCommand("verify.resolve-memo", { run: "wf-rec-msg", plan: "plan-sync", memo: memoId, disposition: "fixed-and-reverified", recoveryAttempt: "att-missing", harness: f.harness }, ctx), "verify.recovery-invalid", ["--plan plan-sync"]);
 
-    expect((await executeCommand("verify.resolve-memo", { run: "wf-rec-msg", plan: "plan-sync", memo: memoId, disposition: "owner-waived", reason: "accepted", harness: f.harness }, ctx)).status).toBe("ok");
+    expect((await executeCommand("verify.resolve-memo", { run: "wf-rec-msg", plan: "plan-sync", memo: memoId, disposition: "plan-reopened", reason: "accepted", harness: f.harness }, ctx)).status).toBe("ok");
     expectRefusal(await executeCommand("verify.resolve-memo", { run: "wf-rec-msg", plan: "plan-sync", memo: memoId, disposition: "owner-waived", reason: "again", harness: f.harness }, ctx), "verify.memo-already-resolved", ["--plan <plan-id>"]);
   });
 
@@ -602,7 +605,7 @@ describe("verify command family", () => {
     expect(memoContent).toContain("# 纠偏备忘录 memo-001");
     expect(memoContent).toMatch(/^##\s+Finding\s*$/m);
 
-    expect((await executeCommand("verify.resolve-memo", { run: "wf-cli-zh", plan: "plan-sync", memo: "memo-001", disposition: "owner-waived", reason: "accepted for test", lang: "zh", harness: f.harness }, ctx)).status).toBe("ok");
+    expect((await executeCommand("verify.resolve-memo", { run: "wf-cli-zh", plan: "plan-sync", memo: "memo-001", disposition: "plan-reopened", reason: "accepted for test", lang: "zh", harness: f.harness }, ctx)).status).toBe("ok");
     expect(readFileSync(memoPath, "utf8")).toContain("## 处置结果");
 
     const initEn = await executeCommand("verify.init", { run: "wf-cli-en", plan: "plan-sync", planFile: f.syncPlan, lang: "en", harness: f.harness }, ctx);

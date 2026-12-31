@@ -56,7 +56,7 @@ describe('the dsh coordinator-seat derivation mirrors the commands rule', () => 
       expect(coordinatorSeatCommandFor(tool, action)).toBe(expected)
       if (expected !== undefined) seats += 1
     }
-    expect(seats).toBe(0)
+    expect(seats).toBe(4)
   })
 
   test('answers undefined for an unknown tool and for a non-string action', () => {

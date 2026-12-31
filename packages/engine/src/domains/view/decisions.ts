@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { extractFrontmatterAndBody } from "../../kernel/document-frontmatter.js";
@@ -14,7 +14,7 @@ import type {
 } from "./types.js";
 
 const DECISIONS_FILE = "owner-decisions.md";
-const RECORD_BLOCK = /```yaml\n([\s\S]*?)\n```/g;
+const RECORD_BLOCK = /```yaml\r?\n([\s\S]*?)\r?\n```/g;
 
 function frontmatterOf(content: string): Record<string, unknown> {
   const { frontmatter, fenced } = extractFrontmatterAndBody(content);
@@ -418,6 +418,36 @@ export function readOwnerDecisions(bundleDir: string): OwnerDecisionState {
   const records = parseRecords(readNoFollow(path));
   const superseded = new Set(records.map((record) => record.supersedes).filter((id): id is string => typeof id === "string"));
   return { records, active: records.filter((record) => !superseded.has(record.decisionId)) };
+}
+
+/** Remove one just-appended owner decision block when a post-append resolution fails. */
+export function removeOwnerDecisionReceipt(bundleDir: string, decisionId: string): boolean {
+  const path = decisionsPath(bundleDir);
+  if (!existsSync(path)) return false;
+  const existing = readNoFollow(path);
+  const blockPattern = /## Owner decision\r?\n\r?\n```yaml\r?\n([\s\S]*?)\r?\n```/g;
+  let next = existing;
+  for (const match of existing.matchAll(blockPattern)) {
+    let parsed: unknown;
+    try {
+      parsed = parseYaml(match[1]!);
+    } catch {
+      continue;
+    }
+    if (typeof parsed !== "object" || parsed === null) continue;
+    if (asString((parsed as Record<string, unknown>).decision_id) !== decisionId) continue;
+    const start = match.index ?? 0;
+    const tail = existing.slice(start + match[0].length);
+    next = tail.trim() === "" ? existing.slice(0, start) : existing.slice(0, start) + tail;
+    break;
+  }
+  if (next === existing) return false;
+  if (next.trim() === "# Owner Decisions") {
+    rmSync(path, { force: true });
+    return true;
+  }
+  writeFileSync(path, next, "utf8");
+  return true;
 }
 
 /** Append one owner decision record to `owner-decisions.md`, preserving prior content. */

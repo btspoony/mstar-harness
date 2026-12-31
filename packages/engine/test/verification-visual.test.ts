@@ -261,7 +261,7 @@ describe("verify visual surface hard gates", () => {
     expect(packetText).not.toContain("tracked_fixture: missing");
     expect(inspectVerification({ harnessRoot: harness, runId: "wf-fixture" }).manifest?.fixture_file).toBe(trackedFixture);
 
-    recordVerification({ harnessRoot: harness, runId: "wf-fixture", cp: "CP1", verdict: "on-track", fixtureFile: trackedFixture });
+    recordVerification({ harnessRoot: harness, runId: "wf-fixture", cp: "CP1", verdict: "on-track", fixtureFile: trackedFixture, packetPath: pkt.packet_path });
     expect(inspectVerification({ harnessRoot: harness, runId: "wf-fixture" }).manifest?.fixture_file).toBe(trackedFixture);
     expect(readFileSync(join(harness, "evidence", "wf-fixture", "digest.md"), "utf8")).toContain(`- fixture_file: ${trackedFixture}`);
 

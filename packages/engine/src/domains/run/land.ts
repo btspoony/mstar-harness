@@ -10,6 +10,7 @@ import {
 } from "./delivery-proof.js";
 import { ledgerPathOf, readRunLedger, runDirOf, writeRunLedger } from "./ledger.js";
 import type { RunLedger, RunTrack } from "./types.js";
+import { scanRunOpenSteeringMemos } from "./verification.js";
 
 export type LandRunTrackInput = Readonly<{
   harnessDir: string;
@@ -57,6 +58,20 @@ function requireActiveTrack(ledger: RunLedger, trackId: string): RunTrack {
   return track;
 }
 
+function assertNoOpenSteeringMemos(harnessDir: string, runId: string, action: string): void {
+  const openMemos = scanRunOpenSteeringMemos(harnessDir, runId);
+  if (openMemos.length === 0) return;
+  const recovery =
+    `Record post-failure evidence with \`mstar verify record --run ${runId} --cp <CPk> --verdict on-track\`, ` +
+    `then close each open Steering Memo with \`mstar verify resolve-memo --run ${runId} --memo <memo-id> --disposition <fixed-and-reverified|plan-reopened|owner-waived>\` ` +
+    `or record an owner decision with \`mstar view decide --bundle evidence:${runId} --key steering:<memo-id> --revision <targetRevision> --action <action>\`, then retry \`mstar run ${action}\`.`;
+  throw new RunError(
+    "coordination.steering-unresolved",
+    `Run '${runId}' still has open Steering Memo(s): ${openMemos.join(", ")}. Nothing was written.`,
+    { run: runId, run_id: runId, open_memos: openMemos, recovery },
+  );
+}
+
 function assertPredecessorsLanded(ledger: RunLedger, track: RunTrack): void {
   const blockedBy = track.dependsOn.filter((dep) => {
     const predecessor = ledger.tracks.find((entry) => entry.id === dep);
@@ -92,6 +107,7 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
       });
     }
     const track = requireActiveTrack(ledger, input.trackId);
+    assertNoOpenSteeringMemos(input.harnessDir, ledger.id, "land");
     assertPredecessorsLanded(ledger, track);
     const checkout = readableGitCheckout(track.worktree);
     if (track.branch === null || track.branch.trim() === "") {
@@ -247,6 +263,7 @@ export function archiveRun(input: ArchiveRunInput): RunLedger {
         recovery: `Retry \`mstar run archive --run ${ledger.id} --outcome ${input.outcome} --reason <text>\`.`,
       });
     }
+    assertNoOpenSteeringMemos(input.harnessDir, ledger.id, "archive");
     return writeRunLedger(input.harnessDir, {
       ...ledger,
       status: input.outcome,

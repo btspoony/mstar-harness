@@ -25,7 +25,13 @@ import {
   WORKFLOW_SNAPSHOT_FILE,
 } from '@mstar-harness/engine/kernel'
 import { validateStatus, validateWorkflowSnapshot } from '@mstar-harness/engine/run'
-import { evaluateHostWriteGate, STORE_DIRECT_WRITE_CODE } from '@mstar-harness/engine/run'
+import {
+  evaluateHostWriteGate,
+  STORE_DIRECT_WRITE_CODE,
+  TAMPER_LOCK_CODE,
+  TAMPER_LOCK_MANIFEST_INVALID_CODE,
+  VERIFICATION_STATE_PROTECTED_CODE,
+} from '@mstar-harness/engine/run'
 import { findingsCleanupGate } from '@mstar-harness/engine/collaboration'
 import type { GateResult, StatusV2Doc, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { FsTarget, FsVersion, FsWriteIntent } from '@deepseek-ai/dsh-fs'
@@ -338,15 +344,36 @@ async function gateStatusIntent(
   target: FsTarget,
 ): Promise<void> {
   try {
-    if (harnessDir === null) return
-    const kind = harnessDocKindOfTarget(harnessDir, target.displayPath)
     // see docs/specs/architecture/store-authority.md § Read/write refusal surface.
-    const decision = await evaluateHostWriteGate({ tool: 'write', targets: [{ path: target.displayPath }], harnessDir })
-    const authorityRefusals = decision.blocked ? decision.violations.filter((violation) => violation.code === STORE_DIRECT_WRITE_CODE) : []
+    const decision = await evaluateHostWriteGate({
+      tool: 'write',
+      targets: [{ path: target.displayPath }],
+      ...(harnessDir === null ? {} : { harnessDir }),
+    })
+    const authorityRefusals = decision.blocked
+      ? decision.violations.filter(
+          (violation) =>
+            violation.code === STORE_DIRECT_WRITE_CODE ||
+            violation.code === TAMPER_LOCK_CODE ||
+            violation.code === TAMPER_LOCK_MANIFEST_INVALID_CODE ||
+            violation.code === VERIFICATION_STATE_PROTECTED_CODE,
+        )
+      : []
     if (authorityRefusals.length > 0) {
       const hard = resolveSeamHard(harnessDir, config)
+      const tamperLocked = authorityRefusals.some(
+        (violation) => violation.code === TAMPER_LOCK_CODE || violation.code === TAMPER_LOCK_MANIFEST_INVALID_CODE,
+      )
+      const verificationProtected = authorityRefusals.some(
+        (violation) => violation.code === VERIFICATION_STATE_PROTECTED_CODE,
+      )
+      const header = tamperLocked
+        ? 'Tamper-lock active (unconditional — unlock through mstar verify unlock-tests)'
+        : verificationProtected
+          ? 'Verification state protected (unconditional — mutate through mstar verify or mstar run)'
+          : 'store-authority refusal class; unconditional — an authority invariant, not the enforcement flag'
       ctx.logger(LOGGER_NAME).error(
-        `${target.displayPath} ${operation} VETOED (store-authority refusal class; unconditional — an authority invariant, not the enforcement flag):\n${authorityRefusals.map(formatViolation).join('\n')}`,
+        `${target.displayPath} ${operation} VETOED (${header}):\n${authorityRefusals.map(formatViolation).join('\n')}`,
       )
       // The advisory is contained: a throwing consumer must not hand the
       // catch below an error it would contain as a degrade-to-allow (the
@@ -360,9 +387,15 @@ async function gateStatusIntent(
       throw new StatusVetoError(
         target.displayPath,
         authorityRefusals,
-        'the issue authority is not hand-writable (store-authority refusal class; unconditional — an authority invariant, not the enforcement flag)',
+        tamperLocked
+          ? 'the target is protected by an active tamper-lock (unconditional — unlock through mstar verify unlock-tests)'
+          : verificationProtected
+            ? 'the target is protected verification state owned by mstar verify or mstar run (unconditional — no direct hand write can repair it)'
+            : 'the issue authority is not hand-writable (store-authority refusal class; unconditional — an authority invariant, not the enforcement flag)',
       )
     }
+    if (harnessDir === null) return
+    const kind = harnessDocKindOfTarget(harnessDir, target.displayPath)
     if (kind === null) return
     // The adapter owns the shared status-gate core (missing file = first
     // create = pass); this listener adds enforcement + observability. The

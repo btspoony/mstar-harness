@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { gitRead } from "@mstar-harness/engine/kernel";
+import { gitRead, planQualityBar } from "@mstar-harness/engine/kernel";
 import {
   RUN_MODES,
   RUN_OUTCOMES,
@@ -169,7 +169,6 @@ function pendingDecisionsFor(harnessDir: string, runId: string): { items: Pendin
   const collect = (packet: ViewPacket): void => {
     try {
       for (const decision of extractPendingDecisions(packet)) {
-        if (decision.kind === "steering") continue;
         items.push({ bundleId: packet.bundleId, decisionKey: decision.decisionKey, kind: decision.kind, title: decision.title });
       }
     } catch (error) {
@@ -230,12 +229,27 @@ function failure(id: string, error: unknown, context: InvocationContext): Comman
     exitCode: 1,
     message,
     details: facts.details,
-    recovery: "Inspect the ledger with `mstar schema --command run.status`, then retry the corrected command.",
+    recovery: facts.code === "coordination.steering-unresolved"
+      ? "Record post-failure evidence with `mstar verify record --run=<id> --cp <CPk> --verdict \"on-track\"`, then resolve each open Steering Memo with `mstar verify resolve-memo --run=<id> --memo <memo-id> --disposition fixed-and-reverified`, or record an owner decision with `mstar view decide --bundle <id> --key <decisionKey> --revision <targetRevision> --action <action>`."
+      : "Inspect the ledger with `mstar schema --command run.status`, then retry the corrected command.",
   });
 }
 
 async function executeRun(id: string, input: RunInput, context: InvocationContext): Promise<CommandEnvelope> {
   try {
+    // see packages/cli/src/command-adapter.ts (resolveCliSessionIdentity): the CLI stamps leafSeat only when a command declares a session selector, so this family also reads the same trusted shell markers.
+    if (id === "run.archive"
+      && (context.leafSeat === true || process.env.MSTAR_LEAF_SEAT === "1" || process.env.DSH_MSTAR_LEAF_SEAT === "1")) {
+      // reachability: manual — the action-word scanner reads `mstar run` as a second command; leaf-seat-cli-authority.test.ts pins the executable recovery.
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "run.leaf-seat-forbidden",
+        exitCode: 1,
+        message: "Leaf-seat sessions cannot archive a run: run.archive requires the coordinator seat.",
+        recovery: "Run mstar run archive --run <id> --outcome <outcome> --reason <text> from the non-leaf coordinator/PM session.",
+      });
+    }
     const harnessDir = resolveHarness(input, context);
     if (harnessDir === null) {
       return refusalEnvelope({
@@ -253,7 +267,7 @@ async function executeRun(id: string, input: RunInput, context: InvocationContex
       const base = parsed.base === undefined
         ? (gitRead(context.cwd, ["rev-parse", "HEAD"]) ?? "HEAD")
         : (gitRead(context.cwd, ["rev-parse", "--verify", `${parsed.base}^{commit}`]) ?? parsed.base);
-      return ok(id, initRun({
+      const ledger = initRun({
         harnessDir,
         id: parsed.id,
         base,
@@ -261,7 +275,24 @@ async function executeRun(id: string, input: RunInput, context: InvocationContex
         mode: (parsed.mode ?? "single") as RunMode,
         plan: parsed.plan ?? null,
         ...(parsed.forceStaleLock === undefined ? {} : { forceStaleLock: parsed.forceStaleLock }),
-      }));
+      });
+      const planId = parsed.plan ?? "";
+      const planFile = planId !== "" && !/[\\/]/.test(planId) ? join(harnessDir, "plans", `${planId}.md`) : null;
+      if (planFile !== null && existsSync(planFile)) {
+        const quality = planQualityBar(readFileSync(planFile, "utf8"));
+        if (!quality.ok) {
+          return ok(id, {
+            ...ledger,
+            advisories: quality.violations.map((violation) => ({
+              code: violation.code,
+              severity: violation.severity,
+              message: violation.message,
+              ...(violation.fix === undefined ? {} : { fix: violation.fix }),
+            })),
+          });
+        }
+      }
+      return ok(id, ledger);
     }
     if (id === "run.track") {
       const parsed = trackSchema.parse(input);

@@ -293,6 +293,7 @@ export function recordVerificationJourney(input: RecordVerificationJourneyInput)
     cp: scenario,
     verdict,
     summary: summaryParts.join(" | "),
+    viaJourney: true,
     ...(redactedCounterexample === undefined ? {} : { counterexample: redactedCounterexample }),
     ...(input.abilityToFail === undefined ? {} : { abilityToFail: input.abilityToFail }),
     ...(input.cpSha === undefined ? {} : { cpSha: input.cpSha }),
