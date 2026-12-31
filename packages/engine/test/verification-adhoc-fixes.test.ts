@@ -458,24 +458,26 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     ];
     writeText(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     const decisionsPath = join(harness, "evidence", "run-noproto", "p-noproto", "owner-decisions.md");
-    writeText(
-      decisionsPath,
-      "# Owner Decisions\n\n## Owner decision\n\n```yaml\ndecision_id: \"dec-1\"\nreceipt_id: \"OD-001\"\naction: \"owner-waive\"\ndecision_key: \"steering:memo-001\"\ntarget_revision: \"r1\"\nbundle_id: \"evidence:run-noproto/p-noproto\"\ndecided_at: \"2026-01-01T00:00:00.000Z\"\n```\n\n",
-    );
-    let caught: unknown = null;
-    try {
-      resolveSteeringMemo({
-        harnessRoot: harness,
-        runId: "run-noproto",
-        planId: "p-noproto",
-        memoId: "memo-001",
-        disposition: "owner-waived",
-        reason: "stale goal approval",
-        ownerWaiverReceipt: "OD-001",
-        ownerDecisionFile: decisionsPath,
-      });
-    } catch (error) { caught = error; }
-    expect(caught).toBeInstanceOf(VerificationError);
-    expect((caught as VerificationError).code).toBe("verify.recovery-invalid");
+    for (const target of ["r1", "r2+p9"]) {
+      writeText(
+        decisionsPath,
+        `# Owner Decisions\n\n## Owner decision\n\n\`\`\`yaml\ndecision_id: "dec-1"\nreceipt_id: "OD-001"\naction: "owner-waive"\ndecision_key: "steering:memo-001"\ntarget_revision: "${target}"\nbundle_id: "evidence:run-noproto/p-noproto"\ndecided_at: "2026-01-01T00:00:00.000Z"\n\`\`\`\n\n`,
+      );
+      let caught: unknown = null;
+      try {
+        resolveSteeringMemo({
+          harnessRoot: harness,
+          runId: "run-noproto",
+          planId: "p-noproto",
+          memoId: "memo-001",
+          disposition: "owner-waived",
+          reason: "stale goal approval",
+          ownerWaiverReceipt: "OD-001",
+          ownerDecisionFile: decisionsPath,
+        });
+      } catch (error) { caught = error; }
+      expect(caught).toBeInstanceOf(VerificationError);
+      expect((caught as VerificationError).code).toBe("verify.recovery-invalid");
+    }
   });
 });
