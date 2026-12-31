@@ -428,13 +428,14 @@ export function removeOwnerDecisionReceipt(bundleDir: string, receiptId: string)
   const blockPattern = /## Owner decision\r?\n\r?\n```yaml\r?\n([\s\S]*?)\r?\n```/g;
   let next = existing;
   for (const match of existing.matchAll(blockPattern)) {
-    let data: Record<string, unknown>;
+    let parsed: unknown;
     try {
-      data = parseYaml(match[1]!) as Record<string, unknown>;
+      parsed = parseYaml(match[1]!);
     } catch {
       continue;
     }
-    if (asString(data.receipt_id) !== receiptId) continue;
+    if (typeof parsed !== "object" || parsed === null) continue;
+    if (asString((parsed as Record<string, unknown>).receipt_id) !== receiptId) continue;
     const start = match.index ?? 0;
     const tail = existing.slice(start + match[0].length);
     next = tail.trim() === "" ? existing.slice(0, start) : existing.slice(0, start) + tail;

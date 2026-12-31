@@ -282,7 +282,7 @@ describe("mstar view decide steering receipt atomicity", () => {
     const fixture = await seededFixture(false);
     const ctx = invocation(fixture.root);
     const prior =
-      "# Owner Decisions\n\n## Owner decision\n\n```yaml\ndecision_id: \"dec-1\"\nreceipt_id: \"OD-001\"\nbundle_id: \"evidence:test-run/plan-demo\"\ndecision_key: \"steering:other\"\ntarget_revision: \"r1+p1\"\naction: \"owner-waive\"\ndecided_at: \"2026-01-01T00:00:00.000Z\"\n```\n";
+      "# Owner Decisions\n\n## Owner decision\n\n```yaml\n\n```\n\n## Owner decision\n\n```yaml\ndecision_id: \"dec-1\"\nreceipt_id: \"OD-001\"\nbundle_id: \"evidence:test-run/plan-demo\"\ndecision_key: \"steering:other\"\ntarget_revision: \"r1+p1\"\naction: \"owner-waive\"\ndecided_at: \"2026-01-01T00:00:00.000Z\"\n```\n";
     writeFileSync(fixture.decisionsPath, prior, "utf8");
     const manifest = JSON.parse(readFileSync(fixture.manifestPath, "utf8")) as { memos: Array<Record<string, unknown>> };
     manifest.memos[0]!.memo_path = path.join(fixture.root, "outside-memo.md");
