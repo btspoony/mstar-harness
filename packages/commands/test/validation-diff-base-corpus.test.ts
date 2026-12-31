@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { executeCommand } from "../src/index.js";
@@ -112,6 +112,35 @@ describe("lint --diff-base corpus scoping", () => {
     expect(result.status).toBe("refused");
     expect(lintCodes(result)).toContain("repo-skills.agents-index-drift");
     expect(lintFilesWithCode(result, "repo-skills.agents-index-drift")).toEqual([path.join(repo, "AGENTS.md")]);
+  });
+
+  test("decisions keeps unreadable and invalid precedent invariants blocking under --diff-base", async () => {
+    const repo = makeTempRepo("mstar-diffbase-decisions-precedents-");
+    writeText(repo, "README.md", "# Decisions\n");
+    commitAll(repo, "initial");
+    const seeded = await executeCommand("harness.init", { path: repo, decisions: true }, invocation(repo, realSpawn));
+    expect(seeded.status).toBe("ok");
+    commitAll(repo, "seed decisions");
+
+    const precedentsDir = path.join(repo, ".agents/decisions/precedents");
+    mkdirSync(path.join(precedentsDir, "2026-01-01-dir.md"), { recursive: true });
+    const unreadable = path.join(precedentsDir, "2026-01-02-locked.md");
+    writeText(repo, ".agents/decisions/precedents/2026-01-02-locked.md", '---\nkind: "precedent"\n---\n\n# Locked precedent\n');
+
+    writeText(repo, "README.md", "# Decisions, unrelated edit\n");
+    git(repo, "add", "README.md");
+    git(repo, "commit", "-q", "-m", "touch unrelated file");
+
+    chmodSync(unreadable, 0o000);
+    try {
+      const result = await runLintInRepo(repo, { type: "decisions", diffBase: "HEAD~1" });
+      expect(result.status).toBe("refused");
+      expect(lintCodes(result)).toContain("decisions.precedent-invalid");
+      expect(lintCodes(result)).toContain("decisions.precedent-unreadable");
+      expect(lintFilesWithCode(result, "decisions.precedent-unreadable")).toEqual([unreadable]);
+    } finally {
+      chmodSync(unreadable, 0o644);
+    }
   });
 
   test("decisions reports changed documents only while missing core files still block", async () => {

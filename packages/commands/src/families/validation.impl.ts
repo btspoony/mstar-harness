@@ -624,6 +624,7 @@ const DECISIONS_STRUCTURAL_CODES: Readonly<Record<string, true>> = {
   "decisions.file-unreadable": true,
   "decisions.precedents-invalid": true,
   "decisions.precedent-invalid": true,
+  "decisions.precedent-unreadable": true,
 };
 const REPO_SKILLS_STRUCTURAL_CODES: Readonly<Record<string, true>> = {
   "repo-skills.agents-index-drift": true,
