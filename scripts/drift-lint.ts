@@ -4271,6 +4271,7 @@ export function checkRolePresetParity(repoRoot: string): {
   const roleOwnedPrefix = typeof declarations.roleOwnedPrefix === "string" ? declarations.roleOwnedPrefix : "references/";
   const expectedByRole = new Map<string, Set<string>>();
   const roleRefByRole = new Map<string, string>();
+  const identityOwnedRefs = new Set<string>();
   for (const row of declarations.declarations ?? []) {
     const roleId = typeof row.role_id === "string" ? row.role_id : "";
     const target = typeof row.target === "string" ? row.target : "";
@@ -4286,10 +4287,10 @@ export function checkRolePresetParity(repoRoot: string): {
     if (
       row.load_class === "identity-owned" &&
       target.startsWith(roleOwnedPrefix) &&
-      !target.startsWith(`${roleOwnedPrefix}_shared/`) &&
-      !roleRefByRole.has(roleId)
+      !target.startsWith(`${roleOwnedPrefix}_shared/`)
     ) {
-      roleRefByRole.set(roleId, target);
+      identityOwnedRefs.add(target);
+      if (!roleRefByRole.has(roleId)) roleRefByRole.set(roleId, target);
     }
   }
 
@@ -4350,6 +4351,32 @@ export function checkRolePresetParity(repoRoot: string): {
       continue;
     }
     rolePresetCompare(rel, `role "${roleId}" skill preset section`, expected, new Set(rolePresetSkillNames(stripRolePresetExclusions(section))), failures);
+  }
+
+  const roleReferencesDir = "skills/mstar-roles/references";
+  try {
+    for (const entry of readdirSync(join(repoRoot, roleReferencesDir), { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+      const rel = `${roleReferencesDir}/${entry.name}`;
+      if (!refCache.has(rel)) {
+        try {
+          refCache.set(rel, readFileSync(join(repoRoot, rel), "utf8"));
+          filesScanned += 1;
+        } catch (error) {
+          failures.push(`Guard 24 role preset parity: cannot read ${rel} - ${(error as Error).message}`);
+          refCache.set(rel, null);
+        }
+      }
+      const markdown = refCache.get(rel);
+      if (markdown === null || markdown === undefined) continue;
+      if (rolePresetSection(markdown) !== null && !identityOwnedRefs.has(`references/${entry.name}`)) {
+        failures.push(
+          `Guard 24 role preset parity: ${rel} has a Skill Preset section but no identity-owned declaration`,
+        );
+      }
+    }
+  } catch (error) {
+    failures.push(`Guard 24 role preset parity: cannot scan ${roleReferencesDir} - ${(error as Error).message}`);
   }
 
   let requestKindDoc = "";

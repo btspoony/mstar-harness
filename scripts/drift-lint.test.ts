@@ -3637,6 +3637,15 @@ describe("Guard 24 role preset parity", () => {
     expect(failures.length).toBeGreaterThan(0);
     expect(failures.join("\n")).toContain('role "ghost-role" has no task-selected declarations');
   });
+
+  test("fails on a phantom role reference with a Skill Preset section but no identity-owned declaration", () => {
+    const files = fixture();
+    files["skills/mstar-roles/references/ghost-role.md"] = roleRefDoc([...MENU]);
+    const failures = withTempDir(files, (dir) => checkRolePresetParity(dir).failures);
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures.join("\n")).toContain("ghost-role.md");
+    expect(failures.join("\n")).toContain("no identity-owned declaration");
+  });
 });
 
 describe("Guard 1 CLI grammar — shared extractCliGrammar()", () => {
