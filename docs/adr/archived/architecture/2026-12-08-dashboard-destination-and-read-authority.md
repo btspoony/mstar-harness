@@ -1,6 +1,8 @@
 # ADR: The dashboard has four destinations, and each page reads only its own authority
 
 Status: implemented — Overview, Issues, Projects and Runtime are the four primary destinations, Workflows and Iterations are Runtime's two browsers, and every page states facts from the read it made rather than from an aggregate fetched for someone else.
+Archived: 2026-12-31 — superseded by the single `mstar view` workbench clean cut
+Superseded-by: 2026-12-27-single-ui-clean-cut.md
 
 Date: 2026-12-08
 

@@ -52,7 +52,7 @@ The remaining harness directories are process artifacts, gitignored, with no dat
 
 ### Path resolution chains
 
-Resolved by `trackedDirCandidates` and the corpus resolvers. A `.mstarc` directory key is the only path tried (resolved against the config file's directory; it skips the chain and the empty-dir rule). Otherwise each chain stops at the first directory that exists and holds files; an empty directory counts as absent. When every candidate is absent or empty, the resolver creates `<repo-root>/.agents/<kind>/` unless the caller passes `create: false`. `resolveSpecsDir` also creates a declared `specs_dir` when `create` is not false; `resolveKnowledgeDir` and `resolveAdrDir` return a declaration without creating it.
+Resolved by `trackedDirCandidates` and the corpus resolvers. A `.mstarc` directory key is the only path tried (resolved against the config file's directory; it skips the chain and the empty-dir rule). Otherwise each chain stops at the first directory that exists and holds files; an empty directory counts as absent. When every candidate is absent or empty, the resolver creates `<repo-root>/.agents/<kind>/` unless the caller passes `create: false`. `resolveSpecsDir` also creates a declared `specs_dir` when `create` is not false; `resolveKnowledgeDir`, `resolveAdrDir` and `resolveDecisionsDir` return a declaration without creating it (`resolveTrackedDirFact`).
 
 - `{SPECS_DIR}` (`resolveSpecsDir`): `.mstarc` `specs_dir` (authoritative, skips the chain) → `<repo-root>/.agents/specs/` → `docs/specs/` → repo-root `specs/`, then create `<repo-root>/.agents/specs/`.
 - `{KNOWLEDGE_DIR}` (`resolveKnowledgeDir`): `.mstarc` `knowledge_dir` → `<repo-root>/.agents/knowledge/`, then create that directory.
@@ -94,6 +94,13 @@ This repository commits the seed it generates, `.agents/skills/corpus-discovery/
 
 `.agents/skills/project-decision/SKILL.md` is the fixed read-side router for `{DECISIONS_DIR}`: zero CLI, never embeds mutable rules, and is never edited when rules grow. `seedProjectDecisionSkill` and `renderProjectDecisionSkill` in `packages/engine/src/application/scaffold.ts` write the static body (`mstar harness init --decisions` or `scaffoldHarness({ decisions: true })`); like the corpus-discovery seed it uses `writeIfAbsent`, so an existing file is never overwritten. The body resolves `{DECISIONS_DIR}` (`.mstarc` `decisions_dir` → `.agents/decisions/` → `docs/decisions/`), requires reading `principles.md`, `goals.md` and `autonomy.md` in order before choosing options, checks active `precedents/` matching the decision, and requires exact file-and-rule citations. `mstar lint --type repo-skills` treats `corpus-discovery` and `project-decision` as static built-in skills exempt from `sync_commit` while keeping structure, budget, link and AGENTS-index checks; `mstar audit health` advises `decisions.router-missing` when the router file is absent.
 
+### Conditionally seeded project skills
+
+Two further `.agents/skills/` seeds are written only when their condition or command requests them, under the checkout's main worktree root outside `{HARNESS_DIR}`:
+
+- `.agents/skills/design-system/SKILL.md` — `seedDesignSystemSkill` / `renderDesignSystemSkill` in `packages/engine/src/application/scaffold.ts`. `scaffoldHarness` seeds it only when `hasDesignSystemSurface(repoRoot)` finds `DESIGN.md` or a `design-system/` surface (passing `force: refreshSkills`); `mstar design-md init-skill [--force]` (`packages/commands/src/families/design-md.ts`) is the explicit CLI entry, using `seedDesignSystemSkill` and refreshing an existing root `AGENTS.md` `mstar:repo-skills` marker block when present. The read-only template carries `sync_commit` and `covered_paths` (`DESIGN.md`, `design-system/**`) frontmatter and never requires a plugin or CLI at read time.
+- `.agents/skills/verify-<app>/SKILL.md` — seeded by `mstar verify bootstrap [--project-dir <abs>] [--app <name>] [--force]` together with `features/README.md` (`packages/commands/src/families/verify.ts`). Existing files are preserved unless `--force` is passed; `<app>` defaults to the project directory basename when omitted. `mstar verify doctor` checks `.agents/skills/verify-<app>/` structure, `sync_commit` drift and hermetic-isolation cues read-only. Like the other `.agents/skills/` seeds, these directories are outside document discovery roots and are never listed as corpus documents.
+
 ### README files are navigation
 
 README files in any corpus (including this one) are prose navigation only — no table in them is a registry, and no document owes a README row.
@@ -115,8 +122,8 @@ README files in any corpus (including this one) are prose navigation only — no
 
 ## Where it lives
 
-- Resolvers: `resolveSpecsDir`, `resolveKnowledgeDir`, `resolveAdrDir`, `resolveNotesDir`, `resolvePlanDir`, `resolveIterationDir`, `resolveRunsDir`, `resolveReviewDir`, and `resolveHarnessDir` in `packages/engine/src/kernel/path.ts`; path symbols are summarized in `skills/mstar-conventions/SKILL.md`.
-- Declared overrides: `.mstarc` `[config]` (`specs_dir`, `knowledge_dir`, `adr_dir`, plus `plan_dir`, `iteration_dir`, `runs_dir`, `notes_dir`, `review_dir`); `harness_dir` is parsed and ignored.
+- Resolvers: `resolveSpecsDir`, `resolveKnowledgeDir`, `resolveAdrDir`, `resolveDecisionsDir`, `resolveNotesDir`, `resolvePlanDir`, `resolveIterationDir`, `resolveRunsDir`, `resolveReviewDir`, and `resolveHarnessDir` in `packages/engine/src/kernel/path.ts`; path symbols are summarized in `skills/mstar-conventions/SKILL.md`.
+- Declared overrides: `.mstarc` `[config]` (`specs_dir`, `knowledge_dir`, `adr_dir`, `decisions_dir`, plus `plan_dir`, `sdd_dir`, `iteration_dir`, `runs_dir`, `notes_dir`, `review_dir`, and `design_system_check`); `harness_dir` is parsed and ignored. `sdd_dir` sets the SDD base directory (`sddBaseDir`, default `{HARNESS_DIR}/sdd`); `design_system_check` is parsed into `config.designSystemCheck` and surfaced as `configuredCheck` in `mstar lint --type design-md` output (`packages/commands/src/families/validation.impl.ts`).
 - Git reality check: `mstar harness paths --check`; the harness root is gitignored in this repository's `.gitignore`.
 - Document discovery: `listDocuments` / `getDocument` in `packages/engine/src/kernel/documents.ts`.
 - Seeded retrieval skill: `seedCorpusDiscoverySkill` and `CORPUS_DISCOVERY_SKILL` in `packages/engine/src/application/scaffold.ts`; its bounds, chain parity, rerun preservation and discovery exclusion are asserted in `packages/engine/test/path.test.ts`.

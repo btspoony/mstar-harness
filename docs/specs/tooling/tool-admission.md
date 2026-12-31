@@ -21,7 +21,7 @@ The general primitives are the `mstar` CLI and the folded `mstar_*` MCP command 
 
 | Host package | Dedicated host tool surface |
 | --- | --- |
-| `packages/omp` | No dedicated host tools. Its extensions are `goal-verification` (an opt-in `before_subagent_spawn` verifier family note and `prepareSlow` handoff) and `mcp-identity` (injects the host session id into eligible opted-in MCP calls); neither registers a host tool. |
+| `packages/omp` | No dedicated host tools. Its extensions are `goal-verification` (an opt-in `before_subagent_spawn` verifier family note and `prepareSlow` handoff), `mcp-identity` (injects the host session id into eligible opted-in MCP calls), and `skill-tier` (`packages/omp/src/extensions/skill-tier.ts`, resolves `full` vs `core` from the `skillTier` plugin setting or `MSTAR_SKILL_LEVEL=core` fallback and calls `ctx.hideSkill` on non-core skills under `core`); none registers a host tool. |
 | `packages/dsh` | No dedicated host tools. Gates and host state are implemented through the engine and file-native state under `{HARNESS_DIR}/evidence/dsh-state.json` and `{RUNS_DIR}/<run-id>/agent-flow.jsonl`. |
 | `packages/opencode-v2` | No dedicated host tools: it integrates only through MCP and hooks. |
 
@@ -44,7 +44,7 @@ One record per admitted tool, in `records[]`, with these fields:
 | `justification` | Why the capability cannot be served by the complement alone. Required and non-blank. A `pending-retirement` record states the capability gap pending migration honestly; it does not invent a boundary or protocol rationale. |
 | `protectedControls` | The permission or protocol controls the tool must keep. Required non-empty for `boundary` and `protocol`; may be empty for `measured-gain` and `pending-retirement`. |
 | `retirement` | Required for `pending-retirement`: an object with non-blank `followUp` (the local follow-up issue id) and `target` (the shared command or route that replaces the tool). The checker validates only that both ids are non-blank; it reads no issue store or issue status. |
-| `routingIntents` | The intents this tool owns in the selection evidence fixture, as lowercase intent ids. It is capability evidence for `packages/omp/test/tool-selection.test.ts`, not a runtime routing table. |
+| `routingIntents` | The intents this tool owns, as a non-empty, duplicate-free list of lowercase intent ids. It is validated record evidence for capability ownership, not a runtime routing table. |
 | `distinction` | How this tool differs from another tool claiming the same `primaryInterface`. Required on every member of a repeated interface. |
 | `owner` | The module that registers the tool. The checker resolves it against the repository through its realpath and requires a regular file inside the repository. |
 | `evidence` | The suites that protect the tool's behavior or boundary. The checker resolves every path against the repository through its realpath and requires regular files inside the repository. |
@@ -76,11 +76,9 @@ Each specialized tool's registered description states its own contract: the seat
 
 Results never enumerate an unbounded list. A large collection stays complete in the machine-readable `details` field; bounded refusal details carry their stable code and structured fields. A paginated read-only tool instead returns one bounded page, full pre-truncation counts, and a retrieval handle: the shared `mstar audit validate <report>` command (folded `mstar_audit` MCP action `validate`) returns `counts.violations` and `counts.secrets` totals, `violations` and `secrets` page rows, and `page.nextOffset` (null only at the end), fetched again with the same `report` argument plus `list` and `offset = page.nextOffset` (or with `list` omitted to page both lists together). Its `secrets` rows carry only `line` and `type` and never reproduce secret values.
 
-### Selection evidence fixture
+### Selection intent validation
 
-`packages/omp/test/tool-selection.test.ts` asserts static inventory facts with no model call and no local routing simulator: every intent in its fixed task list is declared by exactly one admitted record's `routingIntents`, and its receipt table covers exactly the admitted inventory. It reads `scripts/tool-admission.manifest.json` directly, so the fixture keeps no second routing table.
-
-The fixture is synthetic: it evidences that the declared capability surface is total and unambiguous, and claims no model efficacy and no observed routing behavior.
+While the inventory is empty, no committed selection-evidence test fixture is maintained. For a non-empty inventory, `scripts/lint-tool-admission.ts` validates that each record's `routingIntents` is a non-empty, duplicate-free list of lowercase intent ids; it does not run a model call, a local routing simulator, or a cross-record intent-coverage fixture, and claims no model efficacy or observed routing behavior.
 
 ### Consumer contract
 
@@ -114,7 +112,7 @@ The inventory is declarative evidence. It is never a second command schema, a ru
 | Checker suite | `scripts/lint-tool-admission.test.ts` |
 | CI entry | `package.json` (`lint:tool-admission`); `.github/workflows/ci.yml` lint job |
 | Registration sources scanned | `packages/omp/src/` (no host tools registered), `packages/dsh/src/` (no host tools registered); `packages/opencode-v2` registers no dedicated host tools |
-| Host extension sources | `packages/omp/src/extensions/goal-verification.ts`, `packages/omp/src/extensions/mcp-identity.ts` |
+| Host extension sources | `packages/omp/src/extensions/goal-verification.ts`, `packages/omp/src/extensions/mcp-identity.ts`, `packages/omp/src/extensions/skill-tier.ts` (covered by `packages/omp/test/skill-tier-extension.test.ts`) |
 
 ## Change obligations
 
@@ -122,5 +120,5 @@ The inventory is declarative evidence. It is never a second command schema, a ru
 - **Removing or renaming one.** Migrate every caller and the protected protocol test, then remove or rename the record. A record left behind fails as `unknown-tool`; a registration left unrecorded fails as `missing-record`.
 - **Retiring a `pending-retirement` tool.** When `retirement.target` lands, remove the registration and its record in the same change; a record without its registration fails as `unknown-tool` and a registration without its record fails as `missing-record`.
 - **Changing a record field or a refusal code.** Update this page and the checker suite in the same change; `pending-retirement` and `tool-admission.retirement-missing` are part of this contract.
-- **Changing a description or a result boundary.** Keep the tool's record, its registered description, and the test that exercises the result boundary in step; a changed audit-validate page size or refusal code updates the `audit.validate` parity tests (`packages/commands/src/families/audit.test.ts`) and this page.
+- **Changing a description or a result boundary.** Keep the tool's record, its registered description, and the test that exercises the result boundary in step; a changed audit-validate page size or refusal code updates the `audit.validate` parity tests (`packages/commands/test/audit.test.ts`) and this page.
 - **Changing the registration shape.** The registration name is an inline string literal in the first `name` property of the descriptor. omp registers with `pi.registerTool`, the inline string key `pi["registerTool"]`, or a `registerTool` identifier; dsh registers with `defineTool` (bare or as `.defineTool`). An indirect name fails closed as `tool-admission.unscannable-registration` with no ID, so the inventory join reports `unknown-tool` and `missing-record`. A template-literal interpolation is scanned as code, not as text. Update the AST scan and its fixture before shipping the new shape.

@@ -3,7 +3,7 @@
 Status: implemented — the iteration integration anchor and its branch-attached checkout are gone; the stack top and one detached delivery worktree carry the model.
 Date: 2026-12-03
 Scope: iteration registration and workflow snapshots (`packages/engine/src/workflow.ts`), plan completion (`execution-coordination.ts`, `coordination-transitions.ts`), whole-chain proof (`coordination.ts`), worktree checks and cleanup (`worktree.ts`, `cleanup.ts`), the store (`store-db.ts`, `migrate.ts`), the CLI verbs, and the `mstar-iteration`, `mstar-branch-worktree`, `mstar-artifacts` and `mstar-conventions` skills.
-Builds on: `docs/adr/implemented/architecture/2026-09-17-standalone-development-completion.md`, `docs/adr/implemented/process/2026-11-23-shared-pr-delivery-and-stacked-iterations.md`.
+Builds on: `docs/adr/archived/architecture/2026-09-17-standalone-development-completion.md` (archived history), `docs/adr/implemented/process/2026-11-23-shared-pr-delivery-and-stacked-iterations.md`.
 
 ## Problem
 

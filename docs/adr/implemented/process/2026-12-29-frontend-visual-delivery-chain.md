@@ -38,3 +38,7 @@ Without a physical gate, visibly drifted implementations reached `on-track` beca
 - Visual `mstar verify packet` calls now fail closed without rendered CP and prototype images, and visual waiver claims fail closed without an active Owner receipt. Existing non-visual flows are unaffected.
 - Blind packets carry exact capture image paths, and successful visual packets add a generated `visual-compare/` directory under the evidence root; `mstar view` shows Prototype vs CP side-by-side and via curtain slider out of the box.
 - Risk: capture gating depends on directory naming conventions (`cp-<k>/<attempt>/captures/`, `prototype/<attempt>/captures/`); producers must follow `mstar-verification/references/execution/browser.md`, and recovery text names the expected directory.
+
+## Addendum (2026-12-31)
+
+The 15-skill `core` membership (`mstar-design-md` and `mstar-design-system` restored to the six `CORE_ENTRY_SKILLS` alongside the nine `COMPANION_SKILLS`) and the visual-evidence gates remain current. What changed one day later is the default tier: per [Default full skill exposure and native plugin core opt-in](../architecture/2026-12-30-default-full-skill-exposure-and-plugin-core-opt-in.md), default installs expose `full`, and `core` is an explicit opt-in (`skillTier: "core"` plugin setting or `MSTAR_SKILL_LEVEL=core` on omp, `MSTAR_SKILL_LEVEL=core` on opencode-v2, `--level core` on `mstar init` / `mstar setup`). Read "default `core`" in the Decision and Consequences above as referring to the opt-in `core` tier's contents, not the default install exposure.

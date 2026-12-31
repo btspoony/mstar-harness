@@ -92,3 +92,11 @@ Every V2 envelope records `tally.calibration_status` (`beta | calibrated`) and `
 - `calibration_status` starts as `beta`: weights are replay-recommended, not final. Promotion to `calibrated` is atomic and evidence-backed, and historical rows keep the version they were scored under. The replay sample had few real defects, so larger-sample recalibration remains open work.
 - The renderer now has two head/meta layouts (V1 and V1.1) selected by readable `tally.confidence`; the collapsed breakdown renders when readable `tally.confidence` or readable `tally.dimensions` is present, legacy V1 rendering stays byte-identical when neither is readable, and any wording/order change to the breakdown belongs in `renderScoreBreakdown` with tests, never in a consumer regex.
 - The breakdown and head consume only validated envelope fields; channel mechanics (upsert markers, byte-budget clamping, external framing) remain outside the engine, and `pr-review.md` stays within its existing line and character budget.
+
+## Addendum (2026-12-31)
+
+`SCORING_V2_SCORE_VERSION` in `packages/engine/src/domains/review-qc/prreview-scoring.ts` is now `"scoring-v2.0-beta.4"` (with `SCORING_V2_CALIBRATION_STATUS` still `"beta"`), superseding the `"scoring-v2.0-beta.3"` pin stated in the Axis 1 and Calibration lifecycle sections above. Envelopes already recorded keep the `score_version` they were computed with.
+
+- Axis 1 (`computeDeliveryScore`) uses beta.4 weighted diminishing deductions with D1–D4 applicability rules (CI-failing applicability and `changedPaths`-derived sensitive surface) and the anti-dilution guard; the `score_version` string is recorded on the tally.
+- `DELIVERY_CAPPED_SCORE_VERSIONS` now lists both `"scoring-v2.0-beta.3"` and `"scoring-v2.0-beta.4"`, so envelopes scored under either version emit their active sufficiency caps rather than dropping the cap breakdown.
+- The Override Invariant and optional `minConfidence` gate semantics are unchanged: `evaluateReviewGate` keeps verdict membership plus the Override Invariant hard veto, score floor, and fail-closed confidence floor, and `verdict` remains derived from merge-class counts.
