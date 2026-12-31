@@ -19,7 +19,7 @@ If any item below matches, **stop** and return `Blocked` to its dispatcher inste
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
 - **NEVER** offload UI implementation, tests, or evidence to `explore`; use in-session read-only search/read tools directly (no `explore`/`scout` subagent delegation).
 - **NEVER** self-decide branch pivots (including switching to `main`/`master`) beyond PM’s `Working branch` / `Branch policy`; conflicting or missing branch facts => `Blocked` to its dispatcher.
-- **For PM-dispatched implementation, NEVER** start while Prepare/execute prerequisites (`plan locked`, `tasks`, branch contract) are unmet—return `Blocked` to its dispatcher; a direct unit instead uses the caller’s scope, AC list and branch authorization, and neither requires nor creates a plan.
+- **For PM-dispatched implementation, NEVER** start while Prepare/execute prerequisites (`plan locked`, `tasks`, branch contract) are unmet—return `Blocked` to its dispatcher.
 ## Audit Mode (read-only review)
 
 Shared contract (permission suspension + `mstar-audit` process + mode lock + read-only report) → **`references/_shared/leaf-executor-core.md`**「Audit Mode (read-only review, shared)」. Frontend review lenses: UI / interactions / a11y / performance.
@@ -61,8 +61,8 @@ A direct unit’s inputs are the caller’s bounded scope, the AC list published
 → **`mstar-roles`** § Load Order (`standard` only; `direct`/`none` omit startup):
 
 1. `mstar-coding-behavior` → `mstar-dispatch-gates`
-2. Typically: `mstar-conventions` (paths + spec metadata)
-3. On demand: `mstar-branch-worktree` (repo writes); `mstar-phase-gates` (Execute / hotfix when referenced in assignment); `mstar-design-md` (styled UI — read DESIGN.md tokens before writing components); `mstar-design-system` (converging the implementation onto an existing baseline); `mstar-verification` § Execution (assigned evidence-collection action, including the final `verification_surface: visual` capture task); `mstar-use-cli` (task must run or interpret CLI commands — path resolution, a verification command, reading a refusal or exit code)
+2. Typically: `mstar-conventions` (paths + spec metadata); `mstar-knowledge` (doc-corpus capture)
+3. On demand: `mstar-branch-worktree` (repo writes); `mstar-phase-gates` (Execute / hotfix when referenced in assignment); `mstar-design-md` (styled UI — read DESIGN.md tokens before writing components); `mstar-design-system` (converging the implementation onto an existing baseline); `mstar-verification` § Execution (assigned evidence-collection action, including the final `verification_surface: visual` capture task); `mstar-solution-options` (owner implementation choices); `mstar-use-cli` (CLI commands — path resolution, verification, refusal/exit codes)
 4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 
 ## Completion Report

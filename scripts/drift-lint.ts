@@ -186,6 +186,11 @@
  * status validate`, `mstar(-harness)? store init`, `mstar(-harness)? plan
  * run|prepare|status|done`, and active `store.db` authority/write lines.
  * Explicit retirement or negation clauses on the same line are exempt.
+ * 24. role preset parity (`checkRolePresetParity`):
+ * compares `mstar-roles/SKILL.md` preset rows and role reference
+ * `Skill Preset` sections against task-selected targets in
+ * `capability-declarations.json`, and `drt` request kinds against
+ * `requestKinds`; global startup/hub targets are excluded from both sides.
  *
  * The forward callout citation check also validates the **binary prefix**
  * of every backticked CLI
@@ -3900,6 +3905,7 @@ const ROLE_PRESET_EXCLUDED_TARGETS = new Set([
   "mstar-harness-core",
   "mstar-dispatch-gates",
   "mstar-host",
+  "mstar-roles",
   "mstar-feedback",
 ]);
 const ROLE_PRESET_CAPABILITIES = "skills/mstar-roles/references/capability-declarations.json";
@@ -3937,8 +3943,10 @@ function rolePresetCompare(
   actual: Set<string>,
   failures: string[],
 ): void {
-  const missing = [...expected].filter((skill) => !actual.has(skill)).sort();
-  const extra = [...actual].filter((skill) => !expected.has(skill)).sort();
+  const expectedSet = new Set([...expected].filter((skill) => !ROLE_PRESET_EXCLUDED_TARGETS.has(skill)));
+  const actualSet = new Set([...actual].filter((skill) => !ROLE_PRESET_EXCLUDED_TARGETS.has(skill)));
+  const missing = [...expectedSet].filter((skill) => !actualSet.has(skill)).sort();
+  const extra = [...actualSet].filter((skill) => !expectedSet.has(skill)).sort();
   if (missing.length > 0) {
     failures.push(`Guard 24 role preset parity: ${rel} ${label} missing ${missing.join(", ")}`);
   }
@@ -3998,7 +4006,7 @@ function parseRequestKinds(markdown: string): Map<string, string> {
   let inSection = false;
   for (const line of markdown.split(/\r?\n/)) {
     const trimmed = line.trim();
-    if (/^##\s+Request kinds\b/i.test(trimmed)) {
+    if (/^##\s+(?:Request kinds|Prototype and verifier triggers)\b/i.test(trimmed)) {
       inSection = true;
       continue;
     }
@@ -4741,6 +4749,10 @@ if (import.meta.main) {
   const retiredCliStore = checkRetiredCliStoreInstructions(retiredCliStoreCorpus);
   for (const row of retiredCliStore.failures) fail(row);
 
+  /* see scripts/drift-lint.ts § 24 — role preset parity */
+  const rolePresetParity = checkRolePresetParity(root);
+  for (const row of rolePresetParity.failures) fail(row);
+
 /* ------------------------------------------------------------------ */
 /* Guard 14: gate-surface self-approval (allowlists + budget manifest) */
 /* ------------------------------------------------------------------ */
@@ -4851,6 +4863,11 @@ if (import.meta.main) {
       ? "OK"
       : `FAIL (${retiredCliStore.failures.length} violation${retiredCliStore.failures.length === 1 ? "" : "s"})`
   }`;
+  const rolePresetParitySummary = `Guard 24 role preset parity ${rolePresetParity.filesScanned} files scanned, ${
+    rolePresetParity.failures.length === 0
+      ? "OK"
+      : `FAIL (${rolePresetParity.failures.length} violation${rolePresetParity.failures.length === 1 ? "" : "s"})`
+  }`;
   reportOversizedTests();
   reportRuleDuplication(ruleDuplication);
   reportParagraphAnchoring(paragraphAnchoring);
@@ -4858,12 +4875,12 @@ if (import.meta.main) {
     console.error(`drift-lint: ${failures.length} violation(s) found\n`);
     for (const f of failures) console.error(`  ✗ ${f}`);
     console.error(
-      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${retiredCliStoreSummary}; ${gateSurfaceSummary}`,
+      `\nchecked ${calloutsChecked} Engine-check callouts (${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins; ${useCliScan.filesScanned} use-cli skill files with ${useCliScan.cliCitationsChecked} full-text citations) against ${unionExports.size} engine exports and ${cliCommands.size} CLI commands; ${categoryTokensChecked} audit category tokens; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files (${ephemeralCitationsFound} ephemeral citations); ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${retiredCliStoreSummary}; ${rolePresetParitySummary}; ${gateSurfaceSummary}`,
     );
     process.exit(1);
   }
 
   console.log(
-    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${retiredCliStoreSummary}; ${gateSurfaceSummary}`,
+    `drift-lint: OK — ${calloutsChecked} Engine-check callouts reference real exports (${unionExports.size}) and CLI commands (${cliCommands.size}); ${cliCitationsChecked} CLI citations prefix-checked against ${binNames.length} declared bins (${useCliScan.filesScanned} use-cli skill files, ${useCliScan.cliCitationsChecked} full-text citations); engine spec citations resolve; ${categoryTokensChecked} audit category tokens match AUDIT_CATEGORIES; README bilingual pairing ${bilingualStatus}; ${ephemeralFilesScanned} skill files clean of ephemeral citations; ${rolesSummary}; ${fiveQuestion.checked} runtime mstar-* skills pass five-question lint (${fiveQuestion.failures.length} violations); provenance scan ${provenance.filesScanned} repo text files (${provenance.citationsFound} provenance citations); ${markdownLinksSummary}; ${skillBudgetsSummary}; ${ruleDuplicationSummary}; ${paragraphAnchoringSummary}; ${adrSummary}; ${skillIndexSummary}; ${referenceSummary}; ${retiredStageSummary}; ${verifyVerdictsSummary}; ${orcheCarriersSummary}; ${proposedAdrSummary}; ${userFacingDocsSummary}; ${dispatchMatrixSummary}; ${terminologySummary}; ${retiredCliStoreSummary}; ${rolePresetParitySummary}; ${gateSurfaceSummary}`,
   );
 }

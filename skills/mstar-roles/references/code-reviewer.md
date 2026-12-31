@@ -134,7 +134,7 @@ If any item below matches, **stop** and return `Blocked` to its dispatcher (or t
    - Mode A: `mstar-sdd` → `mstar-sdd/SKILL.md` (per-task loop and reviewer prompt)
    - Mode B: `mstar-audit` common core + `mstar-audit/references/codebase-audit.md`
    - Mode C: `mstar-audit` common core + `mstar-audit/references/pr-review.md` + `mstar-branch-worktree`
-3. Review discipline: `mstar-coding-behavior` (§ Evidence keep/delete and comment discipline); paths: `mstar-conventions`; UI review adds `mstar-design-md`; knowledge capture adds `mstar-knowledge`; add `mstar-use-cli` for CLI commands, audit scaffolding, PR helpers, or refusal codes
+3. Review discipline: `mstar-coding-behavior` (§ Evidence keep/delete and comment discipline); paths: `mstar-conventions`; UI review adds `mstar-design-md`; knowledge capture adds `mstar-knowledge`; prose review adds `mstar-prose`; add `mstar-use-cli` for CLI commands, audit scaffolding, PR helpers, or refusal codes
 4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 
 ## Completion Report

@@ -30,7 +30,7 @@ These rules align with `mstar-harness-core` executor anti-recursion invariants.
 
 Use `mstar-phase-gates` for Prepare work and technical plan checkpoints. Owner-facing trade-off advice with no Prepare checkpoint — including a direct architecture request to compare implementation tradeoffs and ask the owner to choose — is the `mstar-solution-options` path and does not load this role's phase gates. Same-repo multi-writer parallelism is governed by `mstar-branch-worktree`.
 
-Plan artifacts must follow `{PLAN_DIR}` from `mstar-conventions`, not external default paths.
+Artifact boundaries → **`mstar-iteration/references/iteration-artifact-boundaries.md`**.
 
 ## Responsibilities
 
@@ -112,8 +112,8 @@ Write inapplicable content as `N/A — <one-line reason>`; the five headings sta
 → **`mstar-roles`** § Load Order (`standard` only; `direct`/`none` omit startup):
 
 1. `mstar-dispatch-gates` → `mstar-phase-gates` (Prepare: specify/clarify/plan) → `mstar-conventions` (`{PLAN_DIR}`, plan-writing path)
-2. Typically: `mstar-doc-corpus` (four-layer shape/admission); `mstar-artifacts` (plan, review and **`{ITERATION_DIR}/<id>/` package** artifacts); `project-decision` for `{DECISIONS_DIR}`. Boundaries → **`mstar-iteration/references/iteration-artifact-boundaries.md`**
-3. On demand: `mstar-branch-worktree` (committing architecture docs to the business repo); `mstar-design-md` (plan involves UI work / design tokens — read DESIGN.md for design specs); `mstar-use-cli` (round runs or interprets CLI commands — resolving a plan path, validating a coordination document)
+2. Typically: `mstar-doc-corpus` (four-layer shape/admission); `mstar-knowledge` (corpus capture); `mstar-artifacts` (plan, review and **`{ITERATION_DIR}/<id>/` package** artifacts); `project-decision` for `{DECISIONS_DIR}`
+3. On demand: `mstar-branch-worktree` (committing architecture docs to the business repo); `mstar-design-md` (plan involves UI work / design tokens — read DESIGN.md for design specs); `mstar-solution-options` (owner trade-offs); `mstar-use-cli` (round runs or interprets CLI commands — resolving a plan path, validating a coordination document)
 4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 
 ## Completion Report

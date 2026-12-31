@@ -13,6 +13,7 @@ Lookup material for closure selection in `drt`. The engine SSOT is `mstar-roles/
 - `production-deploy` / `destructive-production-change` / `no-tested-rollback` → `ops-engineer` + `high-risk`
 - `e2e` → `ops-engineer` + `e2e`
 - `documentation` → `writing-specialist` + `doc-corpus`
+- `prose` → `writing-specialist` + `prose`
 - `harness-text` → `prompt-engineer` + `harness-text`
 - `feedback-export` → `writing-specialist` + `feedback-export`
 

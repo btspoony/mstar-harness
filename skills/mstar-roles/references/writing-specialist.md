@@ -80,7 +80,7 @@ One explanation has one home; essential contract facts may repeat locally. Each 
 → **`mstar-roles`** § Load Order (`standard` only; `direct`/`none` omit startup):
 
 1. `mstar-dispatch-gates`
-2. Typically: `mstar-conventions` (where deliverables land under `{HARNESS_DIR}` / `docs/`); `mstar-doc-corpus` (four-layer shape: knowledge, specs, ADR, decisions); `mstar-knowledge` for capture/maintenance; `mstar-artifacts` (when writing plan or review artifacts); `mstar-prose` when the deliverable's prose is judged against HEAD (on demand, never a default load); `mstar-skill-authoring` when the deliverable is a skill body; direct entry: `mstar roles direct --request-kind prose` (or `--role writing-specialist --trigger prose`).
+2. Typically: `mstar-conventions` (deliverable paths); `mstar-doc-corpus` (four-layer shape: knowledge, specs, ADR, decisions); `mstar-knowledge` for capture/maintenance; `mstar-artifacts` (when writing plan or review artifacts); `mstar-prose` when the deliverable's prose is judged against HEAD (on demand, never a default load); `mstar-skill-authoring` when the deliverable is a skill body; `mstar-use-cli` (CLI commands, refusals, exit codes); direct: `mstar roles direct --request-kind prose`.
 3. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 
 ## Completion Report
