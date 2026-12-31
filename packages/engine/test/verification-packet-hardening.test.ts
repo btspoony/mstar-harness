@@ -48,7 +48,7 @@ function planDoc(frontmatter: Record<string, string>, body: string): string {
   return `${lines.join("\n")}\n\n${body}\n`;
 }
 
-function behavioralPlan(planId = "plan-demo"): string {
+function behavioralPlan(planId = "plan-demo", goalLines?: string[]): string {
   return planDoc(
     {
       plan_id: planId,
@@ -62,9 +62,7 @@ function behavioralPlan(planId = "plan-demo"): string {
       "",
       "## Goal Contract",
       "",
-      "### Goals",
-      "",
-      "- G1: Return consistent JSON status",
+      ...(goalLines ?? ["### Goals", "", "- G1: Return consistent JSON status"]),
       "",
       "## Verification Checkpoints",
       "",
@@ -173,6 +171,265 @@ describe("recordVerification packet provenance", () => {
       packetPath: canonical.packet_path,
     });
     expect(res.attempt.verdict).toBe("on-track");
+  });
+});
+
+describe("recordVerification canonical packet observation scope", () => {
+  test("accepts a canonical packet whose Goal Contract and in-slice prose mention diff and verdict markers", () => {
+    const harness = freshHarness("goal-contract-markers");
+    const planPath = writeText(
+      join(harness, "plans", "plan-demo.md"),
+      behavioralPlan("plan-demo", [
+        "### Goals",
+        "",
+        "- G1: Return consistent JSON status",
+        "- G2: Parse @@ -1,3 +1,3 @@ output and ignore diff --git a/x b/x headers",
+        "- QC Verdict: PASS examples stay out of observations",
+      ]),
+    );
+    initVerification({ harnessRoot: harness, runId: "test-run", planId: "plan-demo", planFilePath: planPath });
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "test-run",
+      planId: "plan-demo",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+      inSliceClaims: "covers @@ - and QC Verdict: and diff --git prose",
+    });
+    const res = recordVerification({
+      harnessRoot: harness,
+      runId: "test-run",
+      planId: "plan-demo",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "on-track",
+      packetPath: packet.packet_path,
+      cwd: harness,
+    });
+    expect(res.attempt.verdict).toBe("on-track");
+  });
+
+  test("accepts a canonical packet whose Goal Contract embeds a fenced Observations example", () => {
+    const harness = freshHarness("goal-contract-fenced-observations");
+    const planPath = writeText(
+      join(harness, "plans", "plan-demo.md"),
+      behavioralPlan("plan-demo", [
+        "### Goals",
+        "",
+        "- G1: Return consistent JSON status",
+        "",
+        "```md",
+        "## Observations",
+        "",
+        "- example @@ -1,3 +1,3 @@ and diff --git a/x b/x",
+        "```",
+      ]),
+    );
+    initVerification({ harnessRoot: harness, runId: "test-run", planId: "plan-demo", planFilePath: planPath });
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "test-run",
+      planId: "plan-demo",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+    });
+    const res = recordVerification({
+      harnessRoot: harness,
+      runId: "test-run",
+      planId: "plan-demo",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "on-track",
+      packetPath: packet.packet_path,
+      cwd: harness,
+    });
+    expect(res.attempt.verdict).toBe("on-track");
+  });
+
+  test("refuses a packet whose Observations section carries diff or prior-verdict markers", () => {
+    const markers = ["@@ -1,3 +1,3 @@", "diff --git a/x b/x", "QC Verdict: PASS"];
+    for (const [index, marker] of markers.entries()) {
+      const harness = freshHarness(`observations-contaminated-${index}`);
+      initVerification({ harnessRoot: harness, runId: "test-run", goal: "Synthetic goal." });
+      const packet = buildVerificationPacket({
+        harnessRoot: harness,
+        runId: "test-run",
+        cp: "CP1",
+        observationText: "12 pass\n0 fail\nexit code 0\n",
+      });
+      writeText(packet.packet_path, `${readFileSync(packet.packet_path, "utf8")}${marker}\n`);
+      const err = expectVerificationError(
+        () => recordVerification({
+          harnessRoot: harness,
+          runId: "test-run",
+          cp: "CP1",
+          cpSha: "sha-1",
+          verdict: "on-track",
+          packetPath: packet.packet_path,
+        }),
+        "verify.packet-contaminated",
+      );
+      expect(err.message).toContain("mstar verify packet");
+    }
+  });
+
+  test("refuses spoofed trailing boundaries, fenced boundaries, and a deleted canonical Observations heading", () => {
+    const spoofHarness = freshHarness("observations-spoofed-heading");
+    initVerification({ harnessRoot: spoofHarness, runId: "test-run", goal: "Synthetic goal." });
+    const spoofPacket = buildVerificationPacket({
+      harnessRoot: spoofHarness,
+      runId: "test-run",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+    });
+    writeText(
+      spoofPacket.packet_path,
+      `${readFileSync(spoofPacket.packet_path, "utf8")}@@ -1,3 +1,3 @@\n\n## Observations\n\n12 pass\n0 fail\nexit code 0\n`,
+    );
+    const spoofErr = expectVerificationError(
+      () => recordVerification({
+        harnessRoot: spoofHarness,
+        runId: "test-run",
+        cp: "CP1",
+        cpSha: "sha-1",
+        verdict: "on-track",
+        packetPath: spoofPacket.packet_path,
+      }),
+      "verify.packet-contaminated",
+    );
+    expect(spoofErr.message).toContain("mstar verify packet");
+
+    const deletedHarness = freshHarness("observations-deleted-heading");
+    const planPath = writeText(
+      join(deletedHarness, "plans", "plan-demo.md"),
+      behavioralPlan("plan-demo", [
+        "### Goals",
+        "",
+        "- G1: Return consistent JSON status",
+        "",
+        "```md",
+        "## Observations",
+        "",
+        "- example heading kept in Goal Contract",
+        "```",
+      ]),
+    );
+    initVerification({ harnessRoot: deletedHarness, runId: "test-run", planId: "plan-demo", planFilePath: planPath });
+    const deletedPacket = buildVerificationPacket({
+      harnessRoot: deletedHarness,
+      runId: "test-run",
+      planId: "plan-demo",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+    });
+    const packetBody = readFileSync(deletedPacket.packet_path, "utf8");
+    writeText(
+      deletedPacket.packet_path,
+      packetBody.replace("\n## Observations\n\n### Producer Observation", "\n### Producer Observation"),
+    );
+    const deletedErr = expectVerificationError(
+      () => recordVerification({
+        harnessRoot: deletedHarness,
+        runId: "test-run",
+        planId: "plan-demo",
+        cp: "CP1",
+        cpSha: "sha-1",
+        verdict: "on-track",
+        packetPath: deletedPacket.packet_path,
+        cwd: deletedHarness,
+      }),
+      "verify.packet-contaminated",
+    );
+    expect(deletedErr.message).toContain("mstar verify packet");
+
+    const appendedBoundaryHarness = freshHarness("observations-appended-boundary");
+    initVerification({ harnessRoot: appendedBoundaryHarness, runId: "test-run", goal: "Synthetic goal." });
+    const appendedBoundaryPacket = buildVerificationPacket({
+      harnessRoot: appendedBoundaryHarness,
+      runId: "test-run",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+    });
+    writeText(
+      appendedBoundaryPacket.packet_path,
+      `${readFileSync(appendedBoundaryPacket.packet_path, "utf8")}@@ -1,3 +1,3 @@\n\n## Live Feature Invariants (Preserve Over Mock Data)\n\n## Prototype Baseline\n\n- prototype_revision: p1\n\n## Observations\n\n12 pass\n0 fail\nexit code 0\n`,
+    );
+    const appendedBoundaryErr = expectVerificationError(
+      () => recordVerification({
+        harnessRoot: appendedBoundaryHarness,
+        runId: "test-run",
+        cp: "CP1",
+        cpSha: "sha-1",
+        verdict: "on-track",
+        packetPath: appendedBoundaryPacket.packet_path,
+      }),
+      "verify.packet-contaminated",
+    );
+    expect(appendedBoundaryErr.message).toContain("mstar verify packet");
+
+    const fencedBoundaryHarness = freshHarness("observations-fenced-boundary");
+    initVerification({ harnessRoot: fencedBoundaryHarness, runId: "test-run", goal: "Synthetic goal." });
+    const fencedBoundaryPacket = buildVerificationPacket({
+      harnessRoot: fencedBoundaryHarness,
+      runId: "test-run",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+    });
+    const originalFencedBody = readFileSync(fencedBoundaryPacket.packet_path, "utf8");
+    const fencedBody = originalFencedBody.replace(
+      "\n## Prototype Baseline\n",
+      "\n```\n## Prototype Baseline\n",
+    );
+    expect(fencedBody).not.toBe(originalFencedBody);
+    expect(fencedBody).toContain("\n```\n## Prototype Baseline\n");
+    writeText(
+      fencedBoundaryPacket.packet_path,
+      `${fencedBody}\`\`\`\n\n@@ -1,3 +1,3 @@\n\n## Prototype Baseline\n\n- prototype_revision: p1\n\n## Observations\n\n12 pass\n0 fail\nexit code 0\n`,
+    );
+    const fencedBoundaryErr = expectVerificationError(
+      () => recordVerification({
+        harnessRoot: fencedBoundaryHarness,
+        runId: "test-run",
+        cp: "CP1",
+        cpSha: "sha-1",
+        verdict: "on-track",
+        packetPath: fencedBoundaryPacket.packet_path,
+      }),
+      "verify.packet-contaminated",
+    );
+    expect(fencedBoundaryErr.message).toContain("mstar verify packet");
+
+    const fencedAnchorHarness = freshHarness("observations-fenced-anchor");
+    initVerification({ harnessRoot: fencedAnchorHarness, runId: "test-run", goal: "Synthetic goal." });
+    const fencedAnchorPacket = buildVerificationPacket({
+      harnessRoot: fencedAnchorHarness,
+      runId: "test-run",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+    });
+    const originalFencedAnchorBody = readFileSync(fencedAnchorPacket.packet_path, "utf8");
+    const fencedAnchorBody = originalFencedAnchorBody.replace(
+      "\n## Goal Contract\n\n",
+      "\n## Goal Contract\n\n```\n",
+    );
+    expect(fencedAnchorBody).not.toBe(originalFencedAnchorBody);
+    expect(fencedAnchorBody).toContain("\n## Goal Contract\n\n```\n");
+    writeText(
+      fencedAnchorPacket.packet_path,
+      `${fencedAnchorBody}\`\`\`\n\n@@ -1,3 +1,3 @@\n\n## Live Feature Invariants (Preserve Over Mock Data)\n\n## Prototype Baseline\n\n- prototype_revision: p1\n\n## Observations\n\n12 pass\n0 fail\nexit code 0\n`,
+    );
+    const fencedAnchorErr = expectVerificationError(
+      () => recordVerification({
+        harnessRoot: fencedAnchorHarness,
+        runId: "test-run",
+        cp: "CP1",
+        cpSha: "sha-1",
+        verdict: "on-track",
+        packetPath: fencedAnchorPacket.packet_path,
+      }),
+      "verify.packet-contaminated",
+    );
+    expect(fencedAnchorErr.message).toContain("mstar verify packet");
   });
 });
 

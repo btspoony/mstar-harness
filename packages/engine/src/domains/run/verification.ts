@@ -1750,6 +1750,56 @@ function hasCanonicalPacketProvenance(content: string): boolean {
   return CANONICAL_PACKET_METADATA_MARKERS.every((marker) => content.includes(marker));
 }
 
+function extractCanonicalObservationsSlice(content: string): string | null {
+  const lines = content.split(/\r?\n/);
+  let invariantsLine = -1;
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = /^ {0,3}##\s+(.*?)\s*#*\s*$/.exec(lines[index]!);
+    if (match !== null && match[1]!.trim() === "Live Feature Invariants (Preserve Over Mock Data)") {
+      invariantsLine = index;
+      break;
+    }
+  }
+  if (invariantsLine === -1) return null;
+  const headings: Array<{ index: number; title: string }> = [];
+  for (let index = invariantsLine + 1; index < lines.length; index += 1) {
+    const match = /^ {0,3}##\s+(.*?)\s*#*\s*$/.exec(lines[index]!);
+    if (match !== null) headings.push({ index, title: match[1]!.trim() });
+  }
+  const isCanonicalBulletBlock = (startLine: number, endLine: number, firstBulletPrefix: string): boolean => {
+    let firstContentSeen = false;
+    for (let line = startLine; line < endLine; line += 1) {
+      const trimmed = lines[line]!.trim();
+      if (trimmed === "") continue;
+      if (!trimmed.startsWith("- ")) return false;
+      if (!firstContentSeen) {
+        if (!trimmed.startsWith(firstBulletPrefix)) return false;
+        firstContentSeen = true;
+      }
+    }
+    return firstContentSeen;
+  };
+  for (let headingIndex = 0; headingIndex < headings.length; headingIndex += 1) {
+    const prototype = headings[headingIndex]!;
+    if (prototype.title !== "Prototype Baseline") continue;
+    const prototypeNext = headings[headingIndex + 1] ?? null;
+    const prototypeEnd = prototypeNext === null ? lines.length : prototypeNext.index;
+    if (!isCanonicalBulletBlock(prototype.index + 1, prototypeEnd, "- prototype_revision:")) continue;
+    if (prototypeNext === null) return null;
+    let observations = prototypeNext;
+    if (observations.title === "Visual Captures") {
+      const capturesNext = headings[headingIndex + 2] ?? null;
+      if (capturesNext === null || capturesNext.title !== "Observations") return null;
+      if (!isCanonicalBulletBlock(observations.index + 1, capturesNext.index, "- prototype:")) return null;
+      observations = capturesNext;
+    } else if (observations.title !== "Observations") {
+      return null;
+    }
+    return lines.slice(observations.index + 1).join("\n");
+  }
+  return null;
+}
+
 type PacketHeaderMetadata = {
   runId: string | null;
   planId: string | null;
@@ -1769,12 +1819,12 @@ function parsePacketHeaderMetadata(content: string): PacketHeaderMetadata {
   };
 }
 
-function inspectObservationFile(
+function readObservationFile(
   filePath: string,
   field: string,
   sddCtx: SddBoundaryContext,
   packetGuards: boolean,
-): { resolvedPath: string; content: string; warnings: string[] } {
+): { resolvedPath: string; realPath: string; content: string; warnings: string[] } {
   if (typeof filePath !== "string" || filePath.trim() === "") {
     throw new VerificationError("verify.invalid-input", `${field} must be a non-empty file path.`, { field });
   }
@@ -1792,8 +1842,18 @@ function inspectObservationFile(
     checkObservationPathRules(realPath, field, resolvedPath, realPath, warnings, packetGuards);
   }
   const content = ensureReadableFile(resolvedPath, field);
-  checkObservationTextRules(content, field, resolvedPath, realPath, warnings, packetGuards);
-  return { resolvedPath, content, warnings };
+  return { resolvedPath, realPath, content, warnings };
+}
+
+function inspectObservationFile(
+  filePath: string,
+  field: string,
+  sddCtx: SddBoundaryContext,
+  packetGuards: boolean,
+): { resolvedPath: string; content: string; warnings: string[] } {
+  const inspected = readObservationFile(filePath, field, sddCtx, packetGuards);
+  checkObservationTextRules(inspected.content, field, inspected.resolvedPath, inspected.realPath, inspected.warnings, packetGuards);
+  return { resolvedPath: inspected.resolvedPath, content: inspected.content, warnings: inspected.warnings };
 }
 
 function nestedEvidencePlanId(harnessRoot: string, runId: string, evidenceRoot: string): string | null {
@@ -3284,7 +3344,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       "packets_dir",
     );
     ensureReadableFile(packetPath, "packetPath");
-    const inspectedPacket = inspectObservationFile(packetPath, "packetPath", sddCtx, true);
+    const inspectedPacket = readObservationFile(packetPath, "packetPath", sddCtx, true);
     if (!hasCanonicalPacketProvenance(inspectedPacket.content)) {
       throw new VerificationError(
         "verify.packet-contaminated",
@@ -3292,6 +3352,22 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         { field: "packetPath", path: packetPath, recovery: packetRecovery },
       );
     }
+    const observationsSlice = extractCanonicalObservationsSlice(inspectedPacket.content);
+    if (observationsSlice === null) {
+      throw new VerificationError(
+        "verify.packet-contaminated",
+        `Packet is missing the canonical Prototype Baseline -> Observations structure; tampered or hand-authored packets are refused. ${packetRecovery}`,
+        { field: "packetPath", path: packetPath, recovery: packetRecovery },
+      );
+    }
+    checkObservationTextRules(
+      observationsSlice,
+      "packetPath",
+      inspectedPacket.resolvedPath,
+      inspectedPacket.realPath,
+      inspectedPacket.warnings,
+      true,
+    );
     packetMeta = parsePacketHeaderMetadata(inspectedPacket.content);
     const requestedPlanId = input.planId?.trim() ?? "";
     const packetTargetMatches =
