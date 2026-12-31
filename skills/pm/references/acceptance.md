@@ -4,11 +4,11 @@ Extends `skills/pm/SKILL.md`; read before acceptance/`Done`. `pm` signs off; spe
 
 ## Evidence-first procedure
 
-1. Direct Contract is the default: Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; no run registration, SDD workspace or formal acceptance report is required. This report is for activated lifecycles only. Strict Review-Once: PR-bot repos have zero local static seats after writing and no local static re-review of bot-fix deltas after PR open; no-bot/offline repos may optionally run one unified `code-reviewer`. High-risk designs may take one pre-write challenge.
+1. Direct Contract is the default: Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; no run registration, SDD workspace or acceptance report is needed; this report covers activated lifecycles only. Strict Review-Once: PR-bot repos have zero local static seats after writing and no local static re-review of bot-fix deltas after PR open; no-bot/offline repos may run one unified `code-reviewer`. High-risk designs may take one pre-write challenge.
 2. Verify `plan_id`, `Review cwd`/`Worktree path`, `Working branch`, `Review range / Diff basis` against locked review scope and checkout with text-identical fields; fix scope or integrate via coordinator, never switch tracks. Check the plan's `## Review Gate Summary` line `ADR: <path|none>`: a named implemented record exists in the delivery branch, or the line is `none`.
 3. Read L1/verifier reports, SDD evidence, CI and prior acceptance/QA reports; verdicts are not runtime logs; scores or approval never satisfy an AC or replace missing/failed/stale observations.
 4. Map each required AC (goal -> AC -> task -> evidence) with revisions and coverage state/reason, never inferred. Reuse evidence only with matching input identity (`scoped-check`); surfaces/CP per `mstar-phase-gates/references/verification.md`; later HEADs invalidate only affected claims.
-5. Fill named gaps only under § Narrow acceptance-execution exception or return a bounded evidence task to its owning session; before `Done`/close run `mstar verify status --run <id>` and resolve memos via `mstar verify resolve-memo --run <id>`. Incomplete verification soft-lands as `recovery.warnings`; preserve failures and mark unsupported ACs unverified.
+5. Fill named gaps only under § Narrow acceptance-execution exception or return a bounded evidence task to its owning session; before `Done`/close run `mstar verify status --run <id>` and resolve memos via `mstar verify resolve-memo --run <id>` (coordinator seat only; `fixed-and-reverified` needs the latest post-failure `on-track` attempt for the CP, `owner-waived` non-empty `--reason` + active Owner receipt, `plan-reopened` does not waive). Incomplete verification soft-lands as `recovery.warnings`; preserve failures and mark unsupported ACs unverified.
 6. Findings cleanup/disposition → `mstar-artifacts/references/severity-and-findings.md`; `Approve with residuals`/open issues disclose severity, tracking, owner/target and blocker-defer status; close only with verified disposition; waivers keep `pm` + user/architect alignment; reviewers never close issues or mark Done.
 7. Land the report and AC mapping in the plan's `## PM Acceptance Summary`, then run completion with review and route proof; Done does not discharge delivery.
 
@@ -22,7 +22,7 @@ Supply only the dispatch envelope; record eligibility out of band (family, cross
 
 `pm` may run one short bounded check for a named AC/evidence gap: state AC, command, selector, checkout, expected observable and bound before; record outcome/provenance after; reuse covered evidence.
 
-- No product-code edits, test authoring, implementation, long suites, unrestricted verification, deployment or specialist ops — delegate those; full-suite permission stays user-owned. Devices, deployments, live providers, named accounts and installed artifacts need authorized independent `mstar-e2e`; owner-confirmed `visual` + `final` authorizes local build/serve capture; scope → `mstar-harness-core` § 定向执行与验证边界.
+- No product-code edits, test authoring, long suites, unrestricted verification, deployment or specialist ops — delegate those; full-suite permission stays user-owned. Devices, deployments, live providers, named accounts and installed artifacts need authorized independent `mstar-e2e`; owner-confirmed `visual` + `final` authorizes local build/serve capture; scope → `mstar-harness-core` § 定向执行与验证边界.
 
 ## Retained evidence / provenance
 
@@ -62,6 +62,6 @@ generated_at: <ISO-8601 date-time>
 
 ## Public completion and recovery
 
-Completion records `acceptance: {gate: "pm-acceptance", decision: "pass", report: "<real report path>"}` only for a passing report/decision. Pre-rename completions carry `qa` through one read-side acknowledgement; writes emit only `acceptance`. Absent/non-pass/imperfect reports soft-land as `recovery.warnings[]`; open `coordination.steering-unresolved` and safety guards hard-refuse.
+Completion lands the verdict in the plan's `## PM Acceptance Summary` and sets front matter `status: Done`; closeout (`mstar run archive`) runs only after delivery merge per Run Close Out, never at plan acceptance. Absent/non-pass/imperfect reports soft-land as `recovery.warnings[]`; open `coordination.steering-unresolved` and safety guards hard-refuse.
 
 Acceptance defaults to `pm-acceptance`; `acceptanceGate`/`--acceptance-gate` are retired and acceptance is never an owner selector. The execution-state mandatory-row recovery mode is retired: recover through the run ledger and `mstar run track --run <id>`, preserve readable historical QA evidence, and never recreate store-backed completion rows or aliases.

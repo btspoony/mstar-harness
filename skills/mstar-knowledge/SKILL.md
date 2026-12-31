@@ -43,11 +43,11 @@ One artifact family (`{KNOWLEDGE_DIR}` + `<repo-root>/CONCEPTS.md`), one shape (
 
 ## Workflow
 
-**Capture**（详情 → **`references/capture-workflow.md`**）: 自检门禁 Q1–Q8 → Bug / Knowledge 轨与 Full / Lightweight 模式 → Phase 1–7 Gather → Overlap → Write → Discoverability → CONCEPTS.md → Placement（`{KNOWLEDGE_DIR}/<category>/<slug>.md`，无登记步骤）→ Refresh trigger。知识文档属 Git 通道；迭代随 layer ref，独立 plan 在 PR 前把 disposition 记入任务/PR completion 或 plan `## Review Gate Summary`。Owner feedback 走 Lightweight mode（`references/capture-and-maintain-entries.md`）。
+**Capture**（详情 → **`references/capture-workflow.md`**）: 自检 Q1–Q8 → Bug/Knowledge 轨与 Full/Lightweight → Phase 1–7 Gather → Overlap → Write → Discoverability → CONCEPTS.md → Placement（`{KNOWLEDGE_DIR}/<category>/<slug>.md`，无登记）→ Refresh trigger。知识文档属 Git 通道；迭代随 layer ref，独立 plan 在 PR 前记 disposition 到任务/PR completion 或 `## Review Gate Summary`。Owner feedback 走 Lightweight mode（`references/capture-and-maintain-entries.md`）。
 
-**Maintain**（仅从其 triggers 进入）: audit existing `{KNOWLEDGE_DIR}` documents against the current codebase until trustworthy; outcomes `Keep` / `Update` / `Consolidate` / `Replace` / `Delete`, the future-decision-value criterion, scope selection and Phase 1–6 procedure → **`references/maintain-classification.md`** 与 **`references/maintain-workflow.md`**；bootstrap mode → **`references/project-knowledge-bootstrap.md`**；CONCEPTS admission → **`references/concepts-vocabulary.md`**。
+**Maintain**（仅从其 triggers 进入）: audit `{KNOWLEDGE_DIR}` docs against current codebase until trustworthy; outcomes `Keep` / `Update` / `Consolidate` / `Replace` / `Delete`, future-decision-value criterion, scope, Phase 1–6 procedure → **`references/maintain-classification.md`** 与 **`references/maintain-workflow.md`**；bootstrap mode → **`references/project-knowledge-bootstrap.md`**；CONCEPTS admission → **`references/concepts-vocabulary.md`**。
 
-**Optional validator**: `mstar lint --type compound <doc-path>`（`validateSchemaYaml`、`assertKnowledgeDocumentCompleteness`）；`mstar lint --type knowledge [dir]` 发现配置 `{KNOWLEDGE_DIR}` 下每篇文档并按 schema 校验（需已解析 harness root，无 store、无登记步骤）。On `fail`, do not proceed — fix and re-run（契约 → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts）。
+**Optional validator**: `mstar lint --type compound <doc-path>`（`validateSchemaYaml`、`assertKnowledgeDocumentCompleteness`）；`mstar lint --type knowledge [dir]` 发现 `{KNOWLEDGE_DIR}` 下每篇文档并按 schema 校验（需 harness root，无 store/登记）。两者输出非阻断 `compound.knowledge.stale`/`sync-commit-invalid` 与 `compound.reference-missing` advisories；`--diff-base <ref>` 将显式 repo 路径 `compound.reference-missing` 变更行升级为 exit 1。On `fail`, fix and re-run（契约 → `mstar-use-cli/references/checks-and-lints.md`）。
 
 ## Evidence
 

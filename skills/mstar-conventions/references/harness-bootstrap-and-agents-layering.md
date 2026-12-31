@@ -21,9 +21,9 @@
 7. 校准根 `AGENTS.md`：只保留仓库级长期约束，显式引用 `.agents/AGENTS.md` 作为 harness SSOT。
 8. 仅在确有稳定边界时新增目录级 `AGENTS.md`（如 `contracts/`、`gateway/`、`sdk/`）。
 
-**程序化路径**：`mstar harness init [path]`（默认 cwd）调用 engine `scaffoldHarness` 完成步骤 1、4、6 —— 写 `.mstarc`（缺失时）、建进程目录与 tracked 语料、种子 ADR 树、收敛 canonical `.gitignore`、写 `.agents/AGENTS.md`（已存在则跳过）；随后 `mstar store upgrade --operator <name>` 完成步骤 2 的 collaboration lane 建立/升级。两者均幂等，重跑只补缺失件。步骤 3 的 per-plan 子目录与步骤 5、7、8 按需处理。
+**程序化路径**：`mstar harness init [path] [--decisions] [--refresh-skills]`（cwd）调用 engine `scaffoldHarness` 完成步骤 1、4、6（`--decisions` 建 decisions 种子/router；`--refresh-skills` 覆盖静态 `.agents/skills` 模板，拒 symlink）—— 写 `.mstarc`、建进程目录与 tracked 语料、收敛 canonical `.gitignore`、写 `.agents/AGENTS.md`（已存在则跳过）；随后 `mstar store upgrade --operator <name>` 完成步骤 2 lane 建立/升级。两者幂等，重跑只补缺失件。步骤 3 的 per-plan 子目录与步骤 5、7、8 按需处理。
 
-**根与布局键契约**：scaffold 与路径解析固定 `<repo-root>/.mstar`。`.mstarc` 的 `harness_dir` 键解析后**忽略**（不移动根、不报错）；`project_dir` 键以 `harness.layout-key-retired` 拒绝并给出移除与 `notes_dir` 迁移 recovery。`.mstarc` 只在仓库内无可解析声明时写入，已有文件永不改写。
+**根与布局键契约**：scaffold 与路径解析固定 `<repo-root>/.mstar`。`.mstarc` 的 `harness_dir` 键解析后**忽略**；`project_dir` 键以 `harness.layout-key-retired` 拒绝并给出 recovery。`.mstarc` 已有键永不覆盖（仅缺失时写入）；`mstar harness init --decisions` 缺失时回填有效 regular `.mstarc`（保留 EOL/既有键，跳过 symlink）。
 
 **gitignore 归一化契约**：scaffold 对默认布局的根 `.gitignore` 做收敛（分区、去重冗余宽规则、错位主宽规则前移、补齐 canonical negation 顺序），保证 tracked 结果（AGENTS/knowledge/specs）不因错序 fence 被忽略，且用户针对性规则的字面意图最后生效；每次变更均在 scaffold 输出中报告。
 

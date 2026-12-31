@@ -20,7 +20,7 @@
 
 ## `{ITERATION_DIR}` 与 `{NOTES_DIR}` 规则
 - **`delivery-compass.md`**：唯一 canonical 路径 `{ITERATION_DIR}/<iteration-id>/delivery-compass.md`（authored 范围输入，frontmatter 标 `iteration_id`；非运行状态权威）。package `README.md` 与根 README 保留为散文，不维护登记行。
-- **`{NOTES_DIR}`**：engine 不读、不列、不校验；dated 目录由写入者按需创建，`mstar harness paths --check` 只证明 `{NOTES_DIR}` 被 Git 忽略。三层记忆（planboard 速记板 → 长期 dated notes → collaboration 库）各自独立，不与过程草稿混写。
+- **`{NOTES_DIR}`**：run-ledger/schema 门禁不读、不校验；dated 目录由写入者按需创建，`mstar harness paths --check` 只证明 `{NOTES_DIR}` 被 Git 忽略。`mstar view` 会索引其中 bundles/skill-drafts，`mstar verify` 读取 `{NOTES_DIR}/**/owner-decisions.md` Owner waiver receipts。三层记忆各自独立，不与过程草稿混写。
 
 ## 与 plan 输入及 review bundle 的链接
 - plan 的权威设计输入写在正文链接或 frontmatter 来源引用（优先 `{SPECS_DIR}`、`{DECISIONS_DIR}`、compass `iteration_compass`、相关 knowledge/ADR 路径）。implement 前先读当轮相关 `active` 文档与链接输入，并与主 plan 核对；不得未读链接文档就静默偏离其中决策（需偏离先回写 knowledge/spec/decision 或 plan 并走 PM/architect 门禁）。

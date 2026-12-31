@@ -28,7 +28,7 @@ Applies after Phase 1 via `pm-iteration`. Worktree isolation remains active unle
 4. **验证 / PM Acceptance**：保持 `InReview`，用 `mstar verify status --run <id>` 读取证据与 checkpoint；仅激活生命周期时执行 PM Acceptance（`skills/pm/references/acceptance.md`）。问题写入 plan-linked issues；未处置 Steering Memo 硬停。
 5. **Publish layer**：按 `references/pr-stack.md`「Sizing」测 range、build 与 final-tree check，写 `PR stack` 行，push layer ref 并开 PR。
 6. **Drive merge**：按 `mstar-delivery/references/pr-delivery.md` 处理 CI/review、thread gate 与 merge authorization；发布或 merge-ready 不等于 Done。
-7. **Git landing proof**：PR merge 后 fetch target，执行 `mstar run land --run <id> --track <track-id> [--merge-commit <sha>]`。它通过纯 Git `proveLandedDelivery` 验证 accepted content 已到 target；失败保持当前状态并修复，不伪造 landed。
+7. **Git landing proof**：PR merge 后 fetch target，执行 `mstar run land --run <id> --track <track-id> [--merge-commit <sha>]`。它通过纯 Git `proveLandedDelivery` 验证 accepted content 已到 target；未处置 Steering Memo 拒绝 `coordination.steering-unresolved`；失败保持当前状态并修复，不伪造 landed。
 8. **Done + compound**：landed evidence 齐备后把 plan 标 `Done`，同步 compass。执行 `mstar-knowledge` compound disposition 并写 plan `## Review Gate Summary`；有 tracked 变更才提交并推进 layer，reasoned `skipped` 不建空提交。
 9. 回到下一个 ready plan/wave。
 全部 plan `Done` → 停止 per-plan loop，打印 `## Phase 3: iteration-close`，执行 `references/phase-3-iteration-close.md`。

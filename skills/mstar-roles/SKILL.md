@@ -34,14 +34,14 @@ Summary only — each role reference owns its named member list and triggers (se
 
 | Role | Preset menu |
 | --- | --- |
-| `fullstack-dev*`, `frontend-dev` | `mstar-coding-behavior`, `mstar-conventions`, `mstar-branch-worktree`, `mstar-phase-gates`, `mstar-design-md`, `mstar-design-system`, `mstar-verification`, `mstar-solution-options`, `mstar-use-cli` |
-| `architect` | `mstar-phase-gates`, `mstar-conventions`, `mstar-doc-corpus`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-design-md`, `mstar-solution-options`, `mstar-use-cli` |
+| `fullstack-dev*`, `frontend-dev` | `mstar-coding-behavior`, `mstar-conventions`, `mstar-knowledge`, `mstar-branch-worktree`, `mstar-phase-gates`, `mstar-design-md`, `mstar-design-system`, `mstar-verification`, `mstar-solution-options`, `mstar-use-cli` |
+| `architect` | `mstar-phase-gates`, `mstar-conventions`, `mstar-doc-corpus`, `mstar-knowledge`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-design-md`, `mstar-solution-options`, `mstar-use-cli` |
 | `prototyper` | `mstar-design-system`, `mstar-design-md`, `mstar-branch-worktree`, `mstar-conventions`, `mstar-solution-options`, `mstar-use-cli` |
 | `verifier` | Role-owned `references/verifier-methods.md`; presets: `mstar-verification`, `mstar-design-md`, `mstar-use-cli` (read-only) |
-| `code-reviewer` | `mstar-sdd`, `mstar-audit`, `mstar-coding-behavior`, `mstar-conventions`, `mstar-prose`, `mstar-branch-worktree`, `mstar-use-cli` |
+| `code-reviewer` | `mstar-sdd`, `mstar-audit`, `mstar-coding-behavior`, `mstar-conventions`, `mstar-design-md`, `mstar-knowledge`, `mstar-prose`, `mstar-branch-worktree`, `mstar-use-cli` |
 | `ops-engineer` | `mstar-coding-behavior`, `mstar-conventions`, `mstar-branch-worktree`, `mstar-phase-gates`, `mstar-verification`, `mstar-e2e`, `mstar-solution-options`, `mstar-use-cli` |
-| `writing-specialist` | `mstar-prose` (on demand), `mstar-conventions`, `mstar-doc-corpus`, `mstar-artifacts`, `mstar-skill-authoring`, `mstar-use-cli` |
-| `prompt-engineer` | `mstar-phase-gates`, `mstar-conventions`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-skill-authoring`, `mstar-use-cli` (not `mstar-coding-behavior`) |
+| `writing-specialist` | `mstar-prose` (on demand), `mstar-conventions`, `mstar-doc-corpus`, `mstar-knowledge`, `mstar-artifacts`, `mstar-skill-authoring`, `mstar-use-cli` |
+| `prompt-engineer` | `mstar-phase-gates`, `mstar-conventions`, `mstar-knowledge`, `mstar-artifacts`, `mstar-branch-worktree`, `mstar-skill-authoring`, `mstar-use-cli` (not `mstar-coding-behavior`) |
 
 Layer 0 identities (`orche`/`mgr`/`pm`/`drt`) enter through their own skills (`orche`, `mgr`, `pm`/`pm-iteration`, `drt`) and `mstar-harness-core/references/entry-contract.md`; this hub maps only the 10 leaf roles.
 

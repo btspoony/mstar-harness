@@ -50,7 +50,7 @@ Git-derived checks derive the main worktree, the current branch and clean-state 
 
 A repository has two separate runtime authority surfaces: the collaboration lane (`collaboration_meta.authority_state` for local/mirror; bound provider for remote) governing issue, milestone and repository-binding operations, and file-native run state in `{RUNS_DIR}/<id>/ledger.json` governing run and track progress. Use `mstar status snapshot` to list active runs and `mstar run status --run <id>` to inspect one ledger.
 
-There is no execution store to initialize, activate or upgrade, and no execution session token. Run ledgers need only `mstar run init` (plus `--run <id>` on later verbs). Collaboration commands need an ACTIVE collaboration lane: when none exists they refuse `collaboration.not-initialized` (exit 1), recovered by `mstar store upgrade --operator <name>` (after `mstar harness init` if `{HARNESS_DIR}` itself is missing).
+There is no execution store to initialize, activate or upgrade, and no execution session token. Run ledgers need only `mstar run init` (plus `--run <id>` on later verbs). Collaboration commands need an ACTIVE collaboration lane: when none exists they refuse `collaboration.not-initialized` (exit 1), recovered by `mstar store upgrade --operator <name>` (after `mstar harness init` if `{HARNESS_DIR}` itself is missing). Leaf-seat sessions (`MSTAR_LEAF_SEAT=1` / `DSH_MSTAR_LEAF_SEAT=1`) cannot call coordinator-seat verbs: `verify resolve-memo`/`unlock-tests` refuse `verify.leaf-seat-forbidden`, `run archive` refuses `run.leaf-seat-forbidden`, `view decide` refuses `view.leaf-seat-forbidden`.
 
 Issue mutations require `--actor` (`pm` | `mgr` | `orche`) and, on CAS-guarded verbs (`triage`/`close`/`reopen`/`waive`/`duplicate`/`supersede`/`link`), `--expect <n>` from `mstar issue show --id <id>`; `milestone assign` requires `--expect-issue <n>` plus `--reason`. Host-provided session identity is attribution only and is never a credential a caller declares or forwards.
 
@@ -63,6 +63,9 @@ Issue mutations require `--actor` (`pm` | `mgr` | `orche`) and, on CAS-guarded v
 | `--operation-id` | Replay key on `mstar issue` write verbs (auto-generated when omitted; pass explicit stable id for retry-safe writes). `milestone` and `store collaboration bind` use `--operation <id>` instead |
 | Issue revision | Current issue revision from `mstar issue show --id <id>`, passed as `--expect` on issue CAS verbs and `--expect-issue` on `milestone assign` |
 | `--harness <abs>` | Explicit control harness root for non-Git cwd, MCP callers or ambiguous discovery; never moves the Git-derived main root |
+| `--packet <abs>` | Canonical blind packet path from `mstar verify packet`; required for `--verdict on-track` on `visual`/`behavioral` |
+| `--owner-waiver-receipt <id>` / `--owner-decision-file <abs>` | Active Owner decision receipt (`OD-NNN`/`dec-...`) and optional explicit `owner-decisions.md` for `verify packet`/`resolve-memo` waivers |
+| `--fixture-file <abs>` | Tracked machine-readable fixture path on `verify init|packet|record` (never under `{HARNESS_DIR}`/`.mstar/`) |
 
 ## 6. Diagnose an actual conflict
 
@@ -75,6 +78,9 @@ Run the requested intent first. If it refuses, read its `code` and `details` and
 | stale issue CAS (`--expect` mismatch) | re-read with `mstar issue show --id <id>`, retry with fresh `--expect` and unchanged `--operation-id` and payload |
 | held run lock (`run.merge-lock-active` / `run.merge-lock-live`) | wait for live holder; only after confirming holder death pass `--force-stale-lock` on the original verb |
 | archived run (`run.archived`) | do not force — initialize a new run with `mstar run init --id <new-id>` |
+| open Steering Memo (`coordination.steering-unresolved`) | resolve via coordinator-seat `mstar verify resolve-memo --run <id> --plan <id> --memo <memo-id> --disposition ...`; `fixed-and-reverified` needs latest post-failure `on-track`, `owner-waived` needs `--reason` + active Owner receipt |
+| leaf-seat refusal (`*.leaf-seat-forbidden`) | move coordinator-seat work (`verify resolve-memo`/`unlock-tests`, `run archive`, `view decide`) to the non-leaf coordinator/PM session |
+| verify packet/waiver/base refusals (`verify.packet-contaminated`, `verify.prototype-waiver-unattested`, `verify.base-missing`) | rebuild packet via `mstar verify packet` (`--packet`), add an active Owner receipt or `--in-slice`/`--deferred` fix, or supply paired Base+CP observations / `--base-status feature-absent --base-reason` |
 | usage refusal (`command.invalid-input`, exit 2) | run verb `--help` or `mstar schema --command <id>` and fix the named flag/payload field |
 
 ## 7. When a precondition cannot be met

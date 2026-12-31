@@ -86,7 +86,7 @@ Use the executable path below only for executable behavior; for docs/policy repl
 
 - [ ] **Step 2: Run contract test — expect FAIL**
       Run: `pytest tests/path/test.py -k exact_case -v` (replace with actual affected selector)
-- [ ] **Step 3: Lock test** (lock via `mstar verify lock-tests --paths tests/path/test.py` or `.mstar/locked-paths.json` / `MSTAR_LOCKED_PATHS` in `hooks/mstar-write-gate.mjs`; unlock outside the turn via `mstar verify unlock-tests --paths tests/path/test.py --reason "<why>"`)
+- [ ] **Step 3: Lock test** (lock via `mstar verify lock-tests --paths tests/path/test.py` or `.mstar/locked-paths.json` / `MSTAR_LOCKED_PATHS`; shared `evaluateHostWriteGate` enforces tamper-lock and `write.verification-state-protected`; unlock outside the turn via coordinator-only `mstar verify unlock-tests --paths tests/path/test.py --reason "<why>"`)
 - [ ] **Step 4: Minimal production implementation**
 - [ ] **Step 5: Run the locked contract test — expect PASS** (reuse unaffected evidence with its original range and applicability; do not re-run just because HEAD changed)
 - [ ] **Step 6: Commit** — use the already-configured git identity; missing/failing identity is Blocked, never fabricate or override per commit (`mstar-roles/references/_shared/leaf-executor-core.md` § Git NEVER).

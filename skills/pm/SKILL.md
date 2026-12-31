@@ -15,14 +15,14 @@ Primary Layer 0 `pm`; owns route selection, dispatch, gates and closure for one 
 - Authority: activated lifecycle — plan rows, evidence-backed acceptance, delivery, Done
 - Exit: plan Done or delivery chain complete
 - Escalation: bounded no-plan work → `drt`; multi-plan iteration → `pm-iteration`
-**Direct Contract (default):** one PR / one write track — Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` (default model) → `Review-Once`; no run registration, SDD workspace or formal acceptance report.
-- **OD-004:** `ADR: <path|none>` + Spec + Knowledge + `mstar audit health` + `mstar verify status --run <slug>`; persist packet/memo via `mstar verify init --run <slug>`.
+**Direct Contract (default):** one PR / one write track — Goal Contract + Pre-impl Falsifiers + Locked Failing Black-Box Tests → Implement → one bounded read-only `verifier` → `Review-Once`; no run registration, SDD workspace or formal acceptance report.
+- **OD-004:** `ADR: <path|none>` + Spec + Knowledge + `mstar audit health` + `mstar verify status --run <slug>`; persist via `mstar verify init --run <slug>` (`--run <slug>` is ledger-free; no `mstar run init`).
 - **Before first product edit:** open `mstar-prepare` (`skill://mstar-prepare`) and lock a 1-page Goal Contract (itemize the original request + explicit Non-goals), Pre-impl Falsifiers and failing black-box tests.
-- **Before commit/PR:** open `mstar-verification` and dispatch one bounded read-only `verifier` on the default model (same-model locking never skips verification).
+- **Before commit/PR:** open `mstar-verification` and dispatch one bounded read-only `verifier` on default model (same-model locking never skips verification).
 
-**Coordination Ledger:** only for `N >= 2` writers, stacked iterations, or cross-session recovery; records ownership, interfaces, merge order, Steering Memos, and checkpoints — no L3 QC.
+**Coordination Ledger:** only for `N >= 2` writers, stacked iterations, or cross-session recovery; records ownership, interfaces, merge order, Steering Memos, checkpoints — no L3 QC.
 
-**Strict Review-Once (2A):** PR-bot repos run zero local static seats after writing and no local re-review of bot-fix deltas; push Draft/Ready for `mstar-inspector` + CI. No-bot/offline: one `code-reviewer` optional.
+**Strict Review-Once (2A):** PR-bot repos run zero local static seats after writing and no local re-review of bot-fix deltas; push Draft/Ready for `mstar-inspector` + CI. No-bot/offline: optional one `code-reviewer`.
 ## Load Order
 
 Follow `## Entry` Boot; semantics → `mstar-harness-core/references/entry-contract.md`; topics → References.
@@ -50,7 +50,7 @@ Pick one `Primary` route per Assignment; attach gates as needed; conflicts/dev a
 
 ### PM Execution Boundary
 
-A bounded unit stays in the lead only under the first row; otherwise dispatch. Decision shape → `decideDelegation` (`packages/engine/src/domains/run/review-selection.ts`).
+A bounded unit stays in lead only under the first row; else dispatch. Decision shape → `decideDelegation` (`packages/engine/src/domains/run/review-selection.ts`).
 
 | Decision | Rule | Preserved control |
 | --- | --- | --- |

@@ -20,7 +20,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 
 ## File-native run ledger 与便携包
 - **Run ledger**：`mstar run init --id <id> [--plan <plan-id>]` 创建 `{RUNS_DIR}/<run-id>/`（`{RUNS_DIR}` 默认 `{HARNESS_DIR}/runs/`，`.mstarc` `runs_dir` 可覆盖）；权威文件 `ledger.json`，`ledger.md` 为同步渲染视图，`merge.lock` 为排他合并锁，禁止手改 ledger 或抢占活跃锁。
-- **Run 动词**：`mstar run track`（登记 worktree/branch/owned paths，重叠拒绝 `run.ownership-conflict`）→ `mstar run land`（证明合并落地并记录 SHA）→ `mstar run archive`（终态收口）；读取用 `mstar run status --run <id>`（聚合 ledger、Git、open Steering Memo 与待决决策）或 `mstar status snapshot`（只读摘要，无 CAS token）。单轨道 Direct Contract 任务无需 run ledger。
+- **Run 动词**：`mstar run track`（登记 worktree/branch/owned paths，重叠拒绝 `run.ownership-conflict`）→ `mstar run land`（证明合并落地并记录 SHA）→ `mstar run archive`（终态收口；存在未处置 Steering Memo 时 `run land` / `run archive` 拒绝 `coordination.steering-unresolved`）；读取用 `mstar run status --run <id>`（聚合 ledger、Git、open Steering Memo 与待决决策）或 `mstar status snapshot`（只读摘要，无 CAS token）。单轨道 Direct Contract 任务无需 run ledger。
 - **便携包**：`mstar artifact pack --out <dir|file.tar.gz> --role <owner-full|blind-verifier> [--anchor <dir>] [--evidence <dir>]... [--decisions <file>]... [--tamper-lock <file>]...` 打包 `anchor`/`evidence`/`decisions`/`tamperLock` 四 section，生成带 SHA-256 与大小清单的 `bundle-manifest.json`（`mstar-artifact/1`），文本自动脱敏（`redacted: true`）；`blind-verifier` 机械剔除 diff、源码与审查报告并记入 `strippedEntries`。输出已有非空内容时拒绝（`out-exists`）。
 - **校验与解包**：`mstar artifact verify <bundle>` fail-closed 校验清单 schema、哈希/大小、未列出文件、符号链接、路径逃逸与 blind 污染；`mstar artifact unpack <bundle> --out <dir>` 先 verify 再解包到全新目录（拒 tar-slip/逃逸写入，不覆盖已有文件）。纯本地操作，不触碰协作库或网络。
 
@@ -31,7 +31,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load;
 - `severity` 只用 `critical | high | medium | low | nit`；未解决 `critical` 阻止 `Approve`；cleanup 默认 `allow-residual`，`zero-residual` 需显式 opt-in → **`references/severity-and-findings.md`**。
 - **文件与公共动词是权威**：plan `status` 只写 front matter，run 状态只经 `mstar run` 写入 `ledger.json`；issue 捕获/关闭只走 `mstar issue` 动词，叶席位与 `drt` 只回证据不写 issue。
 
-> **Engine check:** `mstar status snapshot`（只读 run 摘要）；`mstar issue tech-debt`（只读 open-issue rollup）；`mstar worktree verify --run <id> --entry`（或 `--plan <id>` / `--l2`）；`mstar run status --run <id>`。任一 `fail`/`refused` 不得继续，先修复再重跑。Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
+> **Engine check:** `mstar status snapshot`（只读 run 摘要）；`mstar issue tech-debt`（只读 open-issue rollup）；`mstar worktree verify --entry --run <id>`（或 `<plan-id> --run <id>`；`--l2 --tracks <json>` 为独立模式，不与 `--run`/`--plan` 组合）；`mstar run status --run <id>`。任一 `fail`/`refused` 不得继续，先修复再重跑。Contract → `mstar-use-cli/references/checks-and-lints.md` § Engine check callouts.
 
 ## Evidence
 正确结果 = 可复核产物链：`{PLAN_DIR}` 主 plan（front matter `status` + durable gate summary）+ 审查 bundle 落盘（`{SDD_DIR}/review/`，临时证据）+ 可选 `{RUNS_DIR}/<id>/ledger.{json,md}`（`mstar run status` 可读）+ issue 生命周期（`mstar issue list` / `mstar issue tech-debt` 可复核）。拒绝「仅对话声称」。

@@ -32,8 +32,8 @@ The executable suite lives in [packages/cli/test/verify-mstar-hermetic.test.ts](
 bun test packages/cli/test/verify-mstar-hermetic.test.ts
 ```
 
-1. **Built CLI, Run Ledger & Tamper-Lock Write-Gate**: initializes an isolated repo, runs `harness init`, locks a test file via `verify lock-tests`, verifies `hooks/mstar-write-gate.mjs` blocks simulated `Write` calls (exit 2, stderr citing `mstar verify unlock-tests`), unlocks via `verify unlock-tests`, asserts the `unlocked_records` audit entry and gate allow, and records a journey via `verify journey --ability-to-fail` confirmed in `verify status` and `digest.md`.
-   Live v7.0 run-ledger and verification surfaces are `mstar run` and `mstar verify`; collaboration lanes activate or advance with `mstar store upgrade`.
+1. **Journey 1: built CLI, SQLite store, tamper-lock write-gate, and journey evidence**: initializes an isolated repo, runs `harness init`, locks a test file via `verify lock-tests`, verifies `hooks/mstar-write-gate.mjs` blocks simulated `Write` calls (exit 2, stderr citing `mstar verify unlock-tests`), unlocks via `verify unlock-tests`, asserts the `unlocked_records` audit entry and gate allow, and records a journey via `verify journey --ability-to-fail` confirmed in `verify status` and `digest.md`.
+   Live v7.0 verification surfaces are `mstar verify` and the built CLI, with `mstar run` for run ledgers; Journey 1 runs `harness init`, `verify lock-tests`, `verify unlock-tests`, `verify journey`, and `verify status` and invokes neither `mstar run` nor `mstar store upgrade`.
 2. **`mstar lint` Ratchet Suite**: runs `--type test-hygiene --diff-base`, `--type locked-paths --diff-base`, and `--type arch-boundary --diff-base` against synthetic diffs in an isolated repo with `.mstarc` rules, verifying violation detection and clean passes after remediation or matching unlock records.
 3. **`mstar view serve` Local Web UI**: spawns `view serve --bind 127.0.0.1 --port 0` against an isolated harness, exchanges the announced loopback token URL for a session cookie, asserts HTTP 200 HTML shell and JSON API responses (`/api/packets`, `/api/decisions`), verifies clean termination on `SIGINT` with exit code 130, and confirms the socket closes with no lingering process.
 
@@ -42,7 +42,7 @@ bun test packages/cli/test/verify-mstar-hermetic.test.ts
 - Never print, commit, or assert raw `view serve` session tokens or cookie values.
 - Keep all spawned child processes bound to `127.0.0.1` and terminated in `finally` blocks.
 - Keep test repositories under `os.tmpdir()` with isolated `HOME` and explicit `--harness` paths.
-- Never write directly to `store.db` or mutate a live `.mstar/` directory.
+- Never write directly to harness state or mutate a live `.mstar/` directory.
 
 ## Feature Map
 

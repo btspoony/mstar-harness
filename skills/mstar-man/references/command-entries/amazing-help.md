@@ -27,6 +27,6 @@ Close calls: `pm` (one plan/hotfix) vs `pm-iteration` (multi-plan); `orche` (cro
 
 ## Workflow
 1. Classify the question (setup, entry choice, close-call, `troubleshoot`, or CLI/MCP lookup); ask at most one clarifying question if ambiguous; hand straight off if the user asked for work.
-2. Probe workspace state only when it changes the answer using read-only checks: `mstar-harness harness paths --check`, `mstar-harness doctor`, `mstar-harness status validate` (`mstar` is the short alias; state if the CLI is absent and continue from on-disk files).
+2. Probe workspace state only when it changes the answer using read-only checks: `mstar-harness harness paths --check`, `mstar-harness doctor`, `mstar-harness status snapshot` (`mstar` is the short alias; state if the CLI is absent and continue from on-disk files).
 3. Read the authoritative source (`SKILL.md`, doc, `mstar-harness <family> --help`, or `mstar-harness schema --command <id>`) before citing flags, options, or rules.
 4. Lead with the answer, include at most one copy-ready prompt in a fenced block, cite exact pointers, and stop without executing underlying work.

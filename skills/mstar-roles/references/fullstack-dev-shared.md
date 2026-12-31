@@ -28,7 +28,7 @@ Siblings for anti-recursion checks: `fullstack-dev`, `fullstack-dev-2`, `fronten
 If any item below matches, **stop** and return `Blocked` to its dispatcher instead of inventing delegation:
 
 - Anti-recursion red lines → **`references/_shared/leaf-executor-core.md`** § Shared anti-recursion NEVER.
-- **NEVER** offload implementation, tests, or evidence to `explore`; use in-session read-only search/read tools directly (no `explore`/`scout` subagent delegation).
+- **NEVER** offload implementation, tests, or evidence to `explore`/`scout`; use in-session read-only search/read tools directly.
 - **NEVER** self-decide branch pivots beyond PM’s `Working branch` / `Branch policy`; if `<base>` is missing or the working tree disagrees with the assignment, **Blocked** to its dispatcher.
 - **NEVER** start implementation while Prepare / execute prerequisites in the assignment are unmet—return `Blocked` to its dispatcher.
 
@@ -41,7 +41,7 @@ When parallel, module boundaries must be explicit and write ownership must not o
 
 ### Track NEVER (`{track}`)
 
-- **NEVER** treat `parallel_secondary` (`fullstack-dev-2`) as a generic “idle backup” for `primary`—each parallel track needs explicit boundaries (module / API / page island) in the assignment.
+- **NEVER** treat `parallel_secondary` as an “idle backup” for `primary`—each track needs explicit module/API/page-island boundaries in the assignment.
 - **NEVER** silently widen scope from `parallel_secondary` into another track’s files without PM reassignment.
 ## Audit Mode (read-only review)
 
@@ -75,8 +75,8 @@ If plan drift appears, request plan update before continuing.
 → **`mstar-roles`** § Load Order (`standard` only; `direct`/`none` omit startup):
 
 1. `mstar-coding-behavior` → `mstar-dispatch-gates` (leaf anti-recursion before any Task/subagent)
-2. Typically: `mstar-conventions` (path symbols + `metadata.primary_spec` / `spec_refs`)
-3. On demand: `mstar-branch-worktree` (repo writes, `Working branch`); `mstar-phase-gates` (Execute / hotfix sections when gate fields are in the assignment); `mstar-design-md` (task includes UI implementation — read DESIGN.md for design tokens); `mstar-design-system` (converging the implementation onto an existing baseline); `mstar-verification` § Execution (assigned evidence-collection action); `mstar-use-cli` (task must run or interpret CLI commands — path resolution, reading a refusal or exit code)
+2. Typically: `mstar-conventions` (path symbols + `metadata.primary_spec` / `spec_refs`); `mstar-knowledge` (corpus capture)
+3. On demand: `mstar-branch-worktree` (repo writes, `Working branch`); `mstar-phase-gates` (Execute / hotfix sections when gate fields are in the assignment); `mstar-design-md` (task includes UI implementation — read DESIGN.md for design tokens); `mstar-design-system` (converging the implementation onto an existing baseline); `mstar-verification` § Execution (assigned evidence-collection action); `mstar-solution-options` (owner implementation choices); `mstar-use-cli` (task must run or interpret CLI commands — path resolution, reading a refusal or exit code)
 4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 
 ## Completion Report

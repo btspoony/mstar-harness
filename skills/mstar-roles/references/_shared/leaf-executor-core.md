@@ -1,6 +1,6 @@
 # Leaf Executor Core (shared blocks)
 
-> Shared by all leaf-executor role references in `mstar-roles/references/` (Completion Report template, repo-write Git discipline, anti-recursion rules, and plan/doc pointers). Load selection follows `mstar-roles` § Load Order: under explicit `none`, this file plus role identity carry the boundary with no optional topic skill (including `mstar-harness-core`) required; `none` grants no delegation and waives no gates. When `mstar-harness-core` is loaded, it stays the global lifecycle/authority entry. Role specifics stay in each role file.
+> Shared by all leaf-executor role references in `mstar-roles/references/` (Completion Report template, repo-write Git discipline, anti-recursion rules, plan/doc pointers). Under explicit `none`, this file plus role identity carry the boundary with no optional topic skill (including `mstar-harness-core`) required; `none` grants no delegation and waives no gates. When loaded, `mstar-harness-core` stays the global lifecycle/authority entry. Role specifics stay in each role file.
 
 ## Assignment scope boundary
 
@@ -38,7 +38,7 @@ For repo/process edits, supply the PM with actual edit time, editor seat, observ
 
 ## Git NEVER (repo writes)
 
-When writing tracked files. Where mounted, `hooks/git-guard.mjs` blocks default-branch commits, bare force pushes, irreversible destructive git, PR merges, and direct publishes; `hooks/mstar-write-gate.mjs` (source `hooks/src/mstar-write-gate.ts`) guards retired coordination docs and tamper-lock paths.
+When writing tracked files. Where mounted, `hooks/git-guard.mjs` blocks default-branch commits, bare force pushes, irreversible destructive git, PR merges, and direct publishes; shared `evaluateHostWriteGate` across host write gates guards retired coordination docs, tamper-lock paths, and `write.verification-state-protected` (direct run-ledger/manifest/memo writes).
 
 - **Per-task commits**: commit each task ID on the authorized `Working branch` so review and revert stay scoped; batch into one closing commit only when PM explicitly allows it.
 - **Checkout verification**: when `Worktree path` is assigned, `cd` into it and confirm `git rev-parse --show-toplevel` matches before the first write or commit — avoid falling back to the repo root, delivery checkout, or primary checkout (`Write domain: control` names the control root itself). Report **`Worktree path used`** (absolute).

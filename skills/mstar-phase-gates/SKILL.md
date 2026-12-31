@@ -13,7 +13,7 @@ Read `mstar-harness-core` first on a `lead` startup or a `standard`-preset load.
 
 ## Decision Rules（Red / Yellow 判决）
 
-- **Red（硬拒绝）**：安全 / 合并 / 存储完整性边界（禁止直接向 `main` 提交功能、未授权 PR merge、绕过原子写锁或路径约束）、明确的盲包污染（`verify.packet-contaminated`）、已显式打开且未处置的 Steering Memo（`coordination.steering-unresolved`）。
+- **Red（硬拒绝）**：安全 / 合并 / 存储完整性边界（禁止直接向 `main` 提交功能、未授权 PR merge、绕过原子写锁或路径约束）、明确的盲包污染（`verify.packet-contaminated`）、已显式打开且未处置的 Steering Memo（`coordination.steering-unresolved`，硬阻断 `mstar run land` / `mstar run archive` / `mstar pr merge-gate [--run <id>]`）、不可读 run ledger（`pr.merge-gate.run-unreadable`）。
 - **Yellow（advisory）**：可选统一审查 / 已激活 PM Acceptance 报告缺失或不完美、plan lint（`lint.plan-quality.*`）、`delivery-compass.md` 表头不匹配（容忍 `Plan` / `Accountable plan`）、缺失 checkpoints / `manifest.json`、本地 merge squash 证明不匹配（`delivery.merge-unverified-locally`）、可选字段或本地 layer ref 缺失 —— 软着陆为 `recovery.warnings[]`。
 - **默认方向**：Red 阻断；Yellow 前进；CI、`mstar-inspector`、Steering Memo 兜底。
 

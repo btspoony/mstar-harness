@@ -1,6 +1,6 @@
 # Decision bundle contract
 
-`goal-contract.md` frontmatter is the single source of truth (SSOT) for authored Owner questions. The workbench and CLI project that source; chat mirrors the projection. This contract applies to `notes` and `evidence` bundles; `iterations` and standalone dated notes are read-only for receipts.
+`goal-contract.md` frontmatter is the single source of truth (SSOT) for authored Owner questions. The workbench and CLI project that source; chat mirrors the projection. Applies to `notes` and `evidence` bundles (`mstar view` discovers `evidence:<run>` and `evidence:<run>/<plan>`); `iterations` and standalone dated notes are read-only for receipts.
 
 ## Contract 1: Frontmatter schema
 
@@ -63,4 +63,5 @@ Before Round N+1, read `mstar view decisions --bundle <id>` and reconcile Round 
 
 Pending items expose `supersedesDecisionId` and `priorRevision` when an earlier-round active receipt has the same key. Discover the id with `mstar view decisions --pending --bundle <id>`, then pass it to `mstar view decide` as `--supersedes <decisionId>` (API field `supersedesDecisionId` maps to receipt `supersedes`). Use the canonical `decisionId` (`dec-…`), not `receiptId` (`OD-…`), and the current pending `targetRevision` as `--revision`. Refusals point back to `--pending`; never guess or reuse a stale id.
 
-Each new receipt supersedes the named prior receipt without rewriting history. Active records are those not named by another record's `supersedes`; changing a revision alone does not supersede an older-round same-key receipt. Writing a receipt does not edit frontmatter or grant execution authority: perform Contract 3's Clean Cut and apply the outcome through the owning workflow.
+Each new receipt supersedes the named prior receipt without rewriting history. Active records are those not named by another record's `supersedes`; changing a revision alone does not supersede an older-round same-key receipt. `mstar view decide` refuses leaf seats (`view.leaf-seat-forbidden`); on `steering:<memo-id>` it maps `--action fix-reverify` → `fixed-and-reverified`, `owner-waive` (requiring non-empty `--note`) → `owner-waived`, `reopen-plan` → `plan-reopened`, atomically syncing `resolveSteeringMemo` (receipt rolls back on failure).
+Other receipts do not edit frontmatter or grant execution authority: apply Contract 3's Clean Cut through the owning workflow.
