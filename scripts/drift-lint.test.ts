@@ -3341,6 +3341,12 @@ describe("Guard 23 retired CLI/store instructions", () => {
     expect(failures.join("\n")).toContain(`${fixtureRel}:1`);
   });
 
+  test("flags unrelated negation after a retired command", () => {
+    const failures = failuresForLine("Run `mstar plan run`, not `mstar run init`.\n");
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures.join("\n")).toContain(`${fixtureRel}:1`);
+  });
+
   test.each([
     ["Chinese retirement", "**store.db 执行态已彻底退役**\n"],
     ["English retirement", "The legacy `store.db` flow is retired.\n"],
@@ -3416,7 +3422,7 @@ describe("Guard 24 role preset parity", () => {
     devTrackParams: [],
     presetIndependent: [],
     triggers: { standard: "the standard preset", prose: "prose review" },
-    requestKinds: { "sample-kind": { roleId: "code-reviewer", triggers: [] } },
+    requestKinds: { "sample-kind": { roleId: "code-reviewer", triggers: ["sample-trigger"] } },
     declarations: [
       { role_id: "code-reviewer", load_class: "identity-owned", target: "references/code-reviewer.md", delegation: "forbidden" },
       { role_id: "code-reviewer", load_class: "task-selected", target: "mstar-conventions", trigger: "standard", delegation: "forbidden" },
@@ -3513,6 +3519,18 @@ describe("Guard 24 role preset parity", () => {
     expect(extra.length).toBeGreaterThan(0);
     expect(extra.join("\n")).toContain(REQUEST_KINDS);
     expect(extra.join("\n")).toContain("ghost-kind");
+  });
+
+  test("fails when a request kind trigger differs", () => {
+    const files = fixture();
+    files[CAPABILITY_JSON] = JSON.stringify({
+      ...declarations,
+      requestKinds: { "sample-kind": { roleId: "code-reviewer", triggers: ["doc-corpus"] } },
+    });
+    const failures = withTempDir(files, (dir) => checkRolePresetParity(dir).failures);
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures.join("\n")).toContain("sample-trigger");
+    expect(failures.join("\n")).toContain("doc-corpus");
   });
 
   test("passes against shipped mstar-roles and drt files", () => {

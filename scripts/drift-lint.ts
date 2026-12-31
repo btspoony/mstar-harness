@@ -3838,7 +3838,7 @@ const RETIRED_CLI_STORE_PREFIX_NEGATION = [
 ] as const;
 const RETIRED_CLI_STORE_SUFFIX_RETIREMENT = [
   /^\s*`?[^。；;]{0,20}(?:已彻底退役|已退役|已废弃|已移除|彻底退役|不再存在|不再使用|不再写入)/,
-  /^\s*`?[^.;\n]{0,30}?(?:(?:is|are|was|were)\s+(?:not|never|no longer|removed|retired|deprecated|legacy)|(?:not|no longer|removed|retired|retires|deprecated)\b)/i,
+  /^\s*`?[^.;\n]{0,30}?(?:(?:is|are|was|were)\s+(?:not|never|no longer|removed|retired|deprecated|legacy)|(?:no longer|removed|retired|retires|deprecated)\b)/i,
 ] as const;
 
 export interface RetiredCliStoreResult {
@@ -3943,7 +3943,7 @@ type RolePresetDeclaration = {
 type RolePresetDeclarations = {
   roleOwnedPrefix?: string;
   declarations?: RolePresetDeclaration[];
-  requestKinds?: Record<string, { roleId?: string }>;
+  requestKinds?: Record<string, { roleId?: string; triggers?: string[] }>;
 };
 
 function rolePresetBackticks(text: string): string[] {
@@ -4022,8 +4022,8 @@ function rolePresetSection(markdown: string): string | null {
   return start === -1 ? null : lines.slice(start).join("\n");
 }
 
-function parseRequestKinds(markdown: string): Map<string, string> {
-  const kinds = new Map<string, string>();
+function parseRequestKinds(markdown: string): Map<string, { roleId: string; triggers: string[] }> {
+  const kinds = new Map<string, { roleId: string; triggers: string[] }>();
   let inSection = false;
   for (const line of markdown.split(/\r?\n/)) {
     const trimmed = line.trim();
@@ -4039,9 +4039,18 @@ function parseRequestKinds(markdown: string): Map<string, string> {
     const match = /^-\s+(.*?)\s*(?:→|->)\s*(.*)$/.exec(trimmed);
     if (match === null) continue;
     const left = rolePresetBackticks(match[1]!);
-    const right = rolePresetBackticks(match[2]!);
-    const roleId = right[0] ?? "";
-    for (const kind of left) kinds.set(kind, roleId);
+    const right = match[2]!.trim();
+    const leadingRole = /^`([^`]+)`/.exec(right);
+    const roleId = (leadingRole?.[1] ?? rolePresetBackticks(right)[0] ?? "").trim();
+    const triggers: string[] = [];
+    let rest = leadingRole === null ? "" : right.slice(leadingRole[0].length);
+    for (;;) {
+      const plus = /^\s*\+\s*`([^`]+)`/.exec(rest);
+      if (plus === null) break;
+      triggers.push(plus[1]!.trim());
+      rest = rest.slice(plus[0].length);
+    }
+    for (const kind of left) kinds.set(kind, { roleId, triggers });
   }
   return kinds;
 }
@@ -4151,10 +4160,24 @@ export function checkRolePresetParity(repoRoot: string): {
         continue;
       }
       const expectedRole = typeof definition.roleId === "string" ? definition.roleId : "";
-      const actualRole = actualKinds.get(kind) ?? "";
-      if (expectedRole !== actualRole) {
+      const actual = actualKinds.get(kind)!;
+      if (expectedRole !== actual.roleId) {
         failures.push(
-          `Guard 24 role preset parity: ${ROLE_PRESET_REQUEST_KINDS} request kind "${kind}" maps to "${actualRole}" but capability-declarations.json declares "${expectedRole}"`,
+          `Guard 24 role preset parity: ${ROLE_PRESET_REQUEST_KINDS} request kind "${kind}" maps to "${actual.roleId}" but capability-declarations.json declares "${expectedRole}"`,
+        );
+      }
+      const expectedTriggers = new Set(Array.isArray(definition.triggers) ? definition.triggers : []);
+      const actualTriggers = new Set(actual.triggers);
+      const missingTriggers = [...expectedTriggers].filter((trigger) => !actualTriggers.has(trigger)).sort();
+      const unexpectedTriggers = [...actualTriggers].filter((trigger) => !expectedTriggers.has(trigger)).sort();
+      if (missingTriggers.length > 0) {
+        failures.push(
+          `Guard 24 role preset parity: ${ROLE_PRESET_REQUEST_KINDS} request kind "${kind}" missing triggers: ${missingTriggers.join(", ")}`,
+        );
+      }
+      if (unexpectedTriggers.length > 0) {
+        failures.push(
+          `Guard 24 role preset parity: ${ROLE_PRESET_REQUEST_KINDS} request kind "${kind}" unexpected triggers: ${unexpectedTriggers.join(", ")}`,
         );
       }
     }

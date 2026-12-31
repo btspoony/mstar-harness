@@ -11,7 +11,7 @@ Command help is generated from the parsing source and owns flags, option wording
 
 ## Load Order
 
-Lifecycle-independent (Layer 3). Load on demand after the owning topical/method skill when running or interpreting `mstar`/`mstar-harness`; read `mstar-harness-core` only for lifecycle/authorization conflict and `mstar-host` when host tool shapes decide launch. Run progress lives in `{RUNS_DIR}/<id>/` (`mstar run`); issues/milestones live in the collaboration lane (`mstar issue`/`mstar milestone`). Never reconstruct refused writes by hand-editing `ledger.json` or `collaboration.db`.
+Lifecycle-independent (Layer 3 pure domain method). Load on demand after the owning topical/method skill when running or interpreting `mstar`/`mstar-harness`; read `mstar-harness-core` only for lifecycle/authorization conflict and `mstar-host` when host tool shapes decide launch. Run progress lives in `{RUNS_DIR}/<id>/` (`mstar run`); issues/milestones live in the collaboration lane (`mstar issue`/`mstar milestone`). Never reconstruct refused writes by hand-editing `ledger.json` or `collaboration.db`.
 
 ## Scope
 
