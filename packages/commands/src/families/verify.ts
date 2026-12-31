@@ -250,6 +250,13 @@ function ok(id: string, data: unknown): CommandEnvelope {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
 }
 
+/** see packages/engine/src/domains/run/verification-cockpit.ts (doctorVerification) - checks whose failure means files are absent, so non-forced bootstrap creates them without overwriting existing checks. */
+const MISSING_FILE_CHECKS: Readonly<Record<string, true>> = {
+  "features-dir": true,
+  "skill-dir": true,
+  "skill-md": true,
+};
+
 function doctorEnvelope(id: string, result: DoctorVerificationResult, advisory: boolean, failOnDrift: boolean): CommandEnvelope {
   const staleDrift = result.drifted_files.length > 0 && result.checks.some((check) => check.id === "drift" && !check.ok);
   const structuralFailure = result.checks.some((check) => {
@@ -273,7 +280,20 @@ function doctorEnvelope(id: string, result: DoctorVerificationResult, advisory: 
         recovery: "Make an initial commit in this repository, then rerun mstar verify bootstrap --project-dir <abs-path> --force. After that, rerun mstar verify doctor --project-dir <abs-path>.",
       });
     }
-    const failedIds = result.checks.filter((check) => !check.ok).map((check) => check.id).join(", ");
+    const structuralChecks = result.checks.filter((check) => !check.ok && (check.id !== "drift" || result.drifted_files.length === 0));
+    const failedIds = structuralChecks.map((check) => check.id).join(", ");
+    if (structuralChecks.every((check) => MISSING_FILE_CHECKS[check.id] === true)) {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "verify.doctor-failed",
+        exitCode: 1,
+        message: `Verification doctor found missing verification file(s): ${failedIds}`,
+        details: result,
+        next: [["mstar", "verify", "bootstrap", "--project-dir", result.root, ...(result.app === null ? [] : ["--app", result.app])]],
+        recovery: "Run mstar verify bootstrap --project-dir <abs-path>. Repeat with --app <name> when the verify skill is not auto-discovered, then rerun mstar verify doctor --project-dir <abs-path>. Pass --advisory to report without refusing.",
+      });
+    }
     return refusalEnvelope({
       command: id,
       status: "refused",
@@ -281,8 +301,7 @@ function doctorEnvelope(id: string, result: DoctorVerificationResult, advisory: 
       exitCode: 1,
       message: `Verification doctor found structural failure(s): ${failedIds}`,
       details: result,
-      next: [["mstar", "verify", "bootstrap", "--project-dir", result.root, ...(result.app === null ? [] : ["--app", result.app]), "--force"]],
-      recovery: "Run mstar verify bootstrap --project-dir <abs-path> --force. Repeat with --app <name> when the verify skill is not auto-discovered, then rerun mstar verify doctor --project-dir <abs-path>. Pass --advisory to report without refusing.",
+      recovery: "Fix the reported check in place in .agents/skills/verify-<app>/SKILL.md or features/README.md (for example pin sync_commit to a valid commit SHA, repair frontmatter, update covered_paths, or make git history available), then rerun mstar verify doctor --project-dir <abs-path>. Use mstar verify bootstrap --project-dir <abs-path> --force; it overwrites SKILL.md and features/README.md and is only for an intentional reset.",
     });
   }
   return refusalEnvelope({

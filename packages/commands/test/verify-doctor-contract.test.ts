@@ -78,8 +78,9 @@ describe("verify doctor/bootstrap without .mstar", () => {
     expect((missingDetails.checks as Array<{ id: string; ok: boolean }>).some((check) => check.id === "skill-dir" && !check.ok)).toBe(true);
     expect(Array.isArray(missingDetails.warnings)).toBe(true);
     expect(missing.next?.[0]).toContain("bootstrap");
-    expect(missing.next?.[0]).toContain("--force");
-    expect(recoveryOf(missing)).toContain("mstar verify bootstrap --project-dir <abs-path> --force");
+    expect(missing.next?.[0]).not.toContain("--force");
+    expect(recoveryOf(missing)).toContain("mstar verify bootstrap --project-dir <abs-path>.");
+    expect(recoveryOf(missing)).not.toContain("--force");
     expect(recoveryOf(missing)).toContain("--advisory");
 
     const missingAdvisory = await executeCommand("verify.doctor", { projectDir: root, app: "demo", advisory: true }, ctx);
@@ -104,10 +105,11 @@ describe("verify doctor/bootstrap without .mstar", () => {
     expect(broken.code).toBe("verify.doctor-failed");
     expect(broken.exitCode).toBe(1);
     expect((detailsOf(broken).checks as Array<{ id: string; ok: boolean }>).some((check) => check.id === "features-dir" && !check.ok)).toBe(true);
-    expect(recoveryOf(broken)).toContain("mstar verify bootstrap --project-dir <abs-path> --force");
-    expect(broken.next?.[0]).toContain("--force");
+    expect(recoveryOf(broken)).toContain("mstar verify bootstrap --project-dir <abs-path>.");
+    expect(recoveryOf(broken)).not.toContain("--force");
+    expect(broken.next?.[0]).not.toContain("--force");
 
-    expect((await executeCommand("verify.bootstrap", { projectDir: root, app: "demo", force: true }, ctx)).status).toBe("ok");
+    expect((await executeCommand("verify.bootstrap", { projectDir: root, app: "demo" }, ctx)).status).toBe("ok");
     expect(dataOf(await executeCommand("verify.doctor", { projectDir: root, app: "demo" }, ctx)).ok).toBe(true);
 
     const skillPath = path.join(root, ".agents", "skills", "verify-demo", "SKILL.md");
@@ -116,9 +118,23 @@ describe("verify doctor/bootstrap without .mstar", () => {
     expect(badSync.status).toBe("refused");
     expect(badSync.code).toBe("verify.doctor-failed");
     expect((detailsOf(badSync).checks as Array<{ id: string; ok: boolean }>).some((check) => check.id === "sync-commit" && !check.ok)).toBe(true);
-    expect(recoveryOf(badSync)).toContain("mstar verify bootstrap --project-dir <abs-path> --force");
-    expect(badSync.next?.[0]).toContain("--force");
-    expect((await executeCommand("verify.bootstrap", { projectDir: root, app: "demo", force: true }, ctx)).status).toBe("ok");
+    const badSyncRecovery = recoveryOf(badSync);
+    expect(badSyncRecovery).toContain("Fix the reported check in place");
+    expect(badSyncRecovery).toContain("mstar verify doctor --project-dir <abs-path>.");
+    expect(badSyncRecovery).toContain("overwrites SKILL.md and features/README.md");
+    expect(badSyncRecovery).toContain("mstar verify bootstrap --project-dir <abs-path> --force");
+    expect(badSync.next).toBeUndefined();
+    writeFileSync(skillPath, readFileSync(skillPath, "utf8").replace(/sync_commit:.*$/m, `sync_commit: ${head}`), "utf8");
+    expect(dataOf(await executeCommand("verify.doctor", { projectDir: root, app: "demo" }, ctx)).ok).toBe(true);
+
+    writeFileSync(skillPath, readFileSync(skillPath, "utf8").replace(/^sync_commit:.*\n/m, ""), "utf8");
+    const missingSync = await executeCommand("verify.doctor", { projectDir: root, app: "demo" }, ctx);
+    expect(missingSync.status).toBe("refused");
+    expect(missingSync.code).toBe("verify.doctor-failed");
+    expect(recoveryOf(missingSync)).toContain("Fix the reported check in place");
+    expect(recoveryOf(missingSync)).toContain("overwrites SKILL.md and features/README.md");
+    expect(missingSync.next).toBeUndefined();
+    writeFileSync(skillPath, readFileSync(skillPath, "utf8").replace(/^---\n/, `---\nsync_commit: ${head}\n`), "utf8");
     expect(dataOf(await executeCommand("verify.doctor", { projectDir: root, app: "demo" }, ctx)).ok).toBe(true);
 
     const brokenAdvisory = await executeCommand("verify.doctor", { projectDir: root, app: "demo", advisory: true }, ctx);
