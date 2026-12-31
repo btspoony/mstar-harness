@@ -369,6 +369,70 @@ describe("recordVerification canonical packet observation scope", () => {
     expect(res.attempt.verdict).toBe("on-track");
   });
 
+  test("accepts a canonical packet whose invariants embed a fenced baseline and Producer Observation example in one block", () => {
+    const harness = freshHarness("invariants-fenced-baseline-and-bundle");
+    initVerification({ harnessRoot: harness, runId: "test-run", goal: "Synthetic goal." });
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+      liveFeatureInvariants: [
+        "```md",
+        "## Prototype Baseline",
+        "",
+        "- prototype_revision: p1",
+        "",
+        "### Producer Observation",
+        "",
+        "- example output line",
+        "```",
+      ].join("\n"),
+    });
+    const res = recordVerification({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "on-track",
+      packetPath: packet.packet_path,
+    });
+    expect(res.attempt.verdict).toBe("on-track");
+  });
+
+  test("accepts a canonical packet whose invariants embed separate fenced baseline and Producer Observation examples", () => {
+    const harness = freshHarness("invariants-fenced-baseline-and-separate-bundle");
+    initVerification({ harnessRoot: harness, runId: "test-run", goal: "Synthetic goal." });
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+      liveFeatureInvariants: [
+        "```md",
+        "## Prototype Baseline",
+        "",
+        "- prototype_revision: p1",
+        "```",
+        "",
+        "```md",
+        "### Producer Observation",
+        "",
+        "- example output line",
+        "```",
+      ].join("\n"),
+    });
+    const res = recordVerification({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "on-track",
+      packetPath: packet.packet_path,
+    });
+    expect(res.attempt.verdict).toBe("on-track");
+  });
+
   test("accepts a canonical packet whose live feature invariants include an unfenced Producer Observation subsection", () => {
     const harness = freshHarness("invariants-unfenced-bundle");
     initVerification({ harnessRoot: harness, runId: "test-run", goal: "Synthetic goal." });

@@ -1763,10 +1763,12 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   if (invariantsLine === -1) return null;
   const headings: Array<{ index: number; title: string; inFence: boolean }> = [];
   const bundleHeadings: Array<{ index: number; inFence: boolean }> = [];
+  const fencedLines: boolean[] = [];
   const inFence = fencedCodeTracker();
   for (let index = invariantsLine + 1; index < lines.length; index += 1) {
     const line = lines[index]!;
     const fenced = inFence(line);
+    fencedLines[index - invariantsLine - 1] = fenced;
     const match = /^ {0,3}##\s+(.*?)\s*#*\s*$/.exec(line);
     if (match !== null) {
       headings.push({ index, title: match[1]!.trim(), inFence: fenced });
@@ -1793,8 +1795,21 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   }
   if (prototypeIndex === -1) return null;
   const prototype = headings[prototypeIndex]!;
+  const hasFencedObservationContent = (bundleIndex: number): boolean => {
+    for (let index = bundleIndex + 1; index < lines.length; index += 1) {
+      if (!fencedLines[index - invariantsLine - 1]) break;
+      const raw = lines[index]!;
+      const trimmed = raw.trim();
+      if (trimmed === "") continue;
+      if (/^ {0,3}(?:`{3,}|~{3,})/.test(raw)) continue;
+      if (/^ {0,3}#{1,6}\s+/.test(raw)) continue;
+      if (!trimmed.startsWith("- ")) return true;
+    }
+    return false;
+  };
   const hasFencedBoundaryBeforeBundle = bundleHeadings.some((bundle) => {
     if (!bundle.inFence || bundle.index >= prototype.index) return false;
+    if (!hasFencedObservationContent(bundle.index)) return false;
     return headings.some(
       (heading) =>
         heading.inFence &&
