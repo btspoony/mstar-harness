@@ -1,4 +1,5 @@
 import { existsSync, statSync } from "node:fs";
+import { dirname } from "node:path";
 import { gitIsAncestor, gitObjectExists, gitRead } from "../../kernel/git-probe.js";
 import { RunError } from "./errors.js";
 import { acquireMergeLock, releaseMergeLock } from "./lock.js";
@@ -21,25 +22,27 @@ export type LandRunTrackInput = Readonly<{
   forceStaleLock?: boolean;
 }>;
 
-function readableGitCheckout(path: string | null): string {
-  if (path === null || path.trim() === "") {
+function readableGitCheckout(recorded: string | null, controlRoot: string): string {
+  if (recorded === null || recorded.trim() === "") {
     throw new RunError("run.worktree-missing", "The track records no worktree to prove its landing from.", {
       recovery: "Record the checkout first: `mstar run track --run <run> --track <track> --worktree <abs-path> --branch <branch>`.",
     });
   }
-  let isDir = false;
-  try {
-    isDir = statSync(path).isDirectory();
-  } catch {
-    isDir = false;
+  // why: `gh pr merge --delete-branch` removes the feature worktree before
+  // landing; the shared object store in the control checkout still proves it.
+  for (const candidate of [recorded, controlRoot]) {
+    let isDir = false;
+    try {
+      isDir = statSync(candidate).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (isDir && gitRead(candidate, ["rev-parse", "--show-toplevel"]) !== undefined) return candidate;
   }
-  if (!isDir || gitRead(path, ["rev-parse", "--show-toplevel"]) === undefined) {
-    throw new RunError("run.worktree-missing", `The recorded worktree ${path} is not a readable Git checkout.`, {
-      path,
-      recovery: `Recreate or repair the checkout, or update the track with \`mstar run track --run <run> --track <track> --worktree <abs-path>\`, then retry.`,
-    });
-  }
-  return path;
+  throw new RunError("run.worktree-missing", `The recorded worktree ${recorded} is not a readable Git checkout.`, {
+    path: recorded,
+    recovery: `Recreate or repair the checkout, or update the track with \`mstar run track --run <run> --track <track> --worktree <abs-path>\`, then retry.`,
+  });
 }
 
 function requireActiveTrack(ledger: RunLedger, trackId: string): RunTrack {
@@ -109,7 +112,7 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
     const track = requireActiveTrack(ledger, input.trackId);
     assertNoOpenSteeringMemos(input.harnessDir, ledger.id, "land");
     assertPredecessorsLanded(ledger, track);
-    const checkout = readableGitCheckout(track.worktree);
+    const checkout = readableGitCheckout(track.worktree, dirname(input.harnessDir));
     if (track.branch === null || track.branch.trim() === "") {
       throw new RunError("run.branch-missing", `Track '${track.id}' records no branch to prove its landing.`, {
         run: ledger.id,
@@ -166,6 +169,7 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
       ?? gitRead(checkout, ["rev-parse", "--verify", `refs/heads/${deliveryBranch}^{commit}`]);
     const recordedHead = track.head !== null && track.head.trim() !== "" ? track.head : undefined;
     let accepted = deliveryTip ?? recordedHead ?? gitRead(checkout, ["rev-parse", "HEAD"]);
+    let deliveryTipOverride: string | undefined;
     if (recordedHead !== undefined && deliveryTip !== undefined && recordedHead !== deliveryTip) {
       const tipContainsRecorded = gitIsAncestor(checkout, recordedHead, deliveryTip);
       const sameTree = gitRead(checkout, ["rev-parse", `${recordedHead}^{tree}`]) === gitRead(checkout, ["rev-parse", `${deliveryTip}^{tree}`]);
@@ -183,6 +187,36 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
         );
       }
       accepted = sameTree && !tipContainsRecorded ? recordedHead : deliveryTip;
+    } else if (deliveryTip === undefined) {
+      // why: the local branch ref is gone (`gh pr merge --delete-branch`); prove
+      // from the recorded head when resolvable, else from a strictly post-base
+      // explicit landing commit, never a fabricated branch ref.
+      const resolvableHead = recordedHead !== undefined && gitObjectExists(checkout, recordedHead)
+        ? gitRead(checkout, ["rev-parse", "--verify", `${recordedHead}^{commit}`]) ?? recordedHead
+        : undefined;
+      if (resolvableHead !== undefined) {
+        accepted = resolvableHead;
+        deliveryTipOverride = resolvableHead;
+      } else if (mergeCommit !== undefined && mergeCommit !== "" && targetSha !== undefined) {
+        const baseCommit = ledger.base.trim() === "" ? undefined : gitRead(checkout, ["rev-parse", "--verify", `${ledger.base}^{commit}`]);
+        const landingCommit = gitRead(checkout, ["rev-parse", "--verify", `${mergeCommit}^{commit}`]);
+        if (baseCommit === undefined || landingCommit === undefined || landingCommit === baseCommit || !gitIsAncestor(checkout, baseCommit, landingCommit)) {
+          throw new RunError(
+            "run.merge-commit-not-on-target",
+            `Merge commit ${mergeCommit} is not a strictly post-base landing commit on ${targetBranch}. Nothing was written.`,
+            {
+              run: ledger.id,
+              track: track.id,
+              target: targetBranch,
+              merge_commit: mergeCommit,
+              base: ledger.base,
+              recovery: `Retry \`mstar run land --run ${ledger.id} --track ${track.id} --merge-commit <landing-sha>\` with a commit on ${targetBranch} after ${ledger.base}.`,
+            },
+          );
+        }
+        accepted = targetSha;
+        deliveryTipOverride = targetSha;
+      }
     }
     if (accepted === undefined || accepted === "") {
       throw new RunError("run.head-missing", `Track '${track.id}' has no readable head commit in ${checkout}.`, {
@@ -198,6 +232,7 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
       targetBranch,
       target: targetSha,
       accepted,
+      ...(deliveryTipOverride === undefined ? {} : { deliveryTip: deliveryTipOverride }),
       baseSha: ledger.base,
       branchBase: ledger.target,
       stoppedHint: `record that outcome instead with 'mstar run archive --run ${ledger.id} --outcome stopped --reason <why>'`,

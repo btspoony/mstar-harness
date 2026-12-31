@@ -21,6 +21,8 @@ export type LandedDeliveryProofInput = {
   stoppedHint: string;
   stoppedCommand: string;
   code: string;
+  /** Resolved delivery tip when the local branch ref was already deleted (e.g. `--delete-branch`). */
+  deliveryTip?: string;
 };
 
 function unprovenViolation(input: LandedDeliveryProofInput, message: string, fix: string): ValidationResult[] {
@@ -112,7 +114,7 @@ export function proveLandedDeliveryOutcome(input: LandedDeliveryProofInput): Lan
     kind: "hard",
     violations: unprovenViolation(input, message, fix),
   });
-  const tip = localLayerRefCommit(checkout, deliveryBranch);
+  const tip = localLayerRefCommit(checkout, deliveryBranch) ?? input.deliveryTip;
   if (tip === undefined) {
     return unproven(
       `${subject} cannot prove its delivery merge: the delivery line ${deliveryBranch} has no local ref in ${checkout}, so its chain top cannot be shown to be on ${targetBranch} (${target})`,

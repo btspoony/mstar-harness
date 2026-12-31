@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { checkoutRootOrFailure, mainWorktreeRoot } from "../kernel/git-probe.js";
+import { checkoutRootOrFailure } from "../kernel/git-probe.js";
 import { findMstarc, loadMstarc, MSTARC_FILE } from "../kernel/mstarc.js";
 import {
   collectLocalRepoSkillEntries,
@@ -36,7 +36,9 @@ export async function scaffoldHarness(
   if (checkout.failed) {
     throw new Error(`harness.root-unresolved: Git could not answer from ${resolve(root)}; refusing to scaffold a root the resolver would not adopt.`);
   }
-  const repoRoot = mainWorktreeRoot(resolve(root)) ?? checkout.root ?? resolve(root);
+  // why: tracked workspace files belong to the invoking checkout; only the
+  // gitignored harness dir (resolved above) stays anchored at the main worktree.
+  const repoRoot = checkout.root ?? resolve(root);
   const knowledgeDir = mstarcDirOverride(harness, "knowledgeDir") ?? join(repoRoot, ".agents", "knowledge");
   const specsDir = mstarcDirOverride(harness, "specsDir") ?? join(repoRoot, ".agents", "specs");
   const adrDir = mstarcDirOverride(harness, "adrDir") ?? join(repoRoot, ".agents", "adr");
