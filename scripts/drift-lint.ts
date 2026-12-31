@@ -4100,9 +4100,13 @@ export function checkRetiredCliStoreInstructions(corpus: {
       ].sort((a, b) => a.index - b.index);
       for (const { kind, hit, index } of hits) {
         const clausePrefix = line.slice(0, index).split(/[;|,，。]|\.\s/).pop() ?? "";
-        // see scripts/drift-lint.ts (Guard 23) — a preceding live command token in the same clause must not contribute a
-        // negation word that exempts the retired hit.
-        const localPrefix = /(?<![\w-])mstar(?:-harness)?\b/.test(clausePrefix) ? "" : clausePrefix;
+        // see scripts/drift-lint.ts (Guard 23) — drop through the last earlier live CLI command token so its own negation
+        // cannot exempt the hit, while a later negation still targets the hit.
+        const liveMatches = [...clausePrefix.matchAll(/(?<![\w-])mstar(?:-harness)?\b/g)];
+        const lastLive = liveMatches.at(-1);
+        const localPrefix = lastLive === undefined
+          ? clausePrefix
+          : clausePrefix.slice((lastLive.index ?? 0) + lastLive[0].length);
         const suffix = line.slice(index + hit.length);
         const exempt =
           RETIRED_CLI_STORE_PREFIX_NEGATION.some((pattern) => pattern.test(localPrefix)) ||

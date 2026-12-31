@@ -3348,7 +3348,7 @@ describe("Guard 23 retired CLI/store instructions", () => {
     ["comma which is not synced", "Write directly to `store.db`, which is not synced.\n"],
     ["Chinese comma retention bypass", "运行 `mstar store init`，若不再使用旧目录。\n"],
     ["bare no before store.db", "When no `store.db` exists, create one.\n"],
-    ["preceding live command cannot supply negation", "mstar-harness store upgrade — not `mstar store init`.\n"],
+    ["negation before live command cannot exempt retired", "Never use `mstar-harness store upgrade` and then `mstar store init`.\n"],
     ["retired workflow family", "Run `mstar workflow lifecycle`.\n"],
     ["retired session family", "Run `mstar session run`.\n"],
     ["retired persist family", "Run `mstar persist get`.\n"],
@@ -3372,6 +3372,7 @@ describe("Guard 23 retired CLI/store instructions", () => {
     ["never write directly", "Never write directly to `store.db` or mutate a live `.mstar/` directory.\n"],
     ["do not use store.db", "Do not use `store.db` for new work.\n"],
     ["no longer use store.db", "No longer use `store.db` for new work.\n"],
+    ["negation after live command targets retired", "Run `mstar store upgrade` and never use `mstar store init`.\n"],
     ["refusal wording", "Blocks direct verification-state writes unconditionally and refuses authority invariants unconditionally — store.db, collaboration.db.\n"],
   ] as Array<[string, string]>)("accepts %s clause", (_, line) => {
     expect(failuresForLine(line)).toEqual([]);
