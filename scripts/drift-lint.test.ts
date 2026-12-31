@@ -3703,12 +3703,20 @@ describe("Guard 1 CLI grammar — shared extractCliGrammar()", () => {
     ]);
   });
 
-  test("matches compound family prefixes with trailing arguments without accepting retired one-token families", () => {
-    const compound: CliGrammar = {
-      verbs: new Set(["run archive continue"]),
-      flagsByVerb: new Map([["run archive continue", new Set(["--help"])]]),
+  test("allows family-only references while rejecting trailing tokens after family prefixes", () => {
+    const executable: CliGrammar = {
+      verbs: new Set(["run archive"]),
+      flagsByVerb: new Map([["run archive", new Set(["--help"])]]),
     };
-    expect(checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text: "Run `mstar run archive r1`." }], { grammar: compound, binNames })).toMatchObject({ failures: [] });
+    expect(checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text: "Run `mstar run archive r1`." }], { grammar: executable, binNames })).toMatchObject({ failures: [] });
+    const family: CliGrammar = {
+      verbs: new Set(["store collaboration restore"]),
+      flagsByVerb: new Map([["store collaboration restore", new Set(["--help"])]]),
+    };
+    expect(checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text: "Run `mstar store collaboration`." }], { grammar: family, binNames })).toMatchObject({ failures: [] });
+    expect(checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text: "Run `mstar store collaboration typo`." }], { grammar: family, binNames })).toMatchObject({
+      failures: ['skills/sample/SKILL.md:1 citation references unknown or retired CLI command "mstar store collaboration typo"'],
+    });
     const storeGrammar: CliGrammar = {
       verbs: new Set(["store upgrade"]),
       flagsByVerb: new Map([["store upgrade", new Set(["--help"])]]),
@@ -3716,6 +3724,17 @@ describe("Guard 1 CLI grammar — shared extractCliGrammar()", () => {
     expect(checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text: "Run `mstar store init`." }], { grammar: storeGrammar, binNames })).toMatchObject({
       failures: ['skills/sample/SKILL.md:1 citation references unknown or retired CLI command "mstar store init"'],
     });
+
+    const liveGrammar = extractCliGrammar();
+    const liveCheck = (text: string) =>
+      checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text }], { grammar: liveGrammar, binNames });
+    expect(liveCheck("Run `mstar run archive r1`.").failures).toEqual([]);
+    expect(liveCheck("Run `mstar store collaboration typo`.").failures).toEqual([
+      'skills/sample/SKILL.md:1 citation references unknown or retired CLI command "mstar store collaboration typo"',
+    ]);
+    expect(liveCheck("Run `mstar issue add --bogus`.").failures).toEqual([
+      'skills/sample/SKILL.md:1 citation references unsupported option --bogus for "mstar issue add"',
+    ]);
   });
 
   test("reads all Guard 1 corpus roots including hooks JSON and codex TOML", () => {

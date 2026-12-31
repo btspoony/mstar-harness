@@ -1394,10 +1394,9 @@ function matchCliGrammarPath(path: readonly string[], grammar: CliGrammar): CliG
     const candidate = base.join(" ");
     if (grammar.verbs.has(candidate)) return { verbs: [candidate], consumed: end };
     const family = prefixVerbs(candidate);
-    // see scripts/drift-lint.ts (Guard 1) — a compound family prefix may carry trailing positional argument tokens; a
-    // one-token family must consume the whole path so a retired child verb is not
-    // accepted as an argument (e.g. `store init`).
-    if (family.length > 0 && (end === path.length || end >= 2)) return { verbs: family, consumed: end };
+    // see scripts/drift-lint.ts (Guard 1) — a family reference is family-only; executable verbs with trailing
+    // arguments match grammar.verbs above, so trailing tokens after a family prefix stay unknown.
+    if (family.length > 0 && end === path.length) return { verbs: family, consumed: end };
   }
   return undefined;
 }
