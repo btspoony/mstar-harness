@@ -124,7 +124,7 @@ function refused(id: string, error: unknown, context?: InvocationContext): Comma
               : code === "collaboration.cutover-unconfirmed"
                 ? "Do not retry blindly and do not treat the source as unchanged: inspect the persisted fence record, the retained pre-fence image and the source's schema and tables, then recover from that verified evidence."
                 : code === "collaboration.backup-incomplete"
-                  ? "Take a new recovery point against an ACTIVE collaboration authority: mstar store backup --out <abs-manifest>. Settle any pending composite operation with its own verb first, because an image taken over an unsettled lane is not a backup."
+                  ? "For legacy pre-7.0 unsettled composite rows, run mstar store upgrade --operator <name> to retire them losslessly, then re-run mstar store backup --out <abs-manifest> against the ACTIVE collaboration authority. Otherwise settle each pending composite operation with its own verb first, because an image taken over an unsettled lane is not a backup."
                   : code === "collaboration.not-active"
                     ? "The collaboration authority is staged, not published: this build publishes no file-era register import or combined-store cutover. Complete the reviewed migration on the 5.x release line described in docs/migration-6.0.md, then upgrade with mstar store upgrade --operator <name>."
                     : code === "collaboration.not-initialized"

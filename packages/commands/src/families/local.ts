@@ -420,9 +420,11 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; deci
   setArtifactStore(createFsStore(resolveScaffoldDirs(root).harnessDir));
   const decisions = input.decisions === true;
   const { harnessDir: resolvedHarness } = resolveScaffoldDirs(root);
-  const workspaceRootForDecisions = path.dirname(resolvedHarness);
+  // see packages/engine/src/application/scaffold.ts - tracked workspace files belong to the invoking checkout; a linked
+  // worktree scaffolds its own tree, never the primary checkout's.
+  const workspaceRootForDecisions = probeCheckoutRoot(root) ?? path.dirname(resolvedHarness);
   const decisionsDir = decisions
-    ? resolveDecisionsDir(resolvedHarness, { create: false, repoRoot: workspaceRootForDecisions })
+    ? resolveDecisionsDir(resolvedHarness, { create: false, repoRoot: workspaceRootForDecisions, configRoot: workspaceRootForDecisions })
     : null;
   const readRegularDecisionsFile = (abs: string): string | null => {
     try {
@@ -466,11 +468,10 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; deci
   const created: string[] = [];
   const skipped: string[] = [];
   // see packages/engine/src/application/scaffold.ts
-  // why: the engine targets the main worktree, so the ignore rule and
-  // generated guidance must land there too — a linked checkout's own
-  // files would leave the main harness unignored and unguided.
-  const workspaceRoot = path.dirname(harnessDir);
-  const defaultHarness = path.join(workspaceRoot, ".mstar");
+  // why: the ignore rule and generated guidance are tracked workspace files,
+  // so they land in the invoking checkout that carries the caller's branch.
+  const workspaceRoot = probeCheckoutRoot(root) ?? path.dirname(harnessDir);
+  const defaultHarness = path.join(path.dirname(harnessDir), ".mstar");
   const sameDir = (a: string, b: string): boolean => {
     try {
       return fs.realpathSync(a) === fs.realpathSync(b);

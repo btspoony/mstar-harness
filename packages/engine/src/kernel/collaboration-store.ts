@@ -2905,6 +2905,7 @@ export type CollaborationUpgradeReceipt = Readonly<{
   epoch: number;
   issuesBackfilled: number;
   repositoryScope: CollaborationRepositoryScopeReceipt | null;
+  legacyCompositeSettled: number;
 }>;
 
 /**
@@ -3179,6 +3180,35 @@ export function applyCollaborationLadder(
   return { fromVersion: appliedMax, issuesBackfilled, repositoryScope };
 }
 
+/** see docs/commands.md - retire legacy pre-7.0 composite effects losslessly: keep the row and original receipt payload, stamp acknowledgement and a retirement marker. */
+function settleLegacyCompositeRows(db: StoreDb): number {
+  const rows = db
+    .prepare("select rowid as rid, result_json from collaboration_operations where key_space = 'composite' order by rowid")
+    .all() as Array<{ rid?: unknown; result_json?: unknown }>;
+  if (rows.length === 0) return 0;
+  const retiredAt = nowRfc3339();
+  const update = db.prepare("update collaboration_operations set result_json = ? where rowid = ?");
+  let settled = 0;
+  for (const row of rows) {
+    if (typeof row.result_json !== "string" || typeof row.rid !== "number") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.result_json);
+    } catch {
+      continue;
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+    const record = parsed as Record<string, unknown>;
+    if ("declined" in record) continue;
+    if (!Object.keys(record).every((key) => key === "receipt" || key === "acknowledgedAt" || key === "legacyRetiredAt")) continue;
+    if (record.receipt === null || typeof record.receipt !== "object" || Array.isArray(record.receipt)) continue;
+    if (record.acknowledgedAt !== null && record.acknowledgedAt !== undefined) continue;
+    update.run(JSON.stringify({ ...record, acknowledgedAt: retiredAt, legacyRetiredAt: retiredAt }), row.rid);
+    settled += 1;
+  }
+  return settled;
+}
+
 /**
  * `mstar store upgrade --operator <name>` for the collaboration lane: the ONLY
  * way an admitted older lane advances to the current schema. Ordinary reads
@@ -3246,6 +3276,7 @@ export async function upgradeCollaborationStore(
         fromVersion: number,
         issuesBackfilled: number,
         repositoryScope: CollaborationRepositoryScopeReceipt | null,
+        legacyCompositeSettled: number,
       ): CollaborationUpgradeReceipt => ({
         version: 1,
         fromVersion,
@@ -3254,11 +3285,13 @@ export async function upgradeCollaborationStore(
         epoch: meta.epoch,
         issuesBackfilled,
         repositoryScope,
+        legacyCompositeSettled,
       });
       const ladder = applyCollaborationLadder(db, dbPath);
+      const legacyCompositeSettled = settleLegacyCompositeRows(db);
       if (ladder.fromVersion === current) {
         db.exec("commit");
-        return receipt(current, 0, null);
+        return receipt(current, 0, null, legacyCompositeSettled);
       }
       db.prepare(
         "insert into collaboration_operations(key_space, operation_id, request_hash, result_json, committed_at) " +
@@ -3280,7 +3313,7 @@ export async function upgradeCollaborationStore(
       );
       assertSelectionUnchanged(context, location);
       db.exec("commit");
-      return receipt(ladder.fromVersion, ladder.issuesBackfilled, ladder.repositoryScope);
+      return receipt(ladder.fromVersion, ladder.issuesBackfilled, ladder.repositoryScope, legacyCompositeSettled);
     } catch (error) {
       try {
         db.exec("rollback");

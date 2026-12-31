@@ -1,6 +1,6 @@
 // see packages/engine/src/kernel/document-schema.ts - accepted plan fields come from the schema SSOT.
 import { documentSchema } from "../../kernel/document-schema.js";
-import { planQualityBar as kernelPlanQualityBar, type PlanQualityResult } from "../../kernel/plan-quality.js";
+import { planQualityBar as kernelPlanQualityBar, type PlanQualityOptions, type PlanQualityResult } from "../../kernel/plan-quality.js";
 
 const PLAN_FIELD_NAMES = [...documentSchema("plan").required, ...documentSchema("plan").optional].map((field) => field.name);
 
@@ -10,8 +10,8 @@ const PLAN_FIELD_NAMES = [...documentSchema("plan").required, ...documentSchema(
  * recovery to unknown-field diagnostics so `mstar lint --type plan` callers
  * can fix them in one pass.
  */
-export function planQualityBar(planText: string): PlanQualityResult {
-  const result = kernelPlanQualityBar(planText);
+export function planQualityBar(planText: string, options?: PlanQualityOptions): PlanQualityResult {
+  const result = kernelPlanQualityBar(planText, options);
   const accepted = PLAN_FIELD_NAMES.join(", ");
   return {
     ...result,

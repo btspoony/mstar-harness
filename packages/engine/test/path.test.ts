@@ -1111,10 +1111,14 @@ describe("scaffoldHarness", () => {
       git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], root);
       const linked = join(root, ".worktree-task");
       git(["worktree", "add", "-q", linked, "-b", "feature/linked-scaffold"], root);
+      writeFileSync(join(root, ".mstarc"), "[config]\ndecisions_dir=.agents/decisions\n");
       expect(resolveScaffoldDirs(linked).harnessDir).toBe(join(realpathSync(root), ".mstar"));
-      await scaffoldHarness(linked);
+      await scaffoldHarness(linked, { decisions: true });
       expect(existsSync(join(root, ".mstar"))).toBe(true);
       expect(existsSync(join(linked, ".mstar"))).toBe(false);
+      expect(existsSync(join(linked, ".mstarc"))).toBe(true);
+      expect(existsSync(join(linked, ".agents", "decisions"))).toBe(true);
+      expect(existsSync(join(root, ".agents", "decisions"))).toBe(false);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -4,6 +4,8 @@
  * workflow registration call it, so it lives below both (kernel), not in a
  * domain.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { GateResult, Severity, ValidationResult } from "./core.js";
 import {
   extractFrontmatterAndBody,
@@ -54,14 +56,26 @@ const ELLIPSIS_RE = /\.\.\./;
  * path is a path whose left boundary is not a name character or `/`, so a
  * nested `scripts/` directory yields no match. */
 const ROOT_SCRIPT_PATH_RE = /(?<![\w/.-])scripts\/[\w.-]+?\.ts\b/;
-const SURFACE_CHECKS: ReadonlyArray<{ surface: RegExp; missing: (filesText: string, verificationText: string) => string[] }> = [
+export type PlanQualityOptions = Readonly<{
+  packageScripts?: Readonly<Record<string, unknown>>;
+}>;
+
+const SURFACE_CHECKS: ReadonlyArray<{ surface: RegExp; missing: (filesText: string, verificationText: string, packageScripts?: Readonly<Record<string, unknown>>) => string[] }> = [
   {
     surface: /\bpackages\/(?:engine|cli)\/src\b|\bhooks\/src\b/,
-    missing: (_files, verification) => (verification.includes("bun run lint:ascii-literals") ? [] : ["bun run lint:ascii-literals"]),
+    missing: (_files, verification, packageScripts) => (
+      verification.includes("bun run lint:ascii-literals") || (packageScripts !== undefined && packageScripts["lint:ascii-literals"] === undefined)
+        ? []
+        : ["bun run lint:ascii-literals"]
+    ),
   },
   {
-    surface: /\bskills\//,
-    missing: (_files, verification) => (verification.includes("bun run validation:drift") ? [] : ["bun run validation:drift"]),
+    surface: /(?<![\w/.-])skills\//,
+    missing: (_files, verification, packageScripts) => (
+      verification.includes("bun run validation:drift") || (packageScripts !== undefined && packageScripts["validation:drift"] === undefined)
+        ? []
+        : ["bun run validation:drift"]
+    ),
   },
   {
     surface: ROOT_SCRIPT_PATH_RE,
@@ -1159,7 +1173,7 @@ function stripInlineCode(line: string): string {
  * - out of scope (judgment stays prompt): "add tests" without code, and
  * `FIXME`/`XXX` code markers.
  */
-export function planQualityBar(planText: string): PlanQualityResult {
+export function planQualityBar(planText: string, options?: PlanQualityOptions): PlanQualityResult {
   const findings: PlanQualityFinding[] = [];
   const violations: ValidationResult[] = [];
   // The front-matter boundary is discovered exactly once, here: the schema
@@ -1266,7 +1280,7 @@ export function planQualityBar(planText: string): PlanQualityResult {
   const verificationText = bodyLines.filter((line) => VERIFICATION_LINE_RE.test(line)).join("\n");
   for (const { surface, missing } of SURFACE_CHECKS) {
     if (!surface.test(filesText)) continue;
-    const missingChecks = missing(filesText, verificationText);
+    const missingChecks = missing(filesText, verificationText, options?.packageScripts);
     if (missingChecks.length === 0) continue;
     violations.push(
       violation(
@@ -1278,4 +1292,22 @@ export function planQualityBar(planText: string): PlanQualityResult {
     );
   }
   return { ok: violations.length === 0, violations, findings };
+}
+
+export function readPackageScripts(repoRoot: string): Readonly<Record<string, unknown>> | undefined {
+  let raw: string;
+  try {
+    raw = readFileSync(path.join(repoRoot, "package.json"), "utf8");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : undefined;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+    const scripts = (parsed as Record<string, unknown>).scripts;
+    if (scripts === null || typeof scripts !== "object" || Array.isArray(scripts)) return {};
+    return scripts as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
 }

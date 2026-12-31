@@ -13,6 +13,7 @@ export * from "./move-handoff-document.js";
 export * from "./qcreview-schema.js";
 export * from "./contracts.js";
 export * from "./path.js";
+export * from "./repo-glob.js";
 export * from "./session-identity.js";
 export * from "./store-roots.js";
 export * from "./host.js";
