@@ -1793,27 +1793,21 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   }
   if (prototypeIndex === -1) return null;
   const prototype = headings[prototypeIndex]!;
-  const fencedObservationsHeading = headings.find(
-    (heading) => heading.title === "Observations" && heading.inFence && heading.index < prototype.index,
+  const hasFencedBoundaryBeforeBundle = bundleHeadings.some((bundle) => {
+    if (!bundle.inFence || bundle.index >= prototype.index) return false;
+    return headings.some(
+      (heading) =>
+        heading.inFence &&
+        heading.index < bundle.index &&
+        heading.index < prototype.index &&
+        (heading.title === "Prototype Baseline" || heading.title === "Observations"),
+    );
+  });
+  if (hasFencedBoundaryBeforeBundle) return null;
+  const hasUnfencedObservationsBeforePrototype = headings.some(
+    (heading) => heading.title === "Observations" && !heading.inFence && heading.index < prototype.index,
   );
-  if (
-    fencedObservationsHeading !== undefined &&
-    bundleHeadings.some(
-      (bundle) =>
-        bundle.inFence &&
-        bundle.index > fencedObservationsHeading.index &&
-        bundle.index < prototype.index,
-    )
-  ) {
-    return null;
-  }
-  const hasUnfencedHeadingBeforePrototype = headings.some(
-    (heading) =>
-      !heading.inFence &&
-      heading.index < prototype.index &&
-      heading.title !== "Live Feature Invariants (Preserve Over Mock Data)",
-  );
-  if (hasUnfencedHeadingBeforePrototype) return null;
+  if (hasUnfencedObservationsBeforePrototype) return null;
   const prototypeNext = headings[prototypeIndex + 1] ?? null;
   if (prototypeNext === null || prototypeNext.inFence) return null;
   const isCanonicalBulletBlock = (startLine: number, endLine: number, firstBulletPrefix: string): boolean => {
