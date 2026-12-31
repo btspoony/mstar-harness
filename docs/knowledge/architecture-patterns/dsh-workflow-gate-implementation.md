@@ -15,7 +15,6 @@ tags:
 related_components:
   - packages/dsh/src/gates/workflow-policy.ts
   - packages/dsh/src/gates/dispatch.ts
-  - packages/dsh/src/gates/workflow-ledger.ts
   - upstream deepseek-harness `tools` package
 applies_when:
   - implementing a PreToolDecision gate over workflow/ralph or non-prompt-args tools
@@ -57,5 +56,5 @@ Defects 1 and 2 are structurally invisible: single-seam tests pass, positive con
 ## Examples
 
 - `packages/dsh/src/gates/workflow-policy.ts` (four-tier policy, `WorkflowAskCache` with `markAsked`/`wasAsked`/normalized record, `WORKFLOW_LEASE_UNCOVERED_CODE` / `WORKFLOW_NAME_UNKNOWN_CODE`).
-- packages/dsh/tests/workflow-gate.spec.ts (tests 13-18: control-char congruence, uncapped identity, ask-deny fail-closed, un-asked-run no-bypass).
+- Deleted historical test file (no longer on disk): packages/dsh/tests/workflow-gate.spec.ts (former tests 13-18 for control-char congruence, uncapped identity, ask-deny fail-closed and un-asked-run no-bypass). Live policy tests for the surviving gate live in `packages/dsh/tests/workflow-policy.spec.ts` and `packages/dsh/tests/role-gate.spec.ts`.
 - QC evidence: `{HARNESS_DIR}/sdd/<plan-id>/review/qc2.md` (W-1/W-2) + qc-consolidated.md.

@@ -1,5 +1,5 @@
 ---
-module: mstar worktree cleanup — evidence probing bounds and candidate scope (packages/commands/src/families/process.ts probe + packages/engine/src/domains/workflow/cleanup.ts planner)
+module: packages/engine/src/domains/run/cleanup.ts (planWorktreeCleanup) and historical worktree cleanup evidence-probing bounds
 date: 2026-09-17
 last_updated: 2026-12-08
 problem_type: tooling_decision
@@ -21,13 +21,13 @@ tags:
 
 # Context
 
-> Historical scope note (reviewed 2026-12-31): the standalone `mstar worktree cleanup` command and execution-snapshot branch facts described below were retired with the execution store and snapshot workflow rows. The live sibling cleanup surface is `review.cleanup` (`worktree-cleanup` verb in `packages/commands/src/families/pr-review.ts` and `packages/commands/src/families/pr-review.impl.ts`), which removes a recorded PR-review worktree and branch only when its report is saved and its branch matches. The Git reachability-probe bounding lessons below remain reusable for batched ref/base checks.
+> Historical scope note (reviewed 2026-12-31): the standalone worktree.cleanup command verb and its snapshot-row probe block (formerly in `packages/commands/src/families/process.ts`, which no longer contains that cleanup probe) were retired. The pure planner `planWorktreeCleanup` itself still lives in `packages/engine/src/domains/run/cleanup.ts` (covered by `packages/engine/test/cleanup.test.ts`). The live PR-review worktree cleanup command is `review.cleanup` (`worktree-cleanup` verb in `packages/commands/src/families/pr-review.ts` and `packages/commands/src/families/pr-review.impl.ts`), which removes a recorded PR-review worktree and branch only when its report is saved and its branch matches. The Git reachability-probe bounding lessons below remain reusable for batched ref/base checks.
 
-The retired mstar worktree cleanup planner planned guarded worktree/branch reclamation from immutable facts: ownership came from snapshot rows, and every branch candidate had to be justified by *merged evidence* bound to a recorded base ref. Its planner (packages/engine/src/domains/workflow/cleanup.ts, since removed) was pure; the probe that fed it was CLI-side.
+The worktree cleanup planner planned guarded worktree/branch reclamation from immutable facts: ownership came from snapshot rows, and every branch candidate had to be justified by *merged evidence* bound to a recorded base ref. Its planner `planWorktreeCleanup` is pure and remains in `packages/engine/src/domains/run/cleanup.ts` (moved from the deleted packages/engine/src/domains/workflow/cleanup.ts path); the snapshot-row probe that fed it in the retired CLI verb was CLI-side.
 
 The pre-change probe resolved evidence the expensive way: for every remote ref it ran `git merge-base --is-ancestor <tip> <base>` once per base ref, with one stderr note per pair. Two multipliers turned that into a stall:
 
-1. **Evidence bases are a cross-lifecycle union.** The probe collects branch.base + delivery.head_ref + branch.target from *every* snapshot under the harness root, including terminal ones (`packages/commands/src/families/process.ts`, the `bases` set built before the input.remote gate); it collected branch.base + branch.integration + branch.target before the iteration integration anchor retired. In this repo that was 30 distinct bases, of which **28 no longer resolve** (their `iteration/*` branches were deleted after merge).
+1. **Evidence bases are a cross-lifecycle union.** The probe collects branch.base + delivery.head_ref + branch.target from *every* snapshot under the harness root, including terminal ones (in the historical probe block that used to sit in `packages/commands/src/families/process.ts` before its cleanup arm was removed, building the bases set before the input.remote gate); it collected branch.base + branch.integration + branch.target before the iteration integration anchor retired. In this repo that was 30 distinct bases, of which **28 no longer resolve** (their `iteration/*` branches were deleted after merge).
 2. **Unresolvable bases were re-probed per candidate.** A dangling base makes every `merge-base` invocation exit non-0/1, so each pair logged an "indeterminate" note. On a consumer repo with 887 remote refs × 29 bases that is ~25.7k subprocess spawns and 19,183 note lines over 660 distinct branches — a dry run past 300 s.
 
 # Guidance

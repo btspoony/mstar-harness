@@ -13,7 +13,7 @@ tags:
   - watermark
   - dedupe
 related_components:
-  - packages/dsh/src/gates/workflow-ledger.ts
+  - packages/dsh/src/gates/file-state.ts
   - packages/dsh/src/gates/agent-flow.ts
   - upstream deepseek-harness `session` package
   - upstream deepseek-harness `tool-workflow` package
@@ -38,7 +38,7 @@ W-B2 (iter-<plan-id>, plan `<plan-id>`) built the workflow ledger over durable `
 
 4. **session/created is the late-seed backfill seam.** `create()` = prepare → enter → announce; the seed is loaded in the constructor BEFORE announce, and the created listener sees the seeded snapshot (`:830-841`, `:482-484`, `:516-539`). A synchronous listener throw VETOES session publication upstream — the listener must be try/catch-contained.
 
-5. **Durable dedupe watermark: record THEN advance, gated on success.** The cursor is NOT a plugin-owned sidecar: the native store keeps one per-workflow/session bound keyed by the verified stream incarnation, read/written through engine `readDshScanBound` / `advanceDshScanBound` (`packages/dsh/src/gates/file-state.ts`). `recordWorkflowEvent` owns the append+cursor critical section, so "record first" is structural rather than a caller convention. The ordering rule that QC caught (R-401): `recordWorkflowEvent` first; advance the watermark ONLY when the append succeeded (boolean return). Advance-then-record turns a transient append failure into PERMANENT row loss — the persisted cursor durably claims coverage and neither re-apply nor restart re-attempts. The failure mode is invisible until a crash-between.
+5. **Durable dedupe watermark: record THEN advance, gated on success.** The cursor is NOT a plugin-owned sidecar: the runtime store keeps one per-workflow/session bound keyed by the verified stream incarnation, read/written through `readDshScanBound` / `advanceDshScanBound` (`packages/dsh/src/gates/file-state.ts`). `recordWorkflowEvent` in `packages/dsh/src/gates/agent-flow.ts` returns a boolean from the append and gates cursor advance on its result — so "record first" is structural rather than a caller convention. The ordering rule that QC caught (R-401): `recordWorkflowEvent` first; advance the watermark ONLY when the append succeeded (boolean return). Advance-then-record turns a transient append failure into PERMANENT row loss — the persisted cursor durably claims coverage and neither re-apply nor restart re-attempts. The failure mode is invisible until a crash-between.
 
 6. **Bounds and validation at the consumer boundary.** Envelope seq: integer `[0, 2^31)` (upstream `seq = log.length`, 0-based); member seq: integer `[1, 2^31)` (upstream positive safe integer). Fractional or out-of-bounds → contained skip, never cursor corruption. Id-sized fields (runId/childId) SKIP when oversized (never truncate into collisions); display fields truncate with a marker; strip C0+DEL control characters (log forging). Cap lengths defeat the line-count-based ledger truncation.
 
@@ -56,6 +56,7 @@ Every one of these five seam facts is silent when violated: mis-routed listeners
 
 ## Examples
 
-- packages/dsh/src/gates/workflow-ledger.ts (consumer; `registerWorkflowLedger` wiring, `readDshScanBound`/`advanceDshScanBound` cursor, `sessionForkCutOf`, contained hooks).
-- packages/dsh/tests/agent-flow-workflow.spec.ts (FakeSessionRegistry, EISDIR failing-append regression, re-apply dedupe, created-backfill).
+- Live cursor and append modules: `packages/dsh/src/gates/file-state.ts` (`readDshScanBound` / `advanceDshScanBound` at lines 275 and 290; `appendDshWorkflowEvent` / `appendDshLedgerRow` at lines 242 and 216) and `packages/dsh/src/gates/agent-flow.ts` (`recordWorkflowEvent` at line 1084, boolean-returning append result).
+- Live test fakes and coverage: `FakeSessionsRegistry` in `packages/dsh/tests/harness.ts` (line 552) and `packages/dsh/tests/host-adapter.spec.ts`.
+- Deleted historical (removed from the repo — listed only to explain where the lesson originated, not as live consumers/tests): packages/dsh/src/gates/workflow-ledger.ts (its `registerWorkflowLedger` wiring and `sessionForkCutOf` helper are gone) and packages/dsh/tests/agent-flow-workflow.spec.ts.
 - Evidence SSOT: `{HARNESS_DIR}/sdd/<plan-id>/notes/session-events-seam.md` (file:line index).

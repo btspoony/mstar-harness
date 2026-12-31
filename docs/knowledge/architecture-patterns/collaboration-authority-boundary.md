@@ -23,9 +23,9 @@ related_components:
   - packages/engine/src/kernel/collaboration-store.ts
   - packages/engine/src/kernel/collaboration-repository-scope.ts
   - packages/engine/src/domains/collaboration/repository-binding.ts
-  - packages/engine/src/domains/workflow/execution-registration.ts
   - packages/engine/src/domains/issue/issue-batch.ts
-  - packages/engine/src/domains/workflow/host-gate-paths.ts
+  - packages/engine/src/domains/run/host-gate-paths.ts
+  - packages/engine/src/domains/run/host-write-gate.ts
   - packages/commands/src/families/issue.ts
   - packages/commands/src/families/store.ts
 ---
@@ -33,6 +33,8 @@ related_components:
 # Collaboration authority: one repository scope, not a second execution store
 
 ## Context
+
+> Historical scope note (reviewed 2026-12-31): the execution store and `domains/workflow/*` execution modules described in the opening paragraphs below (including execution-registration.ts and execution projections) were retired with the execution store in v7.0. Collaboration-database authority, repository scoping, `v13` to `v14` store upgrade, and direct-write protection for collaboration database filenames (still covered by `packages/engine/src/domains/run/host-gate-paths.ts` and `packages/engine/src/domains/run/host-write-gate.ts`) remain live.
 
 Durable harness state has separate owners. Execution state — workflows, plan rows, iterations,
 sessions, leases, worktrees, coordinator bindings and projections — lives in `{HARNESS_DIR}/store.db`

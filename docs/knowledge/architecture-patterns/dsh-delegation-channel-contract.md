@@ -14,8 +14,7 @@ tags:
   - workflow
   - channel-contract
 related_components:
-  - skills/mstar-host/references/dsh.md
-  - skills/mstar-host/references/dsh-agent-teams.md
+  - skills/mstar-host/references/hosts/dsh.md
   - packages/dsh/src/gates/dispatch.ts
   - packages/dsh/src/gates/agent-flow.ts
   - packages/dsh/src/gates/system-prompt.ts

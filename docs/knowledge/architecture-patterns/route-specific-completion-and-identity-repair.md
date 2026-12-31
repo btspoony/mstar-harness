@@ -1,5 +1,5 @@
 ---
-module: packages/engine/src/domains/workflow/coordination.ts + packages/engine/src/domains/workflow/workflow.ts + the plan-workflow lifecycle contract
+module: historical retired workflow coordination modules (formerly packages/engine/src/domains/workflow/coordination.ts and workflow.ts, deleted in v7.0); surviving delivery branch helper in packages/engine/src/kernel/contracts.ts
 date: 2026-09-17
 problem_type: architecture_pattern
 category: architecture-patterns
