@@ -65,7 +65,7 @@ dsh plugin --profile headless add @mstar-harness/dsh
 
 ### 挂载后插件做什么
 
-- **状态 / 权限闸门**——`fs/write-intent` + `fs/edit-intent` 监听器运行 engine 共享的 `evaluateHostWriteGate`，在已退役文档校验之前无条件执行四项检查：落盘路径符号链接解析（`write.symlink-resolution-refused`）、tamper-lock（`write.tamper-lock` / `write.tamper-lock.manifest-invalid`，含清单自保护；恢复命令 `mstar verify unlock-tests --paths <path> --reason "<why>"`）、运行时自有数据库（`store.direct-write-refused`：任意位置的 `collaboration.db` 及其 sidecar；harness 根下的 `store.db` 及其 sidecar）与受保护验证状态（`write.verification-state-protected`：`{RUNS_DIR}/<id>/ledger.json`、`evidence/<run>[/<plan>]/manifest.json` 与 `evidence/<run>[/<plan>]/steering/*.md`）。写入已退役协调文档（`status.json`、run `snapshot.json`）会校验内容，hard 模式下阻止、soft 模式下仅告警。
+- **状态 / 权限闸门**——`fs/write-intent` + `fs/edit-intent` 监听器运行 engine 共享的 `evaluateHostWriteGate`，在已退役文档校验之前无条件执行四项检查：落盘路径符号链接解析（`write.symlink-resolution-refused`）、tamper-lock（`write.tamper-lock` / `write.tamper-lock.manifest-invalid`，含清单自保护；恢复命令 `mstar verify unlock-tests --paths <path> --reason "<why>"`）、运行时自有数据库（`store.direct-write-refused`：任意位置的 `collaboration.db` 及其 sidecar；harness 根下的 `store.db` 及其 sidecar）与受保护验证状态（`write.verification-state-protected`，仅匹配 harness 根下的默认布局：`runs/<id>/ledger.json`、`evidence/<run>[/<plan>]/manifest.json` 与 `evidence/<run>[/<plan>]/steering/*.md`；位于 harness 根之外的自定义 `runs_dir` 不在覆盖范围内）。写入已退役协调文档（`status.json`、run `snapshot.json`）会校验内容，hard 模式下阻止、soft 模式下仅告警。
 - **派发闸门**——委派工具上的 `tools/pre-execute` 监听器通过 engine 单一的 `composeDispatchGate` 组合（字段闸门、反递归预检、默认分支闸门）校验 subagent Assignment 文本，并叠加 dsh lease 闸门与 worktree L1/L2 检查。
 - **技能撰写 lint**——配置技能根下的 `SKILL.md` 写入运行 engine 技能撰写 lint（`lintFrontmatter` + `lintFiveQuestion`）。
 - **Seam lint**——harness 下的 `DESIGN.md` / review 报告（`{REVIEW_DIR}` = `{HARNESS_DIR}/reviews/`）/ 知识文档 / roles 目录写入执行对应的 engine lint。
@@ -188,7 +188,7 @@ bun run build
 - **反递归绑定是 root 会话身份**——`dispatchBinding` 声明发起派发的 root 会话角色；未授权的 `pm` → `mgr` 派发以 `dispatch.target.mgr-unauthorized` 拒绝。
 - **Lease 闸门有意与 opencode 不同**——dsh lease 闸门是叠加项（`lease.dispatch.*` 码），对带已解析 plan id 的可写派发（sdd 或 `InProgress` 行）生效。
 - **Engine 单版本固定**——`@mstar-harness/engine` 是精确 devDependency 并打进 `dist/`；`readHarnessVersion()` 读取 bundle 旁的 dsh 包清单。
-- **状态闸门因 seam 设计而内容盲**——`fs/write-intent`/`fs/edit-intent` 瀑布只携带 `(target, actor)`，因此首次写坏合法受护文档的写入在两种模式下都通过；hard 模式对已非法文档按修复逃生放行（`hard: true, repair: true`）。权限数据库写入、tamper-lock 路径（含清单自保护与非法清单）以及受保护验证状态（`{RUNS_DIR}/<id>/ledger.json`、证据 manifest 与 `steering/*.md`）通过共享 `evaluateHostWriteGate` 无条件否决；tamper-lock 的恢复命令是 `mstar verify unlock-tests --paths <path> --reason "<why>"`。
+- **状态闸门因 seam 设计而内容盲**——`fs/write-intent`/`fs/edit-intent` 瀑布只携带 `(target, actor)`，因此首次写坏合法受护文档的写入在两种模式下都通过；hard 模式对已非法文档按修复逃生放行（`hard: true, repair: true`）。权限数据库写入、tamper-lock 路径（含清单自保护与非法清单）以及受保护验证状态（仅 harness 根下的默认布局：`runs/<id>/ledger.json`、证据 manifest 与 `steering/*.md`；位于 harness 根之外的自定义 `runs_dir` 不在覆盖范围内）通过共享 `evaluateHostWriteGate` 无条件否决；tamper-lock 的恢复命令是 `mstar verify unlock-tests --paths <path> --reason "<why>"`。
 - **闸门匹配跟随 `displayPath`**——报告工作区相对路径或远程/URI 目标的后端不会匹配，闸门对其不生效。
 - **design-md seam 范围是全局 basename 匹配**——任何 `DESIGN.md` / `DESIGN.dark.md` 写入都会在 harness 外产生咨询；写入从不被阻止。
 - **audit seam 需要已解析的 `{HARNESS_DIR}` 才能收紧范围**——无法解析 harness 目录时退回匹配 `reviews` 路径段。

@@ -47,10 +47,9 @@ The skill states every rule in prose; the engine implements the deterministic su
 Place a fenced blockquote callout immediately after the rule it enforces:
 
 ```markdown
-> **Engine check (when available):** run `mstar status snapshot` (or
-> import { validateStatus } from "@mstar-harness/engine" in a host hook).
-> On a `refused` result -> do not proceed; fix and re-run. Skill text below remains
-> authoritative when the runtime is absent.
+> **Engine check (when available):** in a host hook, `import { validateStatus } from "@mstar-harness/engine"`
+> and run it on the status document; on `fail` -> do not proceed; fix and re-run. `mstar status snapshot` is a
+> read-only control-plane snapshot, not a status-document check. Skill text below remains authoritative when the runtime is absent.
 ```
 
 The callout names a **real** engine export + CLI subcommand (drift lint verifies both directions). It is a hint, not a `Read next` dependency.
@@ -100,10 +99,9 @@ No machine can check it; every agent re-implements (or skips) the check differen
 status.json must contain version, updated_at, plans[] — and residual
 findings live at root only (reject dual-write).
 
-> **Engine check (when available):** run `mstar status snapshot`
-> (or import { validateStatus } from "@mstar-harness/engine" in a host
-> hook). On a `refused` result -> do not proceed; fix and re-run. Skill text below
-> remains authoritative when the runtime is absent.
+> **Engine check (when available):** in a host hook, `import { validateStatus } from "@mstar-harness/engine"`
+> and run it on the status document; on `fail` -> do not proceed; fix and re-run. `mstar status snapshot` is a
+> read-only control-plane snapshot, not a status-document check. Skill text below remains authoritative when the runtime is absent.
 ```
 
 Prose is unchanged and sufficient alone; the callout names the checkable surface; the engine test cites this section as its spec; CI drift lint keeps the export name real; the host hook warns (or blocks, behind the opt-in flag) on violations.
