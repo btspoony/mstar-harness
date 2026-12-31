@@ -28,7 +28,7 @@ const SCAFFOLD_DIRS = ["plans", "iterations", "sdd", "reviews"] as const;
  */
 export async function scaffoldHarness(
   root: string,
-  options: ScaffoldOptions & { refreshSkills?: boolean } = {},
+  options: ScaffoldOptions & { refreshSkills?: boolean; warnings?: string[] } = {},
 ): Promise<string> {
   const { harnessDir, notesDir } = resolveScaffoldDirs(root, options);
   const harness = resolve(harnessDir);
@@ -72,7 +72,12 @@ export async function scaffoldHarness(
       seedProjectDecisionSkill(repoRoot, { force: true });
     }
   }
-  refreshAgentsRepoSkillsIndex(repoRoot);
+  const agentsIndexRefresh = refreshAgentsRepoSkillsIndex(repoRoot);
+  if (agentsIndexRefresh.reason === "markers-invalid") {
+    options.warnings?.push("Root AGENTS.md repo-skills index was not refreshed: the mstar:repo-skills markers are duplicated, unbalanced, or reversed. Fix the markers, then run mstar harness sync-agents --apply.");
+  } else if (agentsIndexRefresh.reason === "symlink-refused") {
+    options.warnings?.push("Root AGENTS.md repo-skills index was not refreshed: refusing to write through a symlink. Replace the symlinked root AGENTS.md or .agents/skills entry with a regular file or directory, then run mstar harness sync-agents --apply.");
+  }
   return harnessDir;
 }
 

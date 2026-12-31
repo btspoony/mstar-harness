@@ -814,6 +814,33 @@ describe("cold-start closure (harness init index refresh, project-decision refre
     expect(fs.existsSync(path.join(repo, ".agents/decisions/principles.md"))).toBe(false);
   });
 
+  test("harness init warns without failing when the root AGENTS.md index cannot be refreshed", async () => {
+    const repo = makeTempRepo("mstar-init-agents-invalid-");
+    writeFile(repo, "README.md", "# Invalid Markers\n");
+    const duplicated = "<!-- mstar:repo-skills:start -->\n<!-- mstar:repo-skills:start -->\n<!-- mstar:repo-skills:end -->\n";
+    writeFile(repo, "AGENTS.md", duplicated);
+    commitAll(repo, "init");
+    const res = await executeCommand("harness.init", { path: repo }, makeContext(repo));
+    expect(res.exitCode).toBe(0);
+    const warnings = res.data !== null && typeof res.data === "object" && "warnings" in res.data && Array.isArray(res.data.warnings)
+      ? res.data.warnings.filter((entry): entry is string => typeof entry === "string")
+      : [];
+    expect(warnings.some((warning) => warning.includes("repo-skills index was not refreshed") && warning.includes("mstar harness sync-agents --apply"))).toBe(true);
+    expect(fs.readFileSync(path.join(repo, "AGENTS.md"), "utf8")).toBe(duplicated);
+
+    const symlinkRepo = makeTempRepo("mstar-init-agents-symlink-");
+    writeFile(symlinkRepo, "README.md", "# Symlink\n");
+    fs.symlinkSync("README.md", path.join(symlinkRepo, "AGENTS.md"));
+    commitAll(symlinkRepo, "init");
+    const symRes = await executeCommand("harness.init", { path: symlinkRepo }, makeContext(symlinkRepo));
+    expect(symRes.exitCode).toBe(0);
+    const symWarnings = symRes.data !== null && typeof symRes.data === "object" && "warnings" in symRes.data && Array.isArray(symRes.data.warnings)
+      ? symRes.data.warnings.filter((entry): entry is string => typeof entry === "string")
+      : [];
+    expect(symWarnings.some((warning) => warning.includes("refusing to write through a symlink") && warning.includes("mstar harness sync-agents --apply"))).toBe(true);
+    expect(fs.readFileSync(path.join(symlinkRepo, "README.md"), "utf8")).toBe("# Symlink\n");
+  });
+
   test("rerunning harness init pins an unpinned design-system sync_commit once HEAD exists", async () => {
     const repo = makeTempRepo("mstar-init-design-pin-");
     writeFile(repo, "DESIGN.md", "# Design\n");

@@ -456,9 +456,11 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; deci
   const agentsIndexBefore = readRegularDecisionsFile(agentsIndexTarget);
   const designSystemBefore = readRegularDecisionsFile(designSystemTarget);
   const projectDecisionBefore = readRegularDecisionsFile(routerTarget);
+  const warnings: string[] = [];
   const harnessDir = await scaffoldHarness(root, {
     ...(decisions ? { decisions: true } : {}),
     ...(input.refreshSkills === true ? { refreshSkills: true } : {}),
+    warnings,
   });
   const notesDir = resolveScaffoldDirs(root).notesDir;
   const created: string[] = [];
@@ -517,7 +519,6 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; deci
       else skipped.push(".agents/skills/project-decision/SKILL.md (already current)");
     }
   }
-  const warnings: string[] = [];
   if (decisionsBefore !== null) {
     for (const target of decisionsTargets) {
       const prev = decisionsBefore.get(target);
