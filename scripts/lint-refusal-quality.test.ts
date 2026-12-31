@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyAllowlist, argvFailure, countViolations, exitCodeFor, extractCliGrammar, formatStaleAllowlist, normalizeSnippet, parseAllowlist, recoveryFailure, scanSource, signatureFor, validateAllowlistEntries, type CliGrammar, type RefusalFinding } from "./lint-refusal-quality";
+import { applyAllowlist, argvFailure, countViolations, exitCodeFor, extractCliGrammar, formatStaleAllowlist, normalizeSnippet, parseAllowlist, recoveryFailure, REFUSAL_SCAN_ROOTS, scanRetiredCliCommands, scanSource, signatureFor, validateAllowlistEntries, type CliGrammar, type RefusalFinding } from "./lint-refusal-quality";
 
 const COMMANDS = "packages/commands/src/fixture.ts";
 const ENGINE = "packages/engine/src/fixture.ts";
@@ -1034,5 +1034,90 @@ describe("refusal quality scanner", () => {
     const overflow = applyAllowlist([finding, { ...finding, line: 2 }], [allowEntry(signature, 1, "SYNTH-STALE-COHORT")], "/repo");
     expect(formatStaleAllowlist(overflow.stale)).toContain("set expectedCount to the observed count (2) after confirming the extra occurrence");
     expect(exitCodeFor(result.findings, result.stale)).toBe(1);
+  });
+});
+
+describe("structured refusal proof soundness regressions", () => {
+  test("does not borrow recovery across const-spread branches", () => {
+    expectClasses(`
+      const refusal = { code: "x.blocked", message: "Blocked",
+        ...(flag ? { recovery: "Run mstar status snapshot" } : {}) };
+      refusalEnvelope({ ...refusal, status: "refused" });
+    `, ["missing-recovery"], ENGINE);
+    expectClean(`
+      const refusal = { code: "x.blocked", message: "Blocked", recovery: "Run mstar status snapshot" };
+      refusalEnvelope({ ...refusal, status: "refused" });
+    `, ENGINE);
+  });
+
+  test("builds and checks each conditional array-spread join separately", () => {
+    expectClasses(`
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: [...(flag ? ["Run mstar status snapshot"] : [])].filter(Boolean).join("; ") });
+    `, ["missing-recovery"], ENGINE);
+    expectClean(`
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: [...(flag ? ["Run mstar status snapshot"] : ["Run mstar run status --run r1"])].filter(Boolean).join("; ") });
+    `, ENGINE);
+    expectClasses(`
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: [...(flag ? ["Run mstar run status --bogus"] : ["Run mstar status snapshot"])].filter(Boolean).join("; ") });
+    `, ["unreachable-recovery"], ENGINE);
+  });
+
+  test("preserves next fields in const spreads", () => {
+    expectClasses(`
+      const refusal = { code: "x.blocked", message: "Blocked", recovery: "Run mstar status snapshot", next: continuation() };
+      refusalEnvelope({ ...refusal, status: "refused" });
+    `, ["unreachable-recovery"], ENGINE);
+    expectClasses(`
+      const RETRY = [["mstar", "status", "snapshot"]];
+      const refusal = { code: "x.blocked", message: "Blocked", recovery: "Run mstar status snapshot", next: RETRY };
+      refusalEnvelope({ ...refusal, status: "refused" });
+    `, ["unreachable-recovery"], ENGINE);
+  });
+
+  test("keeps call-result properties and typeof nullish branches unproven", () => {
+    expectClasses(`
+      function facts() { return { recovery: "" }; }
+      const result = facts();
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: result.recovery });
+      function nullable(details: { recovery?: string }) {
+        const recovery = typeof details.recovery === "string" ? details.recovery : undefined;
+        refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery });
+      }
+    `, ["missing-recovery", "missing-recovery"], ENGINE);
+  });
+});
+
+describe("retired CLI runtime scan", () => {
+  test("flags retired commands in runtime string and template literals", () => {
+    const findings = scanRetiredCliCommands(
+      'const a = "Run `mstar plan prepare`.";\nconst b = `Use mstar store init`;',
+      "packages/dsh/src/fixture.ts",
+    );
+    expect(findings.map((finding) => finding.snippet)).toEqual(["mstar plan prepare", "mstar store init"]);
+    expect(findings.map((finding) => finding.line)).toEqual([1, 2]);
+    expect(findings.every((finding) => finding.classification === "unreachable-recovery")).toBe(true);
+  });
+
+  test("ignores live commands, comments and identifiers", () => {
+    const source = [
+      "// mstar plan prepare is only mentioned in a comment",
+      'const live = "Run `mstar status snapshot`.";',
+      "const identifier = mstarWorkflowName;",
+    ].join("\n");
+    expect(scanRetiredCliCommands(source, "packages/omp/src/fixture.ts")).toEqual([]);
+  });
+
+  test("scans all six runtime packages", () => {
+    expect([...REFUSAL_SCAN_ROOTS]).toEqual([
+      "packages/engine/src",
+      "packages/commands/src",
+      "packages/cli/src",
+      "packages/dsh/src",
+      "packages/omp/src",
+      "packages/opencode-v2/src",
+    ]);
   });
 });

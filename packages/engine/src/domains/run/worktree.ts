@@ -310,8 +310,8 @@ export function workflowEntryPreDispatchCheck(input: WorkflowEntryPreDispatchInp
     const owner = input.lifecycleBranches.find((entry) => entry.branch === input.mainWorktree!.branch && entry.branch !== expected);
     if (owner) {
       const recovery = owner.workflowId === null
-        ? `Run mstar status validate to identify the active lifecycle owner of branch "${owner.branch}", then coordinate its supported close process before switching branches.`
-        : `Coordinate with workflow ${owner.workflowId}'s coordinator; if its lifecycle is ready to close, run mstar run archive --run ${owner.workflowId} --reason <reason>, verify ownership is released with mstar status validate, then restore the recorded branch using git -C ${shellQuote(input.mainWorktree.root)} checkout ${shellQuote(expected)}.`;
+        ? `Run mstar status snapshot to identify the active lifecycle owner of branch "${owner.branch}", then coordinate its supported close process before switching branches.`
+        : `Coordinate with workflow ${owner.workflowId}'s coordinator; if its lifecycle is ready to close, run mstar run archive --run ${owner.workflowId} --reason <reason>, verify ownership is released with mstar status snapshot, then restore the recorded branch using git -C ${shellQuote(input.mainWorktree.root)} checkout ${shellQuote(expected)}.`;
       violations.push(violation("high", "worktree.main.residency-switched", `main worktree branch "${owner.branch}" is owned by workflow ${owner.workflowId ?? "unknown"}`, recovery));
     }
   }
@@ -535,7 +535,7 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
           "high",
           "worktree.main.residency-switched",
           `main worktree "${mainWorktree.root}" is on branch "${mainWorktree.branch}", owned by ${ownerLabel}${owner.planId ? ` plan ${owner.planId}` : ""}`,
-          `${ownerRecovery}, or have its coordinator correct the row via mstar plan prepare`,
+          `${ownerRecovery}, or have its coordinator correct the row via mstar run track`,
         ),
       );
     }

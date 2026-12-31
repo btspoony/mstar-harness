@@ -3,7 +3,7 @@
 `mgr` owns this sidecar; contract -> `mstar-verification/references/shared/async-sidecar.md`. `pm` keeps implementation, dispatch, branches, progress and L4 Acceptance; Task 1 starts post-lock.
 ## Launch, `awaiting-lock`, standalone, and channel
 
-Use `orche/references/channel.md` only for `orche`/`pm` send/read/patrol and external-session fallback (untrusted; no widening). `awaiting-lock`: await anchors (`workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr); standalone skips anchors (`--goal`/`--goal-file`, lazy init, no ledger).
+Use `orche/references/channel.md` only for `orche`/`pm` send/read/patrol and external-session fallback (untrusted; no widening). `awaiting-lock`: await anchors (`run_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr); standalone skips anchors (`--goal`/`--goal-file`, lazy init, no ledger).
 
 ## Duties
 

@@ -85,7 +85,7 @@ export function issueRecoveryFor(id: string, code: string, message: string, issu
     : code === "issue.revision-conflict"
     ? `Run \`mstar issue show --id ${issueRecoveryIssueId}\` against the same harness selection if one was supplied, then rerun the original command with \`--expect <current-revision>\` added or replacing the stale value, keeping \`--operation-id\`, \`--actor\`, and the original payload unchanged.`
     : code === "collaboration.not-initialized"
-            ? "This checkout has no collaboration authority yet: run `mstar store init --harness <abs>` (with `mstar harness init` first when no harness root exists) for a fresh scope, or complete the reviewed `mstar store collaboration remote bind` or `mstar store collaboration restore --backup <abs-manifest>` flow, then retry the issue command."
+            ? "This checkout has no collaboration authority yet: run `mstar store upgrade --operator <name>` (with `--harness <abs>` when selecting a non-default control harness, and `mstar harness init` first when no harness root exists) for a fresh scope, or complete the reviewed `mstar store collaboration remote bind` or `mstar store collaboration restore --backup <abs-manifest>` flow, then retry the issue command."
             : code === "collaboration.mode-unavailable"
               ? "Edit the issue or milestone directly in GitHub or Linear, then run `mstar issue-sync ingest --records <file|->` from a local or mirror checkout (a remote checkout only reads the observation cache), or switch this checkout to local or mirror collaboration and retry the same verb."
             : code === "milestone.provider-managed"

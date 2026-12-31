@@ -20,7 +20,7 @@ Load on demand: `mstar-dispatch-gates`; `mstar-host` (native subagents for `drt`
 
 ## Workflows
 
-- **Async shadow verification** -- if `awaiting-lock`, wait for Stage 2 anchors (`workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr; `workflow_id`=`run_id`). Active/standalone: run `mstar verify init|packet|record|status --run <id>` (`--goal`/`--goal-file`, lazy auto-init), manage Base/CP worktrees, dispatch read-only `drt` Collector + blind Verifier, keep digest/Steering Memos; no code/branch edits.
+- **Async shadow verification** -- if `awaiting-lock`, wait for Stage 2 anchors (`run_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr). Active/standalone: run `mstar verify init|packet|record|status --run <id>` (`--goal`/`--goal-file`, lazy auto-init), manage Base/CP worktrees, dispatch read-only `drt` Collector + blind Verifier, keep digest/Steering Memos; no code/branch edits.
 - **Multi-screen prototype pre-check** (pre-`handoff`) -- `drt` `prototyper` only in gitignored `{NOTES_DIR}/YYYY-MM-DD/<slug>/prototypes/`: single-file core journey, no over-design; fresh blind `verifier`; one digest to `orche` (no product/branch/run-ledger edits).
 - Review cap: `p1` + optional `p2`, then preview/residuals; never `p3+`. Blocking: broken scripts, blank canvas, missing core journey, external URLs/CDN/fonts, security/`SecurityError`. Other issues are advisory: no block or extra round.
 - **Audit/PR** -- read-only `drt` (`execute_as: code-reviewer`) under `mstar-audit`/`mstar-pr-loop`; capture via `mstar-collaboration`. PR-bot: 0 local seats, no bot-fix re-review; no-bot: 1 round. One `COMMENT` w/ auth.

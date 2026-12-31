@@ -32,7 +32,7 @@ async function laneFixture(cwd: string, harness: string): Promise<void> {
 }
 test("milestone failure recovery names executable commands for store and coordination codes", () => {
  const cases: Array<{ code: string; detail: string; expected: string[] }> = [
-  { code: "store.not-initialized", detail: "missing store", expected: ["mstar harness init then mstar store init", "mstar milestone list"] },
+  { code: "store.not-initialized", detail: "missing store", expected: ["mstar harness init then mstar store upgrade --operator <name>", "mstar milestone list"] },
   { code: "store.busy", detail: "competing writer", expected: ["mstar milestone list", "competing store writer"] },
   { code: "coordination.scope-mismatch", detail: "scope mismatch", expected: ["mstar milestone list --harness <root>", "recorded harness"] },
  ];
@@ -330,7 +330,7 @@ test("milestone failure handles collaboration.upgrade-required and collaboration
  const notInit = failure("milestone.list", notInitError);
  expect(notInit.status).toBe("refused");
  if (notInit.status === "refused") {
-  expect(notInit.details?.recovery).toContain("mstar store init");
+  expect(notInit.details?.recovery).toContain("mstar store upgrade --operator <name>");
   expect(notInit.details?.recovery).toContain("remote bind");
   expect(notInit.details?.recovery).not.toContain("List the repository milestones");
  }

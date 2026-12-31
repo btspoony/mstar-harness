@@ -21,9 +21,8 @@ secrets.env
 # Generated commands bundle; rebuild before CLI package tests
 packages/commands/dist/
 
-# Generated dashboard and view assets (regenerated before every CLI and commands build;
+# Generated view assets (regenerated before every CLI and commands build;
 # their bytes depend on the bundler version, so they are build outputs, not facts)
-packages/commands/src/dashboard/assets.generated.ts
 packages/commands/src/view/assets.generated.ts
 
 # JUnit report the dsh test step emits for the composition-report gate

@@ -302,7 +302,7 @@ describe("l1PreDispatchCheck — L1 cross-plan checklist (main / delivery / feat
       }));
       const ownedMsg = owned.violations.find((entry) => entry.message.includes("workflow wf-owner"));
       expect(ownedMsg?.message).toContain("plan-owner");
-      expect(ownedMsg?.fix).toContain("mstar plan prepare");
+      expect(ownedMsg?.fix).toContain("mstar run track");
 
       const noWfId = l1PreDispatchCheck(l1Input({
         mainWorktree: { ...main, branch: "feature/x" }, expectedMainBranch: "main",

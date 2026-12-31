@@ -113,7 +113,7 @@ Write inapplicable content as `N/A — <one-line reason>`; the five headings sta
 
 1. `mstar-dispatch-gates` → `mstar-phase-gates` (Prepare: specify/clarify/plan) → `mstar-conventions` (`{PLAN_DIR}`, plan-writing path)
 2. Typically: `mstar-doc-corpus` (four-layer shape/admission); `mstar-knowledge` (corpus capture); `mstar-artifacts` (plan, review and **`{ITERATION_DIR}/<id>/` package** artifacts); `project-decision` for `{DECISIONS_DIR}`
-3. On demand: `mstar-branch-worktree` (committing architecture docs to the business repo); `mstar-design-md` (plan involves UI work / design tokens — read DESIGN.md for design specs); `mstar-solution-options` (owner trade-offs); `mstar-use-cli` (round runs or interprets CLI commands — resolving a plan path, validating a coordination document)
+3. On demand: `mstar-branch-worktree` (committing architecture docs); `mstar-design-md` (UI work / design tokens); `mstar-solution-options` (owner trade-offs); `mstar-use-cli` (CLI commands); `mstar-feedback` (feedback export)
 4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 
 ## Completion Report

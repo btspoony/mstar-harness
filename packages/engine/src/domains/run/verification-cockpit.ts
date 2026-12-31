@@ -1,7 +1,8 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, type Dirent } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, type Dirent } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter } from "../../kernel/document-frontmatter.js";
 import { gitOutput } from "../../kernel/git-probe.js";
+import { refreshAgentsRepoSkillsIndex, REPO_SKILLS_INDEX_END, REPO_SKILLS_INDEX_START } from "../../kernel/repo-skills-index.js";
 import { extractSyncCommit, normalizeCoveredPath, resolveSyncCommitDrift } from "../../kernel/sync-commit.js";
 import { SymlinkResolutionError, landedPathOf } from "./host-gate-paths.js";
 import {
@@ -37,7 +38,6 @@ export type BootstrapVerificationResult = {
 };
 
 function resolveProjectDir(harnessRoot: string, projectDir?: string, cwd?: string): string {
-  const resolvedHarness = resolveLockHarnessRoot(harnessRoot);
   if (projectDir !== undefined) {
     const trimmed = projectDir.trim();
     if (trimmed === "") {
@@ -50,7 +50,7 @@ function resolveProjectDir(harnessRoot: string, projectDir?: string, cwd?: strin
   if (cwd !== undefined && cwd.trim() !== "") {
     return resolve(cwd);
   }
-  return dirname(resolvedHarness);
+  return dirname(resolveLockHarnessRoot(harnessRoot));
 }
 
 function normalizeVerifyAppName(projectDir: string, rawApp?: string): string {
@@ -151,118 +151,6 @@ function renderBootstrapFeaturesReadme(app: string, syncCommit: string, starterC
   ].join("\n");
 }
 
-const REPO_SKILLS_INDEX_START = "<!-- mstar:repo-skills:start -->";
-const REPO_SKILLS_INDEX_END = "<!-- mstar:repo-skills:end -->";
-
-function countOccurrences(haystack: string, needle: string): number {
-  let count = 0;
-  let offset = 0;
-  for (;;) {
-    const index = haystack.indexOf(needle, offset);
-    if (index === -1) return count;
-    count += 1;
-    offset = index + needle.length;
-  }
-}
-
-function extractLocalSkillSummary(skillMdText: string, fallbackName: string): { name: string; summary: string } {
-  const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(skillMdText);
-  let name = fallbackName;
-  let description = "";
-  if (frontmatter !== null) {
-    const nameMatch = /^name:\s*["']?([^"'\r\n]+)["']?\s*$/m.exec(frontmatter[1]!);
-    if (nameMatch !== null) name = nameMatch[1]!.trim();
-    const descMatch = /^description:\s*(?:"([^"]*)"|'([^']*)'|([^\r\n]+))/m.exec(frontmatter[1]!);
-    if (descMatch !== null) description = (descMatch[1] ?? descMatch[2] ?? descMatch[3] ?? "").trim();
-  }
-  const singleLine = description.replace(/\s+/g, " ").trim();
-  const summary = singleLine.length > 120 ? `${singleLine.slice(0, 117)}...` : singleLine;
-  return { name, summary };
-}
-
-function renderLocalRepoSkillsBlock(entries: readonly { slug: string; name: string; summary: string }[]): string {
-  return [
-    REPO_SKILLS_INDEX_START,
-    "## Project Skills (`.agents/skills/`)",
-    "",
-    "Read the matching repo-local skill before editing covered areas (no Morning Star plugin required):",
-    "",
-    ...entries.map((entry) =>
-      entry.summary
-        ? `- [\`${entry.name}\`](.agents/skills/${entry.slug}/SKILL.md) - ${entry.summary}`
-        : `- [\`${entry.name}\`](.agents/skills/${entry.slug}/SKILL.md)`,
-    ),
-    REPO_SKILLS_INDEX_END,
-  ].join("\n");
-}
-
-function collectLocalRepoSkillEntries(projectDir: string): {
-  entries: { slug: string; name: string; summary: string }[];
-  symlinkRefused: boolean;
-} {
-  const agentsDir = join(projectDir, ".agents");
-  const skillsDir = join(agentsDir, "skills");
-  const entries: { slug: string; name: string; summary: string }[] = [];
-  if (!existsSync(skillsDir)) return { entries, symlinkRefused: false };
-  try {
-    if (lstatSync(agentsDir).isSymbolicLink() || lstatSync(skillsDir).isSymbolicLink()) {
-      return { entries, symlinkRefused: true };
-    }
-  } catch {
-    return { entries, symlinkRefused: false };
-  }
-  let slugs: string[] = [];
-  try {
-    slugs = readdirSync(skillsDir).sort();
-  } catch {
-    slugs = [];
-  }
-  for (const slug of slugs) {
-    const fullDir = join(skillsDir, slug);
-    const skillFile = join(fullDir, "SKILL.md");
-    try {
-      const dirStat = lstatSync(fullDir);
-      if (dirStat.isSymbolicLink() || !dirStat.isDirectory() || !existsSync(skillFile)) continue;
-      const fileStat = lstatSync(skillFile);
-      if (fileStat.isSymbolicLink() || !fileStat.isFile()) continue;
-    } catch {
-      continue;
-    }
-    const { name, summary } = extractLocalSkillSummary(readFileSync(skillFile, "utf8"), slug);
-    entries.push({ slug, name, summary });
-  }
-  return { entries, symlinkRefused: false };
-}
-
-// see packages/engine/src/application/scaffold.ts - why: mirrors repo-skills rendering; unified by the project-corpus track to avoid a domain->application import.
-function refreshLocalAgentsRepoSkillsIndex(projectDir: string): string | null {
-  const agentsPath = join(projectDir, "AGENTS.md");
-  try {
-    if (!existsSync(agentsPath)) return null;
-    if (lstatSync(agentsPath).isSymbolicLink()) return `Refused to refresh symlinked AGENTS.md: ${agentsPath}`;
-    const existing = readFileSync(agentsPath, "utf8");
-    const startCount = countOccurrences(existing, REPO_SKILLS_INDEX_START);
-    const endCount = countOccurrences(existing, REPO_SKILLS_INDEX_END);
-    if (startCount === 0 && endCount === 0) return null;
-    if (startCount !== 1 || endCount !== 1) {
-      return `AGENTS.md has invalid ${REPO_SKILLS_INDEX_START}/${REPO_SKILLS_INDEX_END} markers; left unchanged.`;
-    }
-    const startIndex = existing.indexOf(REPO_SKILLS_INDEX_START);
-    const endIndex = existing.indexOf(REPO_SKILLS_INDEX_END);
-    if (endIndex < startIndex) {
-      return `AGENTS.md has out-of-order ${REPO_SKILLS_INDEX_START}/${REPO_SKILLS_INDEX_END} markers; left unchanged.`;
-    }
-    const collected = collectLocalRepoSkillEntries(projectDir);
-    if (collected.symlinkRefused) return `Refused to refresh AGENTS.md repo-skills index through symlinked .agents/skills: ${agentsPath}`;
-    const next = existing.slice(0, startIndex) +
-      renderLocalRepoSkillsBlock(collected.entries) +
-      existing.slice(endIndex + REPO_SKILLS_INDEX_END.length);
-    if (next !== existing) writeFileAtomic(agentsPath, next);
-    return null;
-  } catch (error) {
-    return `Failed to refresh AGENTS.md repo-skills index: ${error instanceof Error ? error.message : String(error)}`;
-  }
-}
 
 /** Scaffold a hermetic project-local verify-<app> skill directory without overwriting existing files unless force is true. */
 export function bootstrapVerification(input: BootstrapVerificationInput): BootstrapVerificationResult {
@@ -301,8 +189,16 @@ export function bootstrapVerification(input: BootstrapVerificationInput): Bootst
     created.push(file.path);
   }
 
-  const agentsRefreshWarning = refreshLocalAgentsRepoSkillsIndex(projectDir);
-  if (agentsRefreshWarning !== null) warnings.push(agentsRefreshWarning);
+  try {
+    const agentsRefresh = refreshAgentsRepoSkillsIndex(projectDir);
+    if (agentsRefresh.reason === "markers-invalid") {
+      warnings.push(`AGENTS.md has invalid ${REPO_SKILLS_INDEX_START}/${REPO_SKILLS_INDEX_END} markers; left unchanged.`);
+    } else if (agentsRefresh.reason === "symlink-refused") {
+      warnings.push(`Refused to refresh AGENTS.md repo-skills index through a symlink: ${join(projectDir, "AGENTS.md")}`);
+    }
+  } catch (error) {
+    warnings.push(`Failed to refresh AGENTS.md repo-skills index: ${error instanceof Error ? error.message : String(error)}`);
+  }
 
   return {
     app,

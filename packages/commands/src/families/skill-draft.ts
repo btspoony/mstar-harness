@@ -82,6 +82,7 @@ const promoteInputSchema = z.object({
   reconsiderTrigger: z.string().min(1).optional(),
   subsystems: z.string().min(1).optional(),
   coveredPaths: z.string().min(1).optional(),
+  affectedPaths: z.string().min(1).optional(),
   module: z.string().min(1).optional(),
   category: z.string().min(1).optional(),
   severity: z.string().min(1).optional(),
@@ -575,11 +576,15 @@ async function executePromote(raw: PromoteInput, context: InvocationContext): Pr
         });
       }
       const moduleName = fmString(parsed.data.module);
+      const affectedPaths = [...new Set([...csvList(parsed.data.affectedPaths), ...csvList(parsed.data.coveredPaths)])];
+      const syncCommit = affectedPaths.length > 0 ? resolveHeadCommitSha(context.cwd) ?? resolveHeadCommitSha(checkoutRoot) : null;
       const rendered = renderKnowledgeFromDraft(draft, {
         category,
         problemType: knownProblemType,
         severity,
         ...(moduleName !== undefined ? { module: moduleName } : {}),
+        ...(affectedPaths.length > 0 ? { affectedPaths } : {}),
+        ...(affectedPaths.length > 0 && syncCommit !== null ? { syncCommit } : {}),
       });
       const written = writePromotedDocumentFile({
         targetFile: join(knowledgeDir, rendered.category, rendered.fileName),
@@ -708,7 +713,8 @@ const promoteCli: CommandDefinition["cli"] = {
     { key: "sourceType", flags: "--source-type <owner-decision|override|adr|pr-disagreement>", required: false, help: "Required with --to precedent: the real decision source type recorded in the precedent frontmatter." },
     { key: "reconsiderTrigger", flags: "--reconsider-trigger <text>", required: false, help: "Optional with --to precedent: observable condition that reopens the ruling." },
     { key: "subsystems", flags: "--subsystems <csv>", required: false, help: "Optional with --to precedent: comma-separated subsystem names recorded in the precedent frontmatter." },
-    { key: "coveredPaths", flags: "--covered-paths <csv>", required: false, help: "Optional with --to precedent: comma-separated covered paths; auto-pins sync_commit to HEAD." },
+    { key: "coveredPaths", flags: "--covered-paths <csv>", required: false, help: "Optional with --to precedent (covered_paths) or --to knowledge (affected_paths): comma-separated paths; auto-pins sync_commit to HEAD." },
+    { key: "affectedPaths", flags: "--affected-paths <csv>", required: false, help: "Optional with --to knowledge: comma-separated affected paths recorded as affected_paths; auto-pins sync_commit to HEAD." },
     { key: "module", flags: "--module <name>", required: false, help: "Optional with --to knowledge: knowledge frontmatter module (defaults to draft metadata or workflow)." },
     { key: "category", flags: "--category <dir>", required: false, help: "Optional with --to knowledge: knowledge category directory and frontmatter value (defaults to draft metadata or best-practices)." },
     { key: "severity", flags: "--severity <critical|high|medium|low>", required: false, help: "Optional with --to knowledge: knowledge frontmatter severity (defaults to draft metadata or low)." },

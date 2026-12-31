@@ -1,6 +1,6 @@
 ---
 kind: "principles"
-sync_commit: "c4d3014b53628c0e89a591ef3c390f87f237d433"
+sync_commit: "c2ec7af101b928d4c6cde42a6f32cd2a8bc73cd8"
 covered_paths:
   - "CONCEPTS.md"
   - "DESIGN.md"

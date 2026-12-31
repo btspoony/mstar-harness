@@ -11,8 +11,8 @@
   width: 100%;
   height: 100%;
   min-height: 0;
-  background: var(--ms-bg, transparent);
-  color: var(--ms-fg, inherit);
+  background: var(--ms-bg-canvas, transparent);
+  color: var(--ms-text-primary, inherit);
 }
 
 .bar {
@@ -58,9 +58,9 @@
   gap: 8px;
   margin: 16px;
   padding: 16px;
-  border: 1px solid var(--ms-border, rgba(127, 127, 127, 0.25));
+  border: 1px solid var(--ms-border-hairline, rgba(127, 127, 127, 0.25));
   border-radius: var(--ms-radius-md, 8px);
-  background: var(--ms-surface, transparent);
+  background: var(--ms-bg-surface, transparent);
 }
 
 .heading {
@@ -93,7 +93,7 @@
   display: block;
   padding: 8px 10px;
   border-radius: var(--ms-radius-sm, 6px);
-  background: var(--ms-code-bg, rgba(127, 127, 127, 0.12));
+  background: var(--ms-bg-inset, rgba(127, 127, 127, 0.12));
   font-family: var(--ms-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11px;
   line-height: 1.5;
@@ -104,9 +104,9 @@
 .retry {
   align-self: flex-start;
   padding: 6px 12px;
-  border: 1px solid var(--ms-border, rgba(127, 127, 127, 0.35));
+  border: 1px solid var(--ms-border-strong, rgba(127, 127, 127, 0.35));
   border-radius: var(--ms-radius-sm, 6px);
-  background: var(--ms-surface-raised, transparent);
+  background: var(--ms-bg-surface, transparent);
   color: inherit;
   font-size: 12px;
   line-height: 1.4;
@@ -114,5 +114,5 @@
 }
 
 .retry:hover {
-  background: var(--ms-hover, rgba(127, 127, 127, 0.12));
+  background: var(--ms-bg-hover, rgba(127, 127, 127, 0.12));
 }

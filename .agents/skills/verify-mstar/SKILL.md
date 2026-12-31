@@ -1,7 +1,7 @@
 ---
 name: verify-mstar
 description: Hermetic local behavioral verification checklist and journey runner guide for mstar-harness.
-sync_commit: "df2acb7716f286fb6ae131c306e695099d9d4c15"
+sync_commit: "c2ec7af101b928d4c6cde42a6f32cd2a8bc73cd8"
 kind: "verify"
 covered_paths:
   - "packages/cli/test/verify-mstar-hermetic.test.ts"
@@ -32,7 +32,7 @@ The executable suite lives in [packages/cli/test/verify-mstar-hermetic.test.ts](
 bun test packages/cli/test/verify-mstar-hermetic.test.ts
 ```
 
-1. **Journey 1: built CLI, SQLite store, tamper-lock write-gate, and journey evidence**: initializes an isolated repo, runs `harness init`, locks a test file via `verify lock-tests`, verifies `hooks/mstar-write-gate.mjs` blocks simulated `Write` calls (exit 2, stderr citing `mstar verify unlock-tests`), unlocks via `verify unlock-tests`, asserts the `unlocked_records` audit entry and gate allow, and records a journey via `verify journey --ability-to-fail` confirmed in `verify status` and `digest.md`.
+1. **Journey 1: built CLI, tamper-lock write-gate, and journey evidence**: initializes an isolated repo, runs `harness init`, locks a test file via `verify lock-tests`, verifies `hooks/mstar-write-gate.mjs` blocks simulated `Write` calls (exit 2, stderr citing `mstar verify unlock-tests`), unlocks via `verify unlock-tests`, asserts the `unlocked_records` audit entry and gate allow, and records a journey via `verify journey --ability-to-fail` confirmed in `verify status` and `digest.md`.
    Live v7.0 verification surfaces are `mstar verify` and the built CLI, with `mstar run` for run ledgers; Journey 1 runs `harness init`, `verify lock-tests`, `verify unlock-tests`, `verify journey`, and `verify status` and invokes neither `mstar run` nor `mstar store upgrade`.
 2. **`mstar lint` Ratchet Suite**: runs `--type test-hygiene --diff-base`, `--type locked-paths --diff-base`, and `--type arch-boundary --diff-base` against synthetic diffs in an isolated repo with `.mstarc` rules, verifying violation detection and clean passes after remediation or matching unlock records.
 3. **`mstar view serve` Local Web UI**: spawns `view serve --bind 127.0.0.1 --port 0` against an isolated harness, exchanges the announced loopback token URL for a session cookie, asserts HTTP 200 HTML shell and JSON API responses (`/api/packets`, `/api/decisions`), verifies clean termination on `SIGINT` with exit code 130, and confirms the socket closes with no lingering process.

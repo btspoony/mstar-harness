@@ -76,7 +76,7 @@ If plan drift appears, request plan update before continuing.
 
 1. `mstar-coding-behavior` → `mstar-dispatch-gates` (leaf anti-recursion before any Task/subagent)
 2. Typically: `mstar-conventions` (path symbols + `metadata.primary_spec` / `spec_refs`); `mstar-knowledge` (corpus capture)
-3. On demand: `mstar-branch-worktree` (repo writes, `Working branch`); `mstar-phase-gates` (Execute / hotfix sections when gate fields are in the assignment); `mstar-design-md` (task includes UI implementation — read DESIGN.md for design tokens); `mstar-design-system` (converging the implementation onto an existing baseline); `mstar-verification` § Execution (assigned evidence-collection action); `mstar-solution-options` (owner implementation choices); `mstar-use-cli` (task must run or interpret CLI commands — path resolution, reading a refusal or exit code)
+3. On demand: `mstar-branch-worktree` (repo writes, `Working branch`); `mstar-phase-gates` (gate fields in the assignment); `mstar-design-md` (UI implementation — read DESIGN.md tokens); `mstar-design-system` (converge onto a baseline); `mstar-verification` § Execution (assigned evidence collection); `mstar-solution-options` (owner choices); `mstar-use-cli` (CLI commands — paths, refusals, exit codes); `mstar-feedback` (feedback export)
 4. Host: `mstar-host` (detect; `mstar-host/references/hosts/<host>.md`)
 
 ## Completion Report

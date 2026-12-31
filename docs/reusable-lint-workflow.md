@@ -90,7 +90,7 @@ matching `version`.
 
 | Input | Required | Default | Type | Constraint |
 |-------|----------|---------|------|------------|
-| `checks` | yes | none | string | Non-empty comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `decisions`, `repo-skills`, `design-md`, `skill`, `markdown`. Surrounding whitespace is ignored, duplicates are removed, and physical newlines are rejected. |
+| `checks` | yes | none | string | Non-empty comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `decisions`, `repo-skills`, `design-md`, `skill`, `markdown`, `verify-doctor`. Surrounding whitespace is ignored, duplicates are removed, and physical newlines are rejected. |
 | `version` | yes | none | string | Exact published CLI version, `X.Y.Z` or `X.Y.Z-<ident>`, with no `v` prefix or range. `v<version>` must resolve to the called workflow commit. |
 | `profile` | no | `generic` | string | Must be `generic` or `mstar`. |
 | `target` | no | `.` | string | Used only by `code`, `design-md`, `skill`, and `markdown`. For `skill`, pre-install validation rejects blank or `.`, and the later skill step requires `<target>/SKILL.md` after installation. |
@@ -107,6 +107,7 @@ decision corpus, `repo-skills` for `.agents/skills/` plus the root `AGENTS.md`
 skill index, and `design-md` for `DESIGN.md` design tokens and design-system
 checks. Use `skill` to lint one `SKILL.md`; it is not a directory-of-skills
 check, whereas `repo-skills` checks every project-local `.agents/skills/*/SKILL.md`.
+Opt-in `verify-doctor` checks the project's discovered `verify-<app>` pack.
 
 Selected checks always run in this order, regardless of their order in
 `checks`:
@@ -120,6 +121,7 @@ Selected checks always run in this order, regardless of their order in
 7. `design-md`
 8. `skill`
 9. `markdown`
+10. `verify-doctor`
 
 The workflow runs these command shapes:
 
@@ -134,11 +136,16 @@ The workflow runs these command shapes:
 | `design-md` | `mstar-harness lint <target> --type design-md` |
 | `skill` | `mstar-harness lint <target>/SKILL.md --type skill` |
 | `markdown` | `mstar-harness lint <target> --type markdown` |
+| `verify-doctor` | `mstar-harness verify doctor` |
 
 The workflow appends `--profile <profile>` when the installed CLI advertises
 it, `--diff-base <base>` when `strict` is `false`, and `--annotations` when
-`annotations` is `true` and the CLI advertises it. The first failing check
-fails the job; later checks do not run.
+`annotations` is `true` and the CLI advertises it. `decisions` and
+`repo-skills` use `--diff-base` to keep findings and markers for rows whose
+path is under a touched directory while corpus-wide structural rules always
+block; `verify-doctor` receives none of those flags and discovers the pack
+under the checkout root. The first failing check fails the job; later checks
+do not run.
 
 A corpus the consumer does not have is an ordinary failure, not a skipped
 check. Remove that check from `checks` or add the corpus before enabling it.
@@ -152,6 +159,17 @@ workflow passes `--diff-base <base>` in non-`strict` mode, a missing explicit
 repository path on a changed line escalates to a blocking violation and fails
 the `knowledge` check.
 
+## Repository ratchets (direct checks)
+
+These checks are repository-maintainer gates, not reusable `lint.yml` inputs.
+Run them directly with the built CLI when the repository adopts the matching
+configuration:
+
+| Check | Command |
+|-------|---------|
+| `test-hygiene` | `mstar-harness lint --type test-hygiene --diff-base <base>` |
+| `locked-paths` | `mstar-harness lint --type locked-paths --diff-base <base>` |
+| `arch-boundary` | `mstar-harness lint --type arch-boundary --diff-base <base>` |
 ## Corpus setup
 
 The `adr`, `specs`, `knowledge`, `decisions`, and `repo-skills` workflow steps do
@@ -272,8 +290,15 @@ request base, merge-group base, or push `before`. An absent, all-zero, or
 unreachable candidate falls back to `origin/<default branch>` (`main` when the
 default-branch field is empty). That branch point determines what a new-branch
 push is judged against. The workflow passes the resulting merge base as
-`--diff-base` to every selected check. Code findings are line-level; document
-findings are file-level.
+`--diff-base` to every selected lint check. Code findings are line-level;
+document findings are file-level. `knowledge` and `design-md` scope
+changed-line checks by the diff; `decisions` and `repo-skills` keep findings
+and markers for rows whose path is under a touched directory, drop findings
+and markers for other rows, and always retain structural corpus rules.
+`verify-doctor` is not diff-scoped. The repository's own `ci.yml` passes
+`--diff-base` only to `design-md` and `knowledge`; its `decisions` and
+`repo-skills` jobs therefore run whole-corpus validation, while the reusable
+`lint.yml` passes the flag to both in non-strict mode.
 
 With `strict: true`, the workflow does not resolve a base and does not pass
 `--diff-base`. Each selected check judges its whole target or corpus, so
@@ -306,7 +331,7 @@ workflow ref together to a release that advertises the needed capability.
 | `lint.yml was called at ... but v<version> is tagged at ...` | The caller ref and `version` do not resolve to the same commit. | Set `version` to the exact release currently pointed to by the referenced tag. For `@v7`, update it when `v7` moves. |
 | `v<version> is not a published tag` | The exact CLI release tag does not exist. | Use a published exact version; do not use `latest`, a range, or an unpublished release. |
 | A corpus check cannot resolve its directory | The selected corpus is missing or `.mstarc` points at a missing path. | Add the corpus, declare the correct `adr_dir`, `specs_dir`, `knowledge_dir`, or `decisions_dir`, or remove that check from `checks`. |
-| `checks must be a subset of ...` | A name is unsupported, the list is empty, or it contains a physical newline. | Use a non-empty comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `decisions`, `repo-skills`, `design-md`, `skill`, `markdown`. |
+| `checks must be a subset of ...` | A name is unsupported, the list is empty, or it contains a physical newline. | Use a non-empty comma-separated subset of `code`, `adr`, `specs`, `knowledge`, `decisions`, `repo-skills`, `design-md`, `skill`, `markdown`, `verify-doctor`. |
 | A notice says the CLI does not advertise `--profile` or `--annotations` | The pinned CLI predates that capability. | Upgrade the CLI version and workflow ref together, or accept the documented downgrade. |
 | `the called workflow identity is empty` | `job.workflow_ref` or `job.workflow_sha` was unavailable. | Check GitHub runner/context compatibility. Do not substitute `github.workflow_*` or `GITHUB_WORKFLOW_*`; those name the caller. |
 | A same-repository call says the version/ref check is skipped | The self-test calls `./.github/workflows/lint.yml` at an unpublished PR head. | This is expected for the repository's self-test. It is not evidence that a foreign caller has been runtime-proven. |

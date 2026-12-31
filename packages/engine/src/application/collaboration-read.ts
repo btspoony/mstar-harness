@@ -174,7 +174,7 @@ export type StoreReadSources = StoreReadSourcesShape<
 /** One request's view work. */
 export type StoreReadQuery<T> = KernelStoreReadQuery<T, StoreReadSources>;
 
-/** Collaboration dashboard views (store-authority.md, dashboard view reads). */
+/** Collaboration dashboard view reads (store-authority.md). */
 export type DashboardView =
   | "issues"
   | "issue-detail"
