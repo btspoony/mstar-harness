@@ -27,7 +27,7 @@ applies_when:
 
 ## Context
 
-> Historical: DSH removed the `workflow` and `ralph` tools in 0.3.0-rc.3; mstar deleted the workflow gate and scripts in the 0.4.1 corridor alignment. This page is retained as evidence about tool-composition gate coverage, not as a live workflow contract.
+> Historical: DSH removed the `workflow` and `ralph` tools; mstar deleted the workflow gate and scripts in the host-alignment change. This page is retained as evidence about tool-composition gate coverage, not as a live workflow contract.
 
 dsh ships an official dynamic-workflow family (ctx.workflowEngine + `workflow`/`ralph` tools). Two composition facts were initially misread (host-plane `disabled: true` ≠ unavailable) and one enforcement gap was confirmed structural (fan-out children bypass tool gates entirely). This captures the verified composition model, the exact coverage boundary, and the data/decision channels that DO work — the basis for any gate-plugin design over fan-out tools.
 

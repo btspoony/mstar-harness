@@ -44,7 +44,7 @@ dsh plugin --profile web add dsh-llm-fallbacks
 dsh plugin --profile headless add @mstar-harness/dsh
 ```
 
-所有插件能力都走 `dsh-base` 提供的 seam（status/dispatch/lease/worktree 闸门、技能挂载、engine-status catalog、harness 规则 system-prompt 注入），因此一次性运行中 harness 完整可用。请从仓库工作目录启动。DSH 0.4.1+ 默认让 Web、Desktop 与 headless 会话进入 Agent Mode（`ptc`/`run_code`）：内层 `tools.*` 调用仍会经过 `tools/pre-execute` 与 `tools/post-execute`，所以 dispatch、lease 与 leaf-seat 闸门继续覆盖它们。Headless 注意：一次性 turn 不会等待 `run_in_background` 子代理（前台派发或在结束 turn 前收回后台结果）；没有应答方时 `ask_user_question` 与审批提示会 fail-closed，请显式指定权限预设；浏览器客户端半边只在 web profile 加载。
+所有插件能力都走 `dsh-base` 提供的 seam（status/dispatch/lease/worktree 闸门、技能挂载、engine-status catalog、harness 规则 system-prompt 注入），因此一次性运行中 harness 完整可用。请从仓库工作目录启动。当前 DSH 版本默认让 Web、Desktop 与 headless 会话进入 Agent Mode（`ptc`/`run_code`）：内层 `tools.*` 调用仍会经过 `tools/pre-execute` 与 `tools/post-execute`，所以 dispatch、lease 与 leaf-seat 闸门继续覆盖它们。Headless 注意：一次性 turn 不会等待 `run_in_background` 子代理（前台派发或在结束 turn 前收回后台结果）；没有应答方时 `ask_user_question` 与审批提示会 fail-closed，请显式指定权限预设；浏览器客户端半边只在 web profile 加载。
 
 ### 配置
 

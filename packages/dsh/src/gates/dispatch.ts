@@ -8,7 +8,7 @@
  * Sibling modules — `dispatch-assignment.ts` (header grammar, shape guard, hard
  * resolution), `dispatch-core.ts` (caller + shared gate core),
  * `dispatch-lease.ts` (lease re-verify), `dispatch-worktree.ts` (L1/L2
- * isolation), `dispatch-workflow.ts` (workflow-gate input),
+ * isolation),
  * `dispatch-listener.ts` (the `tools/pre-execute` listener and the
  * Assignment/Team branches).
  *
@@ -19,6 +19,7 @@
  *
  * Module boundary: no barrel — every importer names the owning module by
  * explicit relative path, and this file re-exports nothing from a sibling.
+ * see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
  */
 
 import type { GateResult } from '@mstar-harness/engine/kernel'

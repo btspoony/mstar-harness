@@ -23,7 +23,7 @@ last_updated: 2026-11-26
 
 # Native `workflow` tool for read-only fan-out: authoring rules
 
-> Historical: DSH removed the `workflow` and `ralph` tools in 0.3.0-rc.3; mstar retired its workflow scripts, gate and prompt guidance in the 0.4.1 corridor alignment. The role-delivery and session-scan lessons remain, but current read-only fan-out uses multiple `subagent` calls (in Agent Mode, call `tools.subagent` from one `run_code` program).
+> Historical: DSH removed the `workflow` and `ralph` tools; mstar retired its workflow scripts, gate and prompt guidance in the host-alignment change. The role-delivery and session-scan lessons remain, but current read-only fan-out uses multiple `subagent` calls (in Agent Mode, call `tools.subagent` from one `run_code` program).
 
 ## Context
 

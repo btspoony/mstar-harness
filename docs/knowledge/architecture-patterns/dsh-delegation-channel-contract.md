@@ -36,8 +36,8 @@ dsh ships two model-facing delegation surfaces, and a profile can expose several
 `subagent`/`subagent_fork` (activation + the child's settlement notice; the same call is
 also how a durable teammate is created), and the Agent Teams layer (the `team_task_*` board,
 `send_message`, `wait_agent`; a teammate IS a continuable subagent child). DSH removed the
-`workflow` and `ralph` tools in 0.3.0-rc.3; the plugin's workflow gate, scripts and prompt guidance
-were retired in the 0.4.1 corridor alignment. MStar originally keyed host detection, the Assignment
+`workflow` and `ralph` tools; the plugin's workflow gate, scripts and prompt guidance were retired
+in the host-alignment change. MStar originally keyed host detection, the Assignment
 dispatch gate, and the agent-flow ledger on the `subagent` tool alone — so a team-only profile was
 invisible, ungated, and unrecorded. The contract that holds:
 

@@ -1211,7 +1211,6 @@ export function checkCliCitationsInText(
     cliCommands: Set<string>;
     binNames: string[];
     lineBase?: number;
-    nonBinPrefixes?: ReadonlySet<string>;
   },
 ): { cliCitationsChecked: number; failures: string[] } {
   const failures: string[] = [];
@@ -1225,7 +1224,7 @@ export function checkCliCitationsInText(
     const tokens = cm[2]!.trim().split(/[ \t]+/);
     if (!bins.has(bin)) {
       // Shorthand like `persist get` (no bin) and fence-tag artifacts are not CLI citations.
-      if (!bin.startsWith("mstar") || opts.nonBinPrefixes?.has(bin)) continue;
+      if (!bin.startsWith("mstar")) continue;
       const line = lineBase + lineNumberAt(text, cm.index ?? 0);
       failures.push(
         `${rel}:${line} citation binary "${bin}" is not a declared CLI bin (${opts.binNames.join(" | ")})`,

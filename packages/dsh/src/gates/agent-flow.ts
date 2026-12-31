@@ -1592,8 +1592,8 @@ function sweepUnclaimableChildEnds(pairing: AgentFlowPairing): void {
 
 /**
  * Keep one child `subagent/end` that arrived before its activation pairing was
- * see packages/dsh/README.md
- * keyed. Admission is PER DIRECT PARENT and deliberately narrow: a record is
+ * keyed. see packages/dsh/README.md
+ * Admission is PER DIRECT PARENT and deliberately narrow: a record is
  * kept only while its own parent still has a dispatch in flight — never past
  * that window — but the count is NOT bounded by the parent's in-flight refs. A
  * record no ref can ever claim (a re-woken child's end, a non-Assignment
