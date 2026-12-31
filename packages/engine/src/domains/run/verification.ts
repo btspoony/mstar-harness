@@ -1807,13 +1807,13 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   ) {
     return null;
   }
-  const hasUnfencedObservationsBeforePrototype = headings.some(
-    (heading) => heading.title === "Observations" && !heading.inFence && heading.index < prototype.index,
+  const hasUnfencedHeadingBeforePrototype = headings.some(
+    (heading) =>
+      !heading.inFence &&
+      heading.index < prototype.index &&
+      heading.title !== "Live Feature Invariants (Preserve Over Mock Data)",
   );
-  const hasUnfencedBundleBeforePrototype = bundleHeadings.some(
-    (bundle) => !bundle.inFence && bundle.index < prototype.index,
-  );
-  if (hasUnfencedObservationsBeforePrototype || hasUnfencedBundleBeforePrototype) return null;
+  if (hasUnfencedHeadingBeforePrototype) return null;
   const prototypeNext = headings[prototypeIndex + 1] ?? null;
   if (prototypeNext === null || prototypeNext.inFence) return null;
   const isCanonicalBulletBlock = (startLine: number, endLine: number, firstBulletPrefix: string): boolean => {
