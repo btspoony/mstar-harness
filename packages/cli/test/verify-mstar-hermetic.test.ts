@@ -271,7 +271,7 @@ function extractSessionCookie(setCookieHeader: string | null): string {
 
 describe("verify-mstar hermetic E2E journeys", () => {
   test(
-    "Journey 1: built CLI, SQLite store, tamper-lock write-gate, and journey evidence",
+    "Journey 1: built CLI, tamper-lock write-gate, and journey evidence",
     () => {
       expect(existsSync(CLI_BUNDLE)).toBe(true);
       expect(existsSync(WRITE_GATE_BUNDLE)).toBe(true);

@@ -22,7 +22,7 @@ import {
   resolveSteeringMemo,
   unlockVerificationTests,
 } from "@mstar-harness/engine/run";
-import type { BaseStatus, JourneyCommandResult, JourneyOutcome, MemoDisposition, VerificationVerdict } from "@mstar-harness/engine/run";
+import type { BaseStatus, DoctorVerificationResult, JourneyCommandResult, JourneyOutcome, MemoDisposition, VerificationVerdict } from "@mstar-harness/engine/run";
 import { z } from "zod";
 import { commandEnvelopeSchema, refusalEnvelope } from "../envelope.js";
 import { decodeInputDiagnostics } from "../input-diagnostics.js";
@@ -95,6 +95,8 @@ type VerifyInput = {
   app?: string;
   force?: boolean;
   coveredPaths?: string;
+  advisory?: boolean;
+  failOnDrift?: boolean;
   scenario?: string;
   command?: string;
   outcome?: JourneyOutcome;
@@ -214,6 +216,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     projectDir: absolutePath.optional(),
     app: nonBlank.optional(),
     coveredPaths: z.string().optional(),
+    advisory: z.boolean().optional(),
+    failOnDrift: z.boolean().optional(),
     harness: z.string().optional(),
   }).strict() as z.ZodType<VerifyInput>,
   journey: z.object({
@@ -244,6 +248,71 @@ function splitCsvPaths(raw: string | undefined): string[] {
 
 function ok(id: string, data: unknown): CommandEnvelope {
   return { version: 1, command: id, status: "ok", code: `${id}.ok`, exitCode: 0, data };
+}
+
+/** see packages/engine/src/domains/run/verification-cockpit.ts (doctorVerification) - checks whose failure means files are absent, so non-forced bootstrap creates them without overwriting existing checks. */
+const MISSING_FILE_CHECKS: Readonly<Record<string, true>> = {
+  "features-dir": true,
+  "skill-dir": true,
+  "skill-md": true,
+};
+
+function doctorEnvelope(id: string, result: DoctorVerificationResult, advisory: boolean, failOnDrift: boolean): CommandEnvelope {
+  const staleDrift = result.drifted_files.length > 0 && result.checks.some((check) => check.id === "drift" && !check.ok);
+  const structuralFailure = result.checks.some((check) => {
+    if (check.ok) return false;
+    // see packages/engine/src/domains/run/verification-cockpit.ts (doctorVerification) - a failed drift check without drifted files is a diff-error, not stale drift.
+    if (check.id === "drift") return result.drifted_files.length === 0;
+    return true;
+  });
+  if (advisory || (!structuralFailure && !(staleDrift && failOnDrift))) return ok(id, result);
+  if (structuralFailure) {
+    const unpinnedSyncCommit = result.checks.some((check) => check.id === "sync-commit" && !check.ok && check.detail.includes("unpinned"));
+    if (unpinnedSyncCommit) {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "verify.doctor-failed",
+        exitCode: 1,
+        message: `Verification doctor found unpinned sync_commit for ${result.root}`,
+        details: result,
+        next: [["mstar", "verify", "bootstrap", "--project-dir", result.root, ...(result.app === null ? [] : ["--app", result.app]), "--force"]],
+        recovery: "Make an initial commit in this repository, then rerun mstar verify bootstrap --project-dir <abs-path> --force. After that, rerun mstar verify doctor --project-dir <abs-path>.",
+      });
+    }
+    const structuralChecks = result.checks.filter((check) => !check.ok && (check.id !== "drift" || result.drifted_files.length === 0));
+    const failedIds = structuralChecks.map((check) => check.id).join(", ");
+    if (structuralChecks.every((check) => MISSING_FILE_CHECKS[check.id] === true)) {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "verify.doctor-failed",
+        exitCode: 1,
+        message: `Verification doctor found missing verification file(s): ${failedIds}`,
+        details: result,
+        next: [["mstar", "verify", "bootstrap", "--project-dir", result.root, ...(result.app === null ? [] : ["--app", result.app])]],
+        recovery: "Run mstar verify bootstrap --project-dir <abs-path>. Repeat with --app <name> when the verify skill is not auto-discovered, then rerun mstar verify doctor --project-dir <abs-path>. Pass --advisory to report without refusing.",
+      });
+    }
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: "verify.doctor-failed",
+      exitCode: 1,
+      message: `Verification doctor found structural failure(s): ${failedIds}`,
+      details: result,
+      recovery: "Fix the reported check in place in .agents/skills/verify-<app>/SKILL.md or features/README.md (for example pin sync_commit to a valid commit SHA, repair frontmatter, update covered_paths, or make git history available), then rerun mstar verify doctor --project-dir <abs-path>. Use mstar verify bootstrap --project-dir <abs-path> --force; it overwrites SKILL.md and features/README.md and is only for an intentional reset.",
+    });
+  }
+  return refusalEnvelope({
+    command: id,
+    status: "refused",
+    code: "verify.doctor-failed",
+    exitCode: 1,
+    message: `${result.drifted_files.length} covered file(s) changed since sync_commit ${result.sync_commit ?? ""}`.trimEnd(),
+    details: result,
+    recovery: "Review the covered file(s) changed since sync_commit and update SKILL.md and features/README.md, then rerun mstar verify doctor --project-dir <abs-path>. Omit --fail-on-drift to keep drift advisory.",
+  });
 }
 
 function invalidInput(id: string, error: z.ZodError, input: unknown): CommandEnvelope<never> {
@@ -434,6 +503,25 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
   };
   let resolvedHarness: string | undefined;
   try {
+    if (verb === "bootstrap") {
+      return ok(id, bootstrapVerification({
+        harnessRoot: resolveVerifyHarness(context, data.harness) ?? "",
+        ...(data.projectDir === undefined ? {} : { projectDir: data.projectDir }),
+        ...(data.app === undefined ? {} : { app: data.app }),
+        ...(data.force === undefined ? {} : { force: data.force }),
+        cwd: context.cwd,
+      }));
+    }
+    if (verb === "doctor") {
+      const doctorResult = doctorVerification({
+        harnessRoot: resolveVerifyHarness(context, data.harness) ?? "",
+        ...(data.projectDir === undefined ? {} : { projectDir: data.projectDir }),
+        ...(data.app === undefined ? {} : { app: data.app }),
+        ...(data.coveredPaths === undefined ? {} : { coveredPaths: splitCsvPaths(data.coveredPaths) }),
+        cwd: context.cwd,
+      });
+      return doctorEnvelope(id, doctorResult, data.advisory === true, data.failOnDrift === true);
+    }
     const harnessRoot = resolveVerifyHarness(context, data.harness);
     if (harnessRoot === null) {
       return refusalEnvelope({
@@ -553,24 +641,6 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.all === undefined ? {} : { all: data.all }),
         reason: data.reason ?? "",
         ...(data.actor === undefined ? {} : { actor: data.actor }),
-        cwd: context.cwd,
-      }));
-    }
-    if (verb === "bootstrap") {
-      return ok(id, bootstrapVerification({
-        harnessRoot,
-        ...(data.projectDir === undefined ? {} : { projectDir: data.projectDir }),
-        ...(data.app === undefined ? {} : { app: data.app }),
-        ...(data.force === undefined ? {} : { force: data.force }),
-        cwd: context.cwd,
-      }));
-    }
-    if (verb === "doctor") {
-      return ok(id, doctorVerification({
-        harnessRoot,
-        ...(data.projectDir === undefined ? {} : { projectDir: data.projectDir }),
-        ...(data.app === undefined ? {} : { app: data.app }),
-        ...(data.coveredPaths === undefined ? {} : { coveredPaths: splitCsvPaths(data.coveredPaths) }),
         cwd: context.cwd,
       }));
     }
@@ -853,10 +923,12 @@ const contract: Record<VerifyVerb, {
       { key: "projectDir", flags: "--project-dir <abs-path>", required: false, help: "Absolute path to the target project root (defaults to cwd or harness parent)." },
       { key: "app", flags: "--app <name>", required: false, help: "Optional app slug under .agents/skills/verify-<app>/ (auto-discovers first verify-* directory when omitted)." },
       { key: "coveredPaths", flags: "--covered-paths <p1,p2,...>", required: false, help: "Comma-separated repository paths to check for drift since sync_commit." },
+      { key: "advisory", flags: "--advisory", required: false, help: "Report structural failures as an ok envelope (exit 0) instead of refusing." },
+      { key: "failOnDrift", flags: "--fail-on-drift", required: false, help: "Refuse with exit 1 when covered files changed since sync_commit (default keeps drift advisory)." },
       { key: "harness", flags: "--harness <dir>", required: false, help: "Control harness root directory." },
     ],
     effects: ["read"],
-    description: "Run a read-only health check on .agents/skills/verify-<app>/ validating structure, sync_commit drift, and hermetic isolation cues.",
+    description: "Run a read-only health check on .agents/skills/verify-<app>/ validating structure, sync_commit drift, and hermetic isolation cues; structural failures refuse unless --advisory is passed.",
   },
   journey: {
     path: ["verify", "journey"],

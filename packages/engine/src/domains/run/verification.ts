@@ -1750,6 +1750,92 @@ function hasCanonicalPacketProvenance(content: string): boolean {
   return CANONICAL_PACKET_METADATA_MARKERS.every((marker) => content.includes(marker));
 }
 
+function extractCanonicalObservationsSlice(content: string): string | null {
+  const lines = content.split(/\r?\n/);
+  let invariantsLine = -1;
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = /^ {0,3}##\s+(.*?)\s*#*\s*$/.exec(lines[index]!);
+    if (match !== null && match[1]!.trim() === "Live Feature Invariants (Preserve Over Mock Data)") {
+      invariantsLine = index;
+      break;
+    }
+  }
+  if (invariantsLine === -1) return null;
+  const headings: Array<{ index: number; title: string; inFence: boolean }> = [];
+  const bundleHeadings: Array<{ index: number; inFence: boolean }> = [];
+  const inFence = fencedCodeTracker();
+  for (let index = invariantsLine + 1; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    const fenced = inFence(line);
+    const match = /^ {0,3}##\s+(.*?)\s*#*\s*$/.exec(line);
+    if (match !== null) {
+      headings.push({ index, title: match[1]!.trim(), inFence: fenced });
+      continue;
+    }
+    const bundleMatch = /^ {0,3}###\s+(.*?)\s*#*\s*$/.exec(line);
+    if (bundleMatch === null) continue;
+    const bundleTitle = bundleMatch[1]!.trim();
+    if (
+      bundleTitle !== "Producer Observation" &&
+      bundleTitle !== "Base Observation Bundle" &&
+      bundleTitle !== "CP Observation Bundle"
+    ) {
+      continue;
+    }
+    bundleHeadings.push({ index, inFence: fenced });
+  }
+  let prototypeIndex = -1;
+  for (let index = 0; index < headings.length; index += 1) {
+    if (headings[index]!.title === "Prototype Baseline" && !headings[index]!.inFence) {
+      prototypeIndex = index;
+      break;
+    }
+  }
+  if (prototypeIndex === -1) return null;
+  const prototype = headings[prototypeIndex]!;
+  const hasFencedCanonicalHeadingBeforePrototype = headings.some(
+    (heading) =>
+      heading.inFence &&
+      heading.index < prototype.index &&
+      (heading.title === "Prototype Baseline" ||
+        heading.title === "Observations" ||
+        heading.title === "Visual Captures"),
+  );
+  if (hasFencedCanonicalHeadingBeforePrototype) return null;
+  const hasFencedBundleBeforePrototype = bundleHeadings.some(
+    (bundle) => bundle.inFence && bundle.index < prototype.index,
+  );
+  if (hasFencedBundleBeforePrototype) return null;
+  const hasUnfencedObservationsBeforePrototype = headings.some(
+    (heading) => heading.title === "Observations" && !heading.inFence && heading.index < prototype.index,
+  );
+  if (hasUnfencedObservationsBeforePrototype) return null;
+  const prototypeNext = headings[prototypeIndex + 1] ?? null;
+  if (prototypeNext === null || prototypeNext.inFence) return null;
+  const isCanonicalBulletBlock = (startLine: number, endLine: number, firstBulletPrefix: string): boolean => {
+    let firstContentSeen = false;
+    for (let line = startLine; line < endLine; line += 1) {
+      const trimmed = lines[line]!.trim();
+      if (trimmed === "") continue;
+      if (!trimmed.startsWith("- ")) return false;
+      if (!firstContentSeen) {
+        if (!trimmed.startsWith(firstBulletPrefix)) return false;
+        firstContentSeen = true;
+      }
+    }
+    return firstContentSeen;
+  };
+  if (!isCanonicalBulletBlock(prototype.index + 1, prototypeNext.index, "- prototype_revision:")) return null;
+  if (prototypeNext.title === "Observations") {
+    return lines.slice(prototypeNext.index + 1).join("\n");
+  }
+  if (prototypeNext.title !== "Visual Captures") return null;
+  const capturesNext = headings[prototypeIndex + 2] ?? null;
+  if (capturesNext === null || capturesNext.title !== "Observations" || capturesNext.inFence) return null;
+  if (!isCanonicalBulletBlock(prototypeNext.index + 1, capturesNext.index, "- prototype:")) return null;
+  return lines.slice(capturesNext.index + 1).join("\n");
+}
+
 type PacketHeaderMetadata = {
   runId: string | null;
   planId: string | null;
@@ -1769,12 +1855,12 @@ function parsePacketHeaderMetadata(content: string): PacketHeaderMetadata {
   };
 }
 
-function inspectObservationFile(
+function readObservationFile(
   filePath: string,
   field: string,
   sddCtx: SddBoundaryContext,
   packetGuards: boolean,
-): { resolvedPath: string; content: string; warnings: string[] } {
+): { resolvedPath: string; realPath: string; content: string; warnings: string[] } {
   if (typeof filePath !== "string" || filePath.trim() === "") {
     throw new VerificationError("verify.invalid-input", `${field} must be a non-empty file path.`, { field });
   }
@@ -1792,8 +1878,18 @@ function inspectObservationFile(
     checkObservationPathRules(realPath, field, resolvedPath, realPath, warnings, packetGuards);
   }
   const content = ensureReadableFile(resolvedPath, field);
-  checkObservationTextRules(content, field, resolvedPath, realPath, warnings, packetGuards);
-  return { resolvedPath, content, warnings };
+  return { resolvedPath, realPath, content, warnings };
+}
+
+function inspectObservationFile(
+  filePath: string,
+  field: string,
+  sddCtx: SddBoundaryContext,
+  packetGuards: boolean,
+): { resolvedPath: string; content: string; warnings: string[] } {
+  const inspected = readObservationFile(filePath, field, sddCtx, packetGuards);
+  checkObservationTextRules(inspected.content, field, inspected.resolvedPath, inspected.realPath, inspected.warnings, packetGuards);
+  return { resolvedPath: inspected.resolvedPath, content: inspected.content, warnings: inspected.warnings };
 }
 
 function nestedEvidencePlanId(harnessRoot: string, runId: string, evidenceRoot: string): string | null {
@@ -2706,6 +2802,17 @@ function resolvePrototypeUpdate(args: {
   return { prototypeRevision, prototypeFile, changed };
 }
 
+function escapePacketProseHeadings(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .map((line) => {
+      if (/^ {0,3}##\s/.test(line)) return `\\${line}`;
+      if (/^ {0,3}###\s+(?:Producer Observation|Base Observation Bundle|CP Observation Bundle)\s*#*\s*$/.test(line)) return `\\${line}`;
+      return line;
+    })
+    .join("\n");
+}
+
 /** Build an isolated blind verification packet containing only Goal Contract and observations. */
 export function buildVerificationPacket(input: BuildVerificationPacketInput): BuildVerificationPacketResult {
   const lang = resolveVerificationLang(input.harnessRoot, input.lang, input.userHome, input.env);
@@ -2984,8 +3091,8 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
     mkdirSync(paths.packetsDir, { recursive: true });
     const extracted =
       planBody === null ? { inSlice: null, deferred: null } : extractCheckpointScope(planBody, safeCp);
-    const inSliceClaims = input.inSliceClaims?.trim() || extracted.inSlice || "N/A";
-    const deferredExclusions = input.deferredExclusions?.trim() || extracted.deferred || "N/A";
+    const inSliceClaims = (input.inSliceClaims?.trim() || extracted.inSlice || "N/A").replace(/\r?\n/g, " ");
+    const deferredExclusions = (input.deferredExclusions?.trim() || extracted.deferred || "N/A").replace(/\r?\n/g, " ");
     const prototypeLines: string[] = [`- prototype_revision: ${effectivePrototypeRevision}`];
     if (effectivePrototypeFile !== null) {
       prototypeLines.push(`- prototype_file: ${effectivePrototypeFile}`);
@@ -3157,7 +3264,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
         : planInvariants || cliInvariants;
     const liveFeatureInvariantLines =
       extraInvariants !== ""
-        ? [...DEFAULT_LIVE_FEATURE_INVARIANTS, "", extraInvariants]
+        ? [...DEFAULT_LIVE_FEATURE_INVARIANTS, "", escapePacketProseHeadings(extraInvariants)]
         : DEFAULT_LIVE_FEATURE_INVARIANTS;
 
     const visualCaptureLines: string[] =
@@ -3194,7 +3301,7 @@ export function buildVerificationPacket(input: BuildVerificationPacketInput): Bu
       "",
       "## Goal Contract",
       "",
-      goalContractBody,
+      escapePacketProseHeadings(goalContractBody),
       "",
       "## Live Feature Invariants (Preserve Over Mock Data)",
       "",
@@ -3284,7 +3391,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       "packets_dir",
     );
     ensureReadableFile(packetPath, "packetPath");
-    const inspectedPacket = inspectObservationFile(packetPath, "packetPath", sddCtx, true);
+    const inspectedPacket = readObservationFile(packetPath, "packetPath", sddCtx, true);
     if (!hasCanonicalPacketProvenance(inspectedPacket.content)) {
       throw new VerificationError(
         "verify.packet-contaminated",
@@ -3292,6 +3399,22 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
         { field: "packetPath", path: packetPath, recovery: packetRecovery },
       );
     }
+    const observationsSlice = extractCanonicalObservationsSlice(inspectedPacket.content);
+    if (observationsSlice === null) {
+      throw new VerificationError(
+        "verify.packet-contaminated",
+        `Packet is missing the canonical Prototype Baseline -> Observations structure; tampered or hand-authored packets are refused. ${packetRecovery}`,
+        { field: "packetPath", path: packetPath, recovery: packetRecovery },
+      );
+    }
+    checkObservationTextRules(
+      observationsSlice,
+      "packetPath",
+      inspectedPacket.resolvedPath,
+      inspectedPacket.realPath,
+      inspectedPacket.warnings,
+      true,
+    );
     packetMeta = parsePacketHeaderMetadata(inspectedPacket.content);
     const requestedPlanId = input.planId?.trim() ?? "";
     const packetTargetMatches =

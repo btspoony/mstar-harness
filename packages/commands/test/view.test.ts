@@ -195,7 +195,7 @@ describe("view family definitions", () => {
 
     const defaults = record(serve.input.parse({}));
     expect(defaults).toMatchObject({
-      bind: "127.0.0.1",
+      bind: "auto",
       port: 0,
       lang: "auto",
       open: false,
@@ -206,7 +206,7 @@ describe("view family definitions", () => {
     expect(defaults.trustProxy).toBeUndefined();
     expect(serve.input.safeParse({ trustProxy: "review.example.com" }).success).toBe(true);
     expect(serve.input.safeParse({ trustProxy: true }).success).toBe(false);
-    for (const bind of ["127.0.0.1", "tailscale", "lan", "100.64.1.20"]) {
+    for (const bind of ["auto", "127.0.0.1", "tailscale", "lan", "100.64.1.20"]) {
       expect(serve.input.safeParse({ bind }).success).toBe(true);
     }
     for (const lang of ["auto", "zh", "en"]) expect(serve.input.safeParse({ lang }).success).toBe(true);
@@ -365,7 +365,7 @@ describe("view serve service handle", () => {
       data: { url: "http://127.0.0.1:4101/?token=synthetic", lifetime: "connection" },
     });
     expect(fake.starts).toHaveLength(1);
-    expect(fake.starts[0]).toMatchObject({ harnessDir: harness, port: 0, bind: "127.0.0.1" });
+    expect(fake.starts[0]).toMatchObject({ harnessDir: harness, port: 0, bind: "auto" });
     expect(fake.closed).toEqual([]);
     expect(fake.stderr).toEqual([]);
     expect(fake.browsers).toEqual([]);

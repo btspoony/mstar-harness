@@ -244,7 +244,15 @@ function draftFrontmatterValue(draft: SkillDraftInspection, key: string): string
 /** Render a clean knowledge entry for `{KNOWLEDGE_DIR}/<category>/<slug>.md`. */
 export function renderKnowledgeFromDraft(
   draft: SkillDraftInspection,
-  options: { date?: string; module?: string; category?: string; severity?: string; problemType?: string } = {},
+  options: {
+    date?: string;
+    module?: string;
+    category?: string;
+    severity?: string;
+    problemType?: string;
+    affectedPaths?: readonly string[];
+    syncCommit?: string;
+  } = {},
 ): RenderedPromotedDocument & { category: string } {
   const date = options.date ?? new Date().toISOString().slice(0, 10);
   const body = draftBodyWithoutFrontmatter(draft);
@@ -266,6 +274,7 @@ export function renderKnowledgeFromDraft(
     );
   }
   const problemType = options.problemType?.trim() || draftFrontmatterValue(draft, "problem_type") || "best_practice";
+  const affectedPaths = (options.affectedPaths ?? []).map((entry) => entry.trim()).filter((entry) => entry !== "");
   const content = [
     "---",
     `module: ${quoteFrontmatterScalar(moduleName)}`,
@@ -273,6 +282,10 @@ export function renderKnowledgeFromDraft(
     `problem_type: ${quoteFrontmatterScalar(problemType)}`,
     `category: ${quoteFrontmatterScalar(category)}`,
     `severity: ${quoteFrontmatterScalar(severity)}`,
+    ...(affectedPaths.length > 0 && options.syncCommit !== undefined && options.syncCommit.trim() !== ""
+      ? [`sync_commit: ${quoteFrontmatterScalar(options.syncCommit.trim())}`]
+      : []),
+    ...(affectedPaths.length > 0 ? ["affected_paths:", ...affectedPaths.map((entry) => `  - ${quoteFrontmatterScalar(entry)}`)] : []),
     "---",
     "",
     `# ${draft.name}`,

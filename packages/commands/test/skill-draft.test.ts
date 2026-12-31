@@ -758,6 +758,34 @@ describe("skill-draft.promote", () => {
     expect(inferredFm).toMatchObject({ module: "docs", category: "conventions", problem_type: "convention", severity: "high" });
   });
 
+  test("pins knowledge sync_commit and affected_paths when paths are supplied", async () => {
+    const generated = okData<{ draftPath: string }>(
+      await executeCommand("skill-draft.generate", generateInput({ overwrite: true }), context()),
+    );
+    const head = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const viaCovered = okData<{ targetFile: string }>(
+      await executeCommand(
+        "skill-draft.promote",
+        { draft: generated.draftPath, to: "knowledge", coveredPaths: "packages/engine/src/a.ts" },
+        context(),
+      ),
+    );
+    const coveredFm = parseDocumentFrontmatter(extractFrontmatterAndBody(readFileSync(viaCovered.targetFile, "utf8")).frontmatter, "knowledge.md");
+    expect(coveredFm.sync_commit).toBe(head);
+    expect(coveredFm.affected_paths).toEqual(["packages/engine/src/a.ts"]);
+
+    const viaAffected = okData<{ targetFile: string }>(
+      await executeCommand(
+        "skill-draft.promote",
+        { draft: generated.draftPath, to: "knowledge", affectedPaths: "src/b.ts, src/c.ts", force: true },
+        context(),
+      ),
+    );
+    const affectedFm = parseDocumentFrontmatter(extractFrontmatterAndBody(readFileSync(viaAffected.targetFile, "utf8")).frontmatter, "knowledge.md");
+    expect(affectedFm.sync_commit).toBe(head);
+    expect(affectedFm.affected_paths).toEqual(["src/b.ts", "src/c.ts"]);
+  });
+
   test("rejects unsafe and unknown knowledge categories with an executable recovery", async () => {
     const generated = okData<{ draftPath: string }>(
       await executeCommand("skill-draft.generate", generateInput({ overwrite: true }), context()),

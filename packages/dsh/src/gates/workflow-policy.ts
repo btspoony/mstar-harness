@@ -214,13 +214,13 @@ export function workflowPolicy(config: Config, cache: WorkflowAskCache, input: W
       return {
         decision: 'deny',
         code: WORKFLOW_LEASE_UNCOVERED_CODE,
-        reason: `workflow gate (${input.tool}) vetoed: plan "${input.uncoveredPlanId}" is InProgress without a recorded row scope (workflowGate: hard — record it through \`mstar plan prepare --worktree-path <abs> --working-branch <name>\` before writable fan-out)`,
+        reason: `workflow gate (${input.tool}) vetoed: plan "${input.uncoveredPlanId}" is InProgress without a recorded row scope (workflowGate: hard — record it through \`mstar run track --run <run> --track <track> --worktree <abs> --branch <branch>\` before writable fan-out)`,
       }
     }
     return {
       decision: 'warn',
       code: WORKFLOW_LEASE_UNCOVERED_CODE,
-      reason: `plan "${input.uncoveredPlanId}" is InProgress without a recorded row scope (workflowGate: warn — advisory only; record it through \`mstar plan prepare\`)`,
+      reason: `plan "${input.uncoveredPlanId}" is InProgress without a recorded row scope (workflowGate: warn — advisory only; record it through \`mstar run track\`)`,
     }
   }
   if (input.metaName === undefined) {

@@ -127,7 +127,7 @@ export function validateStatusV2(
   }
   const migrationRecovery =
     "use the published 5.x release line pre-upgrade bridge described in docs/migration-6.0.md to retire the file-era " +
-    "inputs and upgrade, then initialize a fresh execution store with mstar harness init and mstar store init";
+    "inputs and upgrade, then initialize a fresh execution store with mstar harness init and mstar store upgrade --operator <name>";
 
 
  // see skills/mstar-artifacts/SKILL.md - Hard cutover (): a root file with `version !== 2` is the
@@ -142,7 +142,7 @@ export function validateStatusV2(
           "high",
           "status.migration-required",
           `status.json schema version 2 required \u2014 got ${JSON.stringify(doc.version)} (v1 or unknown version); ${migrationRecovery}`,
-          `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store init; execution state is never imported`,
+          `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store upgrade --operator <name>; execution state is never imported`,
         ),
       ],
     };
@@ -155,7 +155,7 @@ export function validateStatusV2(
           "high",
           "status.migration-required",
           `v1-shaped status.json (root plans[]) is not a v2 document \u2014 ${migrationRecovery}`,
-          `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store init; execution state is never imported`,
+          `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store upgrade --operator <name>; execution state is never imported`,
         ),
       ],
     };
@@ -173,7 +173,7 @@ export function validateStatusV2(
           "high",
           "status.migration-required",
           `v1-shaped status.json (root residual_findings) is not a v2 document \u2014 ${migrationRecovery}`,
-          `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store init; execution state is never imported`,
+          `run the 5.x release line bridge described in docs/migration-6.0.md, then mstar harness init and mstar store upgrade --operator <name>; execution state is never imported`,
         ),
       ],
     };
@@ -293,7 +293,7 @@ export function validateStatusV2(
           violation(
             "medium",
             "status.workflow.mismatched-started-at",
-            `workflows[] entry ${JSON.stringify(label)} started_at ${JSON.stringify(entry.started_at)} does not match its snapshot started_at ${JSON.stringify(snapshot.started_at)} \u2014 workflow ${JSON.stringify(label)} collided with another writer (e.g. a concurrent/re-run \`mstar plan run --plan-file <absolute-plan.md>\` with the same workflow id rewrote the snapshot); the root entry mirrors the snapshot \u2014 align them or remove the colliding workflow`,
+            `workflows[] entry ${JSON.stringify(label)} started_at ${JSON.stringify(entry.started_at)} does not match its snapshot started_at ${JSON.stringify(snapshot.started_at)} \u2014 workflow ${JSON.stringify(label)} collided with another writer (e.g. a concurrent/re-run writing the same workflow id rewrote the snapshot; inspect with \`mstar run status --run <id>\`); the root entry mirrors the snapshot \u2014 align them or remove the colliding workflow`,
           ),
         );
       }

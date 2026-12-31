@@ -81,6 +81,26 @@ describe("loopback, LAN, and custom bind", () => {
     expect(resolved.host).toBe("127.0.0.1");
   });
 
+  test("auto selects the first non-internal Tailscale IPv4 and falls back to loopback", () => {
+    const withTailscale: Record<string, NetworkInterfaceInfo[]> = {
+      lo0: [iface({ address: "127.0.0.1", family: "IPv4", internal: true })],
+      en0: [iface({ address: "192.168.1.50", family: "IPv4" })],
+      utun4: [iface({ address: "100.89.12.34", family: "IPv4" })],
+    };
+    const loopbackOnly: Record<string, NetworkInterfaceInfo[]> = {
+      lo0: [iface({ address: "127.0.0.1", family: "IPv4", internal: true })],
+      en0: [iface({ address: "192.168.1.50", family: "IPv4" })],
+    };
+    for (const bind of ["auto", undefined, ""]) {
+      expect(resolveBindAddress(bind, withTailscale)).toEqual({ ok: true, host: "100.89.12.34" });
+      expect(resolveBindAddress(bind, loopbackOnly)).toEqual({ ok: true, host: "127.0.0.1" });
+    }
+    expect(resolveBindAddress("127.0.0.1", withTailscale)).toEqual({ ok: true, host: "127.0.0.1" });
+    const tailscale = resolveBindAddress("tailscale", loopbackOnly);
+    expect(tailscale.ok).toBe(false);
+    if (!tailscale.ok) expect(tailscale.code).toBe("view.tailscale-unavailable");
+  });
+
   test("lan binds a non-internal IPv4 interface and never wildcard", () => {
     const interfaces: Record<string, NetworkInterfaceInfo[]> = {
       lo0: [iface({ address: "127.0.0.1", family: "IPv4", internal: true })],

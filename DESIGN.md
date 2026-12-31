@@ -91,7 +91,7 @@ designSystem:
   generatedStylesheet: "design-system/tokens.css"
   consumerRoots:
     - "packages/cli/web-view"
-    - "packages/dsh/src/panel"
+    - "packages/dsh/src/client/panel"
 ---
 
 # Morning Star Unified Design System

@@ -138,9 +138,10 @@ function isExecutable(filePath: string): boolean {
 }
 
 function prepareReadyRepo(fixture: Fixture): void {
-  mkdirSync(join(fixture.repo, ".mstar"), { recursive: true });
-  writeFileSync(join(fixture.repo, ".mstarc"), "[config]\n");
-  writeFileSync(join(fixture.repo, ".gitignore"), ".mstar/\n");
+  mkdirSync(join(fixture.repo, ".mstar"), { recursive: true }); writeFileSync(join(fixture.repo, ".mstarc"), "[config]\n[collaboration]\nmode=local\nrepo_id=fixture\n"); writeFileSync(join(fixture.repo, ".gitignore"), ".mstar/\n");
+  for (const d of ["knowledge", "specs", "adr", "decisions"]) mkdirSync(join(fixture.repo, ".agents", d), { recursive: true });
+  for (const s of ["corpus-discovery", "verify-fixture"]) { mkdirSync(join(fixture.repo, ".agents", "skills", s), { recursive: true }); writeFileSync(join(fixture.repo, ".agents", "skills", s, "SKILL.md"), `---\nname: ${s}\ndescription: fixture\n---\n\n# ${s}\n`); }
+  writeFileSync(join(fixture.repo, "AGENTS.md"), "<!-- mstar:repo-skills:start -->\n## Project Skills (`.agents/skills/`)\n\nRead the matching repo-local skill before editing covered areas (no Morning Star plugin required):\n\n- [`corpus-discovery`](.agents/skills/corpus-discovery/SKILL.md) - fixture\n- [`verify-fixture`](.agents/skills/verify-fixture/SKILL.md) - fixture\n<!-- mstar:repo-skills:end -->\n"); mkdirSync(join(fixture.home, ".mstar", "repos", "_id", "fixture"), { recursive: true }); writeFileSync(join(fixture.home, ".mstar", "repos", "_id", "fixture", "collaboration.db"), "");
 }
 
 function snapshotTree(dir: string): Record<string, string> {

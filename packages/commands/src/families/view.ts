@@ -35,10 +35,10 @@ const DECISIONS_ID = "view.decisions";
 const LIST_ID = "view.list";
 const DECIDE_ID = "view.decide";
 
-const BIND_PATTERN = /^(?:127\.0\.0\.1|tailscale|lan|(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:]*:[0-9a-fA-F:]*)$/;
+const BIND_PATTERN = /^(?:auto|127\.0\.0\.1|tailscale|lan|(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:]*:[0-9a-fA-F:]*)$/;
 
 const serveInputSchema = z.object({
-  bind: z.string().regex(BIND_PATTERN, "bind must be 127.0.0.1, tailscale, lan, or an IP address").default("127.0.0.1"),
+  bind: z.string().regex(BIND_PATTERN, "bind must be auto, 127.0.0.1, tailscale, lan, or an IP address").default("auto"),
   port: z.coerce.number().int().min(0).max(65535).default(0),
   target: z.string().min(1).optional(),
   file: z.string().min(1).optional(),
@@ -690,7 +690,7 @@ async function executeDecisions(input: DecisionsInput, context: InvocationContex
 }
 
 const SERVE_OPTIONS: CommandDefinition["cli"]["options"] = [
-  { key: "bind", flags: "--bind <address>", required: false, defaultValue: "127.0.0.1", help: "Bind address: 127.0.0.1, tailscale, lan, or a specific IP address; defaults to 127.0.0.1." },
+  { key: "bind", flags: "--bind <address>", required: false, defaultValue: "auto", help: "Bind address: auto, 127.0.0.1, tailscale, lan, or a specific IP address; auto prefers the first Tailscale 100.64.0.0/10 IPv4 interface and falls back to 127.0.0.1." },
   { key: "port", flags: "--port <port>", required: false, defaultValue: 0, help: "Bind port 0 to request an available local port; values 0-65535 are accepted." },
   { key: "target", flags: "--target <selector>", required: false, help: "Narrow the view to an exact bundle id, exact relPath, file path under {HARNESS_DIR}/{notes,iterations,evidence}/, or unique title substring." },
   { key: "file", flags: "--file <subPath>", required: false, help: "Open this packet-relative file path inside the --target packet; requires --target and overrides a file path passed to --target." },
