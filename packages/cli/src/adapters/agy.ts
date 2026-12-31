@@ -46,7 +46,7 @@ function readCheckoutVersion(): string | null {
   }
 }
 
-// why: `agy plugin install` copies its source tree and crashes on Git sockets
+// see docs/commands.md - `agy plugin install` copies its source tree and crashes on Git sockets
 // (fsmonitor IPC) or stray FIFOs, so install from a clean temp copy instead.
 const AGY_STAGE_EXCLUDES: Record<string, true> = { ".git": true, ".mstar": true, ".tmp": true, node_modules: true };
 

@@ -420,7 +420,7 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; deci
   setArtifactStore(createFsStore(resolveScaffoldDirs(root).harnessDir));
   const decisions = input.decisions === true;
   const { harnessDir: resolvedHarness } = resolveScaffoldDirs(root);
-  // why: tracked workspace files belong to the invoking checkout; a linked
+  // see packages/engine/src/application/scaffold.ts - tracked workspace files belong to the invoking checkout; a linked
   // worktree scaffolds its own tree, never the primary checkout's.
   const workspaceRootForDecisions = probeCheckoutRoot(root) ?? path.dirname(resolvedHarness);
   const decisionsDir = decisions

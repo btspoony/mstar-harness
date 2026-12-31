@@ -28,7 +28,7 @@ function readableGitCheckout(recorded: string | null, controlRoot: string): stri
       recovery: "Record the checkout first: `mstar run track --run <run> --track <track> --worktree <abs-path> --branch <branch>`.",
     });
   }
-  // why: `gh pr merge --delete-branch` removes the feature worktree before
+  // see docs/commands.md - `gh pr merge --delete-branch` removes the feature worktree before
   // landing; the shared object store in the control checkout still proves it.
   for (const candidate of [recorded, controlRoot]) {
     let isDir = false;
@@ -188,7 +188,7 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
       }
       accepted = sameTree && !tipContainsRecorded ? recordedHead : deliveryTip;
     } else if (deliveryTip === undefined) {
-      // why: the local branch ref is gone (`gh pr merge --delete-branch`); prove
+      // see docs/commands.md - the local branch ref is gone (`gh pr merge --delete-branch`); prove
       // from the recorded head when resolvable, else from a strictly post-base
       // explicit landing commit, never a fabricated branch ref.
       const resolvableHead = recordedHead !== undefined && gitObjectExists(checkout, recordedHead)

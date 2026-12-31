@@ -3180,7 +3180,7 @@ export function applyCollaborationLadder(
   return { fromVersion: appliedMax, issuesBackfilled, repositoryScope };
 }
 
-/** Retire legacy pre-7.0 composite effects losslessly: keep the row and original receipt payload, stamp acknowledgement and a retirement marker. */
+/** see docs/commands.md - retire legacy pre-7.0 composite effects losslessly: keep the row and original receipt payload, stamp acknowledgement and a retirement marker. */
 function settleLegacyCompositeRows(db: StoreDb): number {
   const rows = db
     .prepare("select rowid as rid, result_json from collaboration_operations where key_space = 'composite' order by rowid")

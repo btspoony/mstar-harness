@@ -36,7 +36,7 @@ export async function scaffoldHarness(
   if (checkout.failed) {
     throw new Error(`harness.root-unresolved: Git could not answer from ${resolve(root)}; refusing to scaffold a root the resolver would not adopt.`);
   }
-  // why: tracked workspace files belong to the invoking checkout; only the
+  // see packages/engine/src/kernel/path.ts - tracked workspace files belong to the invoking checkout; only the
   // gitignored harness dir (resolved above) stays anchored at the main worktree.
   const repoRoot = checkout.root ?? resolve(root);
   const knowledgeDir = mstarcDirOverride(harness, "knowledgeDir") ?? join(repoRoot, ".agents", "knowledge");

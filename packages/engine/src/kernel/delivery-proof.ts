@@ -21,7 +21,7 @@ export type LandedDeliveryProofInput = {
   stoppedHint: string;
   stoppedCommand: string;
   code: string;
-  /** Resolved delivery tip when the local branch ref was already deleted (e.g. `--delete-branch`). */
+  /** see docs/commands.md - resolved delivery tip when the local branch ref was already deleted (e.g. `--delete-branch`). */
   deliveryTip?: string;
 };
 

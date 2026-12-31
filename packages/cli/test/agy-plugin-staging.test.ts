@@ -148,7 +148,7 @@ describe("agy plugin staging", () => {
     );
     chmodSync(fakeAgy, 0o755);
 
-    // The child must patch os.homedir before the adapter graph is imported, because shared-install captures the harness path at module load time.
+    // see packages/cli/src/adapters/shared-install.ts - the child must patch os.homedir before the adapter graph is imported, because shared-install captures the harness path at module load time.
     const script = `import os from "node:os";
 os.homedir = () => process.env.MSTAR_TEST_HOME;
 const { agyAdapter } = await import(${JSON.stringify(adapterUrl)});
