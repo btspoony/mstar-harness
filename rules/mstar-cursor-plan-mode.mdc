@@ -10,7 +10,7 @@ When the Morning Star harness plugin or the `pm` entry is active and Cursor **Pl
 ## SSOT vs CreatePlan
 
 - Direct Contract is the default for one bounded unit: no run ledger, SDD workspace, or formal acceptance report is required. For multi-track, stacked, or cross-session delivery, execution state lives in the file-native run ledger `{RUNS_DIR}/<run-id>/ledger.json` (`ledger.md` is its rendered view). The main plan `{PLAN_DIR}/<plan-id>-<name>.md` remains an authored artifact with front matter `status`; specs under `{SPECS_DIR}` when used.
-- Read run state via `mstar run status --run <id>` or the read-only `mstar status snapshot`; write run state only through `mstar run init|track|status|land|archive`, and write plan state only through front matter `status`. `.agents/` holds tracked corpora only and is never a harness root.
+- Read run state via `mstar run status --run <id>` or the read-only `mstar status snapshot`; write run state only through `mstar run init|track|land|archive` (read with `mstar run status`), and write plan state only through front matter `status`. `.agents/` holds tracked corpora only and is never a harness root.
 - **CreatePlan** is a **session mirror** only; do not treat the Cursor plan file URI as the only plan record.
 - A control root with no run ledger has no tracked run: bootstrap it with `mstar harness init`, or track the work in conversation (no-plan mode). Multi-track, stacked, or cross-session delivery registers its ledger with `mstar run init --id <id> --base <base> --target <target> --plan <plan-id>`.
 

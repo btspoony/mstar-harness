@@ -3335,6 +3335,8 @@ describe("Guard 23 retired CLI/store instructions", () => {
     ["mstar plan done", "Close work with `mstar plan done`.\n"],
     ["store.db authority", "Execution authority lives in `{HARNESS_DIR}/store.db`.\n"],
     ["store.db write", "Write progress directly to `{HARNESS_DIR}/store.db`.\n"],
+    ["negated unrelated verb", "Do not fail run `mstar plan status`.\n"],
+    ["progress validate", "Track progress with `mstar status validate`.\n"],
   ] as Array<[string, string]>)("flags active %s instruction", (_, line) => {
     const failures = failuresForLine(line);
     expect(failures.length).toBeGreaterThan(0);
@@ -3352,6 +3354,7 @@ describe("Guard 23 retired CLI/store instructions", () => {
     ["English retirement", "The legacy `store.db` flow is retired.\n"],
     ["never write directly", "Never write directly to `store.db` or mutate a live `.mstar/` directory.\n"],
     ["do not use store.db", "Do not use `store.db` for new work.\n"],
+    ["refusal wording", "Blocks direct verification-state writes unconditionally and refuses authority invariants unconditionally — store.db, collaboration.db.\n"],
   ] as Array<[string, string]>)("accepts %s clause", (_, line) => {
     expect(failuresForLine(line)).toEqual([]);
   });
@@ -3367,6 +3370,10 @@ describe("Guard 23 retired CLI/store instructions", () => {
       "commands/sample.md",
       ".agents/skills/sample/SKILL.md",
       "scripts/package-qoder-plugin.ts",
+      "hooks/hooks.json",
+      "packages/omp/agents/sample.md",
+      "packages/dsh/harness-agents/sample.md",
+      "packages/opencode-v2/harness-agents/sample.md",
     ];
     withTempDir(
       {
@@ -3531,6 +3538,20 @@ describe("Guard 24 role preset parity", () => {
     expect(failures.length).toBeGreaterThan(0);
     expect(failures.join("\n")).toContain("sample-trigger");
     expect(failures.join("\n")).toContain("doc-corpus");
+  });
+
+  test("fails when a task-selected role lacks an identity-owned reference mapping", () => {
+    const files = fixture();
+    files[CAPABILITY_JSON] = JSON.stringify({
+      ...declarations,
+      declarations: declarations.declarations.filter(
+        (row) => !(row.role_id === "code-reviewer" && row.load_class === "identity-owned"),
+      ),
+    });
+    const failures = withTempDir(files, (dir) => checkRolePresetParity(dir).failures);
+    expect(failures.length).toBeGreaterThan(0);
+    expect(failures.join("\n")).toContain("code-reviewer");
+    expect(failures.join("\n")).toContain("identity-owned");
   });
 
   test("passes against shipped mstar-roles and drt files", () => {

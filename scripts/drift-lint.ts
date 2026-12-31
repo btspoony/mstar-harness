@@ -3827,14 +3827,18 @@ export const RETIRED_CLI_STORE_ROOTS = [
   "codex/agents/",
   "commands/",
   ".agents/skills/",
+  "packages/omp/agents/",
+  "packages/dsh/harness-agents/",
+  "packages/opencode-v2/harness-agents/",
 ] as const;
-const RETIRED_CLI_STORE_FILES = ["scripts/package-qoder-plugin.ts"] as const;
+const RETIRED_CLI_STORE_FILES = ["scripts/package-qoder-plugin.ts", "hooks/hooks.json"] as const;
 const RETIRED_CLI_STORE_COMMAND = /\bmstar(?:-harness)?\s+(?:status\s+validate|store\s+init|plan\s+(?:run|prepare|status|done))\b/g;
 const RETIRED_CLI_STORE_DATABASE = /\bstore\.db\b/g;
 /* see skills/mstar-harness-core/references/execution-contract.md — retirement and negation clauses exempt explicit warnings. */
 const RETIRED_CLI_STORE_PREFIX_NEGATION = [
   /(?:已彻底退役|已退役|已废弃|已移除|不再使用|不再写入|不要使用|不要写入|不得使用|不得写入|禁止使用|禁止写入|严禁直写|严禁写入|不得直写|不要直写)\s*`?$/,
-  /\b(?:do not|don't|never|must not|should not|no longer|not|without|removed|retired|deprecated|legacy|former|no)\b(?:\s+[\w-]+){0,6}\s*`?$/i,
+  /\b(?:do not|don't|never|must not|should not|no longer|not|without|removed|retired|deprecated|legacy|former|no)\b(?:\s+(?:use|using|call|run|cite|expose|reference|invoke|write|writing|edit|directly|to|the|a|an|old|former|legacy|deprecated|tool|command|option|flag|flow|rows)\b)*\s*`?$/i,
+  /\brefus(?:e|es|ed|ing)\b(?:\s+[\w/-]+){0,8}\s*(?:—|–|---|--)\s*`?$/i,
 ] as const;
 const RETIRED_CLI_STORE_SUFFIX_RETIREMENT = [
   /^\s*`?[^。；;]{0,20}(?:已彻底退役|已退役|已废弃|已移除|彻底退役|不再存在|不再使用|不再写入)/,
@@ -4123,7 +4127,10 @@ export function checkRolePresetParity(repoRoot: string): {
   const refCache = new Map<string, string | null>();
   for (const [roleId, expected] of expectedByRole) {
     const ref = roleRefByRole.get(roleId);
-    if (ref === undefined) continue;
+    if (ref === undefined) {
+      failures.push(`Guard 24 role preset parity: role "${roleId}" has task-selected declarations but no identity-owned reference mapping`);
+      continue;
+    }
     const rel = `skills/mstar-roles/${ref}`;
     if (!refCache.has(rel)) {
       try {

@@ -68,12 +68,12 @@ Read-only rows are usable from a review seat. Writer rows (`run init`/`track`/`l
 `mstar lint --type repo-skills --profile mstar` checks `.agents/skills/**` (`sync-commit-stale` advisory exit 0; `missing`/`invalid` hard exit 1); `mstar lint --type design-md [target]` (omitted target root `DESIGN.md`, absent `lint.corpus.absent`); `verify resolve-memo`/`unlock-tests`, `run archive`, `view decide` are coordinator-only (`*.leaf-seat-forbidden`); `fixed-and-reverified` needs latest post-failure `on-track` else `verify.recovery-invalid`; `owner-waived` `--reason` + Owner receipt; visual/fixture gates `verify.visual-captures-missing`/`verify.design-metrics-failed`/`verify.fixture-not-tracked`; `mstar design-md init-skill --force`; `mstar harness init --decisions`; `sync-agents --apply`; `verify bootstrap|doctor|journey`; `audit health`; `audit decision-eval init|lint|score`.
 
 ## `mstar lint` rule profiles
-`--profile <generic|mstar>` selects the rule set; the default is `generic`. Explicit `--type skill`, `design-md`, `decisions`, `repo-skills`, `compound`, `test-hygiene`, `locked-paths`, and `arch-boundary` run the same rule set under both profiles; only an inferred directory walk without `--type` filters `skill` frontmatter under `generic`. A finding's code names the rule — the profile only decides whether it runs.
+`--profile <generic|mstar>` selects the rule set; the default is `generic`. Explicit `design-md`, `decisions`, `repo-skills`, `compound`, `test-hygiene`, `locked-paths`, and `arch-boundary` run the same rule set under both profiles; explicit `--type skill`/`--type knowledge` also follow the table's `generic` filtering. A finding's code names the rule — the profile only decides whether it runs.
 
 | `--type` | `generic` keeps | `generic` skips (mstar-only) |
 |---|---|---|
 | `code`, `markdown` | every code and markdown rule, markers included, including `lint.markdown.version-pin` (for every governed Markdown tree the target names; a claim recorded in `scripts/version-pin-baseline.json` is a `version-pin-migration` notice, not a violation) | nothing |
-| `skill` (inferred walk only) | `lint.frontmatter.missing` | `lint.frontmatter.name.*`, `.description.*` |
+| `skill` | `lint.frontmatter.missing` | `lint.frontmatter.name.*`, `.description.*` |
 | `adr` | `lint.adr.fence-unclosed` | bucket/class membership, `status-mismatch`, `archive-line-missing`, `section-missing`, `section-banned`, `name-shape`, `index-forbidden`, `implemented-superseded`, `version-pin`, the `{bucket}/{class}/` file refusal |
 | `specs` | `lint.specs.fence-unclosed`; `link-missing` for a dead index link | `section-missing`, `section-banned`, `name-shape`, `location-invalid`, `index-missing`, `local-path`, `version-pin`; `link-missing` for an unlinked document |
 | `knowledge` | `compound.schema.missing-frontmatter` | every other `compound.schema.*` |

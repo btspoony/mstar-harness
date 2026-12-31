@@ -406,7 +406,7 @@ covered_paths:
 - \`subsystems\`: string array matching \`goals.md\` subsystem rows (may be empty).
 - \`reconsider_trigger\`: non-empty condition that reopens the ruling.
 - \`source_type\`: \`owner-decision | override | adr | pr-disagreement\`
-- \`superseded_by\`: required non-empty replacement file or reference when \`status: superseded\`; \`mstar lint --type decisions\` reports \`decisions.precedent-superseded-without-replacement\` without it.
+- \`superseded_by\`: required non-empty replacement file or reference when \`status: superseded\` (accepted aliases: \`superseded-by\`, \`supersededBy\`, \`replaced_by\`, \`replacedBy\`, \`replacement\`); \`mstar lint --type decisions\` reports \`decisions.precedent-superseded-without-replacement\` without it.
 - \`sync_commit\` / \`covered_paths\`: optional; when \`sync_commit\` is present, \`mstar lint --type decisions\` checks covered-path drift and reports stale \`sync_commit\` as advisory.
 
 Keep each precedent concise: ruling, context, counter-example, and links to the receipt or ADR.
