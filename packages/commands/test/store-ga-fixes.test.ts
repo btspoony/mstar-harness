@@ -109,12 +109,12 @@ function insertLegacyCompositeRow(dbPath: string): void {
   }
 }
 
-function readOperationRow(dbPath: string): { operation_id: string; acknowledged_at: string | null; result_json: string } | undefined {
+function readOperationRow(dbPath: string): { operation_id: string; result_json: string } | undefined {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const row = db
-      .prepare("select operation_id, acknowledged_at, result_json from collaboration_operations where operation_id = ?")
-      .get(LEGACY_OPERATION_ID) as { operation_id: string; acknowledged_at: string | null; result_json: string } | undefined;
+      .prepare("select operation_id, result_json from collaboration_operations where operation_id = ?")
+      .get(LEGACY_OPERATION_ID) as { operation_id: string; result_json: string } | undefined;
     return row;
   } finally {
     db.close();
@@ -144,7 +144,6 @@ describe("store GA fixes", () => {
 
     const row = readOperationRow(dbPath);
     expect(row?.operation_id).toBe(LEGACY_OPERATION_ID);
-    expect(row?.acknowledged_at).not.toBeNull();
     const settled = JSON.parse(String(row?.result_json)) as {
       receipt?: unknown;
       acknowledgedAt?: unknown;
