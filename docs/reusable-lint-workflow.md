@@ -141,9 +141,11 @@ The workflow runs these command shapes:
 The workflow appends `--profile <profile>` when the installed CLI advertises
 it, `--diff-base <base>` when `strict` is `false`, and `--annotations` when
 `annotations` is `true` and the CLI advertises it. `decisions` and
-`repo-skills` accept but ignore `--diff-base`; `verify-doctor` receives none of
-those flags and discovers the pack under the checkout root. The first failing
-check fails the job; later checks do not run.
+`repo-skills` use `--diff-base` to ratchet per-file markers and non-structural
+violations to touched files while keeping corpus-wide structural rules
+blocking; `verify-doctor` receives none of those flags and discovers the pack
+under the checkout root. The first failing check fails the job; later checks
+do not run.
 
 A corpus the consumer does not have is an ordinary failure, not a skipped
 check. Remove that check from `checks` or add the corpus before enabling it.
@@ -289,9 +291,13 @@ unreachable candidate falls back to `origin/<default branch>` (`main` when the
 default-branch field is empty). That branch point determines what a new-branch
 push is judged against. The workflow passes the resulting merge base as
 `--diff-base` to every selected lint check. Code findings are line-level;
-document findings are file-level. Only `knowledge` and `design-md` use the
-diff to scope changed-line checks; `decisions` and `repo-skills` ignore it and
-always validate the resolved corpus. `verify-doctor` is not diff-scoped.
+document findings are file-level. `knowledge` and `design-md` scope
+changed-line checks by the diff; `decisions` and `repo-skills` use it to drop
+findings and markers for untouched files while retaining structural corpus
+rules. `verify-doctor` is not diff-scoped. The repository's own `ci.yml` passes
+`--diff-base` only to `design-md` and `knowledge`; its `decisions` and
+`repo-skills` jobs therefore run whole-corpus validation, while the reusable
+`lint.yml` passes the flag to both in non-strict mode.
 
 With `strict: true`, the workflow does not resolve a base and does not pass
 `--diff-base`. Each selected check judges its whole target or corpus, so

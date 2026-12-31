@@ -13,7 +13,7 @@
 
 **Route entry.** Iteration publishes layers per `mstar-iteration/references/pr-stack.md`; only the final layer needs Phase 3 `[x]` and the close commit. Activated standalone lifecycles record knowledge-capture disposition and finalize the branch.
 
-Direct Contract needs the implementer report, verifier packet, branch/target and finalized head; no run registration (`skills/pm/references/operating-contract.md` § Direct Contract). Hotfix drafts start no delivery and authorize no merge (`mstar-phase-gates/references/playbook-vs-hotfix.md` § Hotfix).
+Direct Contract needs the implementer report, verifier packet, branch/target and finalized head; no run registration (`skills/pm/references/operating-contract.md` § Direct Contract). Hotfix drafts start no delivery and authorize no merge (`mstar-phase-gates/references/playbook-vs-hotfix.md` § Hotfix 例外（full）).
 
 ## Stacked PRs (iteration only)
 

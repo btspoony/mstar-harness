@@ -123,7 +123,7 @@ export function objectAlternatives(
                 return [unknownObject(lookup.expression, merged, predicates)];
               }
               const nextSeen = new Set(seenObjects).add(branch.text);
-              const propagated = fromObject(lookup.expression, nextSeen).flatMap((alternative) => {
+              return fromObject(lookup.expression, nextSeen).flatMap((alternative) => {
                 const combined = mergeConditions(merged, alternative.conditions);
                 if (!combined) return [];
                 return [{
@@ -131,15 +131,6 @@ export function objectAlternatives(
                   conditions: combined,
                   independentPredicates: mergePredicates(predicates, alternative.independentPredicates),
                 }];
-              });
-              if (propagated.length === 0) return [];
-              const recoveryValues = propagated
-                .map((alternative) => alternative.fields.get("recovery"))
-                .filter((value): value is ts.Expression => value !== undefined);
-              return propagated.map((alternative) => {
-                const fields = new Map([...alternative.fields].filter(([name, value]) => name !== "next" || ts.isArrayLiteralExpression(value)));
-                if (!fields.has("recovery") && recoveryValues.length > 0) fields.set("recovery", recoveryValues[0]!);
-                return { ...alternative, fields };
               });
             });
           }
@@ -529,6 +520,13 @@ export const REFUSAL_SCAN_ROOTS = [
   "packages/opencode-v2/src",
 ] as const;
 
+/** Rule #341 structured-envelope proof owns the canonical refusal producers; host and MCP
+ * adapters rebuild runtime messages and are covered by the retired-CLI scan + behavioral tests. */
+export const STRUCTURED_REFUSAL_ROOTS = [
+  "packages/engine/src",
+  "packages/commands/src",
+] as const;
+
 /**
  * Retired CLI commands still advertised in any runtime string literal are
  * unreachable recovery instructions even when they sit outside a recognised
@@ -703,12 +701,6 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
   // see scripts/lint-refusal-quality.test.ts ("rejects a malformed empty-suffix concatenation arm"): the empty string is a real operand, so `("--run" + (f ? "" : " run-1"))` keeps the suffix-less arm.
   const RECOVERY_EMPTY: RecoveryText = { outcomes: new Set<RecoveryOutcome>(["empty"]), text: "", texts: [""] };
   const RECOVERY_NULLISH: RecoveryText = { outcomes: new Set<RecoveryOutcome>(["nullish"]), texts: [] };
-  const RECOVERY_PLACEHOLDER_TEXT = "<dynamic>";
-  const recoveryPlaceholder = (): RecoveryText => ({
-    outcomes: new Set<RecoveryOutcome>(["text"]),
-    text: RECOVERY_PLACEHOLDER_TEXT,
-    texts: [RECOVERY_PLACEHOLDER_TEXT],
-  });
   const unwrapRecoveryExpression = (node: ts.Expression): ts.Expression => {
     let current = node;
     while (ts.isParenthesizedExpression(current) || ts.isAsExpression(current)
@@ -717,123 +709,68 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     }
     return current;
   };
-  const isConstBindingIdentifier = (identifier: ts.Identifier): boolean => {
-    const binding = nearestBinding(identifier, identifier.text);
-    return binding?.kind === "variable" && (binding.declaration.parent.flags & ts.NodeFlags.Const) !== 0;
-  };
-  const templateSpanPlaceholder = (node: ts.Expression): string[] | undefined => {
-    const expression = unwrapRecoveryExpression(node);
-    if (ts.isIdentifier(expression)) {
-      if (DECLARED_SAFE_INTERPOLATIONS[expression.text] === true) return [expression.text];
-      if (isConstBindingIdentifier(expression)) return [RECOVERY_PLACEHOLDER_TEXT];
-      return undefined;
-    }
-    if (ts.isPropertyAccessExpression(expression)) {
-      const root = bindingRoot(expression);
-      if (root && nearestBinding(root, root.text) !== undefined) return [RECOVERY_PLACEHOLDER_TEXT];
-      return undefined;
-    }
-    if (ts.isCallExpression(expression)) {
-      if (ts.isPropertyAccessExpression(expression.expression) && expression.expression.name.text === "join") {
-        const receiver = unwrapRecoveryExpression(expression.expression.expression);
-        if (ts.isIdentifier(receiver) && isConstBindingIdentifier(receiver)) return [RECOVERY_PLACEHOLDER_TEXT];
-        if (ts.isPropertyAccessExpression(receiver)) {
-          const root = bindingRoot(receiver);
-          if (root && nearestBinding(root, root.text) !== undefined) return [RECOVERY_PLACEHOLDER_TEXT];
-        }
-        return undefined;
-      }
-      if (ts.isPropertyAccessExpression(expression.expression)
-        && ts.isIdentifier(expression.expression.expression)
-        && expression.expression.expression.text === "JSON"
-        && expression.expression.name.text === "stringify"
-        && expression.arguments.length === 1
-        && templateSpanPlaceholder(expression.arguments[0]!) !== undefined) {
-        return [RECOVERY_PLACEHOLDER_TEXT];
-      }
-      return undefined;
-    }
-    if (ts.isConditionalExpression(expression)) {
-      const isEmptyString = (arm: ts.Expression): boolean => {
-        const value = unwrapRecoveryExpression(arm);
-        return (ts.isStringLiteralLike(value) || ts.isNoSubstitutionTemplateLiteral(value)) && value.text === "";
-      };
-      const emptyIndex = [expression.whenTrue, expression.whenFalse].findIndex(isEmptyString);
-      if (emptyIndex < 0) return undefined;
-      const other = unwrapRecoveryExpression(emptyIndex === 0 ? expression.whenFalse : expression.whenTrue);
-      const safeOther = (ts.isStringLiteralLike(other) || ts.isNoSubstitutionTemplateLiteral(other))
-        || (ts.isTemplateExpression(other) && other.templateSpans.every((span) => {
-          const spanExpression = unwrapRecoveryExpression(span.expression);
-          return (ts.isIdentifier(spanExpression) && DECLARED_SAFE_INTERPOLATIONS[spanExpression.text] === true)
-            || templateSpanPlaceholder(spanExpression) !== undefined;
-        }));
-      return safeOther ? ["", RECOVERY_PLACEHOLDER_TEXT] : undefined;
-    }
-    return undefined;
-  };
   const joinRecoveryArray = (
     array: ts.ArrayLiteralExpression,
     context: RecoveryContext,
     filtered: boolean,
     separator: string,
   ): RecoveryText | undefined => {
-    const texts: string[] = [];
-    const add = (expression: ts.Expression): boolean => {
-      const value = recoveryTextOf(expression, { ...context, seen: new Set(context.seen) });
-      if (!value) return false;
-      if (value.outcomes.has("text")) {
-        texts.push(...value.texts);
-        return true;
-      }
-      if (filtered && (value.outcomes.has("empty") || value.outcomes.has("nullish"))) return true;
-      if (!filtered && value.outcomes.has("empty")) {
-        texts.push("");
-        return true;
-      }
-      return false;
-    };
-    const addArray = (literal: ts.ArrayLiteralExpression): boolean => {
-      for (const element of literal.elements) {
-        if (ts.isOmittedExpression(element)) return false;
-        if (ts.isSpreadElement(element)) {
-          const spread = unwrapRecoveryExpression(element.expression);
-          if (ts.isConditionalExpression(spread)) {
-            for (const arm of [spread.whenTrue, spread.whenFalse]) {
+    const elementAlternatives = (literal: ts.ArrayLiteralExpression): string[][] | undefined => {
+      const addArray = (target: ts.ArrayLiteralExpression): string[][] | undefined => {
+        let alternatives: string[][] = [[]];
+        for (const element of target.elements) {
+          if (ts.isOmittedExpression(element)) return undefined;
+          let additions: string[][];
+          if (ts.isSpreadElement(element)) {
+            const spread = unwrapRecoveryExpression(element.expression);
+            const arms = ts.isConditionalExpression(spread) ? [spread.whenTrue, spread.whenFalse] : [spread];
+            const collected: string[][] = [];
+            for (const arm of arms) {
               const branch = unwrapRecoveryExpression(arm);
-              if (!ts.isArrayLiteralExpression(branch) || !addArray(branch)) return false;
+              if (!ts.isArrayLiteralExpression(branch)) return undefined;
+              const branchAlternatives = addArray(branch);
+              if (!branchAlternatives) return undefined;
+              collected.push(...branchAlternatives);
+              if (collected.length > ALTERNATIVE_LIMIT) return undefined;
             }
-          } else if (ts.isArrayLiteralExpression(spread)) {
-            if (!addArray(spread)) return false;
-          } else return false;
-          continue;
+            additions = collected;
+          } else {
+            const value = recoveryTextOf(element, { ...context, seen: new Set(context.seen) });
+            if (!value) return undefined;
+            const values: string[] = [];
+            if (value.outcomes.has("text") || value.outcomes.has("blank")) values.push(...value.texts);
+            if (value.outcomes.has("empty") || value.outcomes.has("nullish")) values.push("");
+            if (values.length === 0) return undefined;
+            additions = values.map((item) => [item]);
+          }
+          const next: string[][] = [];
+          for (const base of alternatives) {
+            for (const addition of additions) {
+              if (next.length >= ALTERNATIVE_LIMIT) return undefined;
+              next.push([...base, ...addition]);
+            }
+          }
+          alternatives = next;
         }
-        if (!add(element)) return false;
-      }
-      return true;
+        return alternatives;
+      };
+      return addArray(literal);
     };
-    if (!addArray(array)) return undefined;
-    if (texts.length === 0) return undefined;
-    const joined = texts.join(separator);
-    return { outcomes: new Set<RecoveryOutcome>(["text"]), text: joined, texts: [joined] };
-  };
-  const isTypeofStringGuard = (condition: ts.Expression, value: ts.Expression): boolean => {
-    const op = unwrapRecoveryExpression(condition);
-    if (!ts.isBinaryExpression(op)) return false;
-    if (![ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken].includes(op.operatorToken.kind)) return false;
-    const stringLiteral = (expression: ts.Expression): boolean => {
-      const leaf = unwrapRecoveryExpression(expression);
-      return ts.isStringLiteralLike(leaf) && leaf.text === "string";
-    };
-    const guarded = ts.isTypeOfExpression(op.left) && stringLiteral(op.right)
-      ? op.left.expression
-      : ts.isTypeOfExpression(op.right) && stringLiteral(op.left)
-        ? op.right.expression
-        : undefined;
-    return guarded !== undefined && guarded.getText(sf) === unwrapRecoveryExpression(value).getText(sf);
-  };
-  const isNullishExpression = (expression: ts.Expression): boolean => {
-    const leaf = unwrapRecoveryExpression(expression);
-    return leaf.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(leaf) && leaf.text === "undefined");
+    const arrays = elementAlternatives(array);
+    if (!arrays) return undefined;
+    const joinedTexts: string[] = [];
+    const outcomes = new Set<RecoveryOutcome>();
+    for (const elements of arrays) {
+      const kept = filtered ? elements.filter((element) => element !== "") : elements;
+      const joined = kept.join(separator);
+      if (joined === "") outcomes.add("empty");
+      else if (joined.trim() === "") outcomes.add("blank");
+      else outcomes.add("text");
+      joinedTexts.push(joined);
+    }
+    if (outcomes.size === 0) return undefined;
+    const text = joinedTexts.find((joined) => joined !== "") ?? joinedTexts[0]!;
+    return { outcomes, text, texts: joinedTexts };
   };
   const hasOnlyText = (recovery: RecoveryText): boolean => recovery.outcomes.size === 1 && recovery.outcomes.has("text");
   const recoveryContext = (
@@ -947,7 +884,6 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
             values = actual.texts;
           }
         }
-        if (values === undefined) values = templateSpanPlaceholder(span.expression);
         if (values === undefined) return undefined;
         texts = texts.flatMap((prefix) => values.map((value) => `${prefix}${value}${span.literal.text}`));
         if (texts.length > ALTERNATIVE_LIMIT) return undefined;
@@ -957,9 +893,6 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     // Every arm of a conditional chain is analysed: the value can be any arm's outcome, and
     // an arm that cannot be proven fails the whole chain.
     if (ts.isConditionalExpression(node)) {
-      if (isNullishExpression(node.whenFalse) && isTypeofStringGuard(node.condition, node.whenTrue)) {
-        return recoveryTextOf(node.whenTrue, { ...context, seen: new Set(context.seen) }) ?? recoveryPlaceholder();
-      }
       const whenTrue = recoveryTextOf(node.whenTrue, { ...context, seen: new Set(context.seen) });
       const whenFalse = recoveryTextOf(node.whenFalse, { ...context, seen: new Set(context.seen) });
       if (!whenTrue || !whenFalse) return undefined;
@@ -1010,17 +943,6 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       const texts = left.texts.flatMap((head) => right.texts.map((tail) => head + tail));
       if (texts.length === 0 && text !== undefined) texts.push(text);
       return { outcomes, texts, ...(text !== undefined ? { text } : {}) };
-    }
-    if (ts.isPropertyAccessExpression(node)) {
-      const root = bindingRoot(node);
-      if (!root) return undefined;
-      const binding = nearestBinding(root, root.text);
-      if (binding?.kind !== "variable" || (binding.declaration.parent.flags & ts.NodeFlags.Const) === 0) return undefined;
-      const initializer = binding.declaration.initializer && unwrapRecoveryExpression(binding.declaration.initializer);
-      const returnsObject = initializer !== undefined && (ts.isCallExpression(initializer)
-        || (ts.isConditionalExpression(initializer) && (ts.isCallExpression(unwrapRecoveryExpression(initializer.whenTrue))
-          || ts.isCallExpression(unwrapRecoveryExpression(initializer.whenFalse)))));
-      return returnsObject ? recoveryPlaceholder() : undefined;
     }
     if (ts.isIdentifier(node)) {
       const scope = context.scope ?? scopeByNode.get(node);
@@ -2366,7 +2288,8 @@ function run(): number {
     for (const dir of REFUSAL_SCAN_ROOTS) for (const file of walkFiles(resolve(root, dir))) {
       const rel = relative(root, file).split("\\").join("/");
       const source = readFileSync(file, "utf8");
-      const found = scanSource(source, rel);
+      const structured = STRUCTURED_REFUSAL_ROOTS.some((rootDir) => rel.startsWith(`${rootDir}/`));
+      const found = structured ? scanSource(source, rel) : [];
       const retired = scanRetiredCliCommands(source, rel).filter(
         (candidate) =>
           !found.some((finding) => finding.line === candidate.line && finding.classification === "unreachable-recovery"),

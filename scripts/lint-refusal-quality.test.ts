@@ -1037,44 +1037,56 @@ describe("refusal quality scanner", () => {
   });
 });
 
-describe("structured refusal proof for cli adapter patterns", () => {
-  test("proves cloned envelope fields, guarded recovery and array-joined recovery", () => {
+describe("structured refusal proof soundness regressions", () => {
+  test("does not borrow recovery across const-spread branches", () => {
+    expectClasses(`
+      const refusal = { code: "x.blocked", message: "Blocked",
+        ...(flag ? { recovery: "Run mstar status snapshot" } : {}) };
+      refusalEnvelope({ ...refusal, status: "refused" });
+    `, ["missing-recovery"], ENGINE);
     expectClean(`
-      function outcomeRefusal(details: { recovery?: string }) {
-        const recovery = typeof details.recovery === "string" ? details.recovery : undefined;
-        const refusal = {
-          command: "x",
-          code: "x.blocked",
-          message: "Blocked",
-          ...(recovery === undefined ? {} : { recovery }),
-        };
-        return refusalEnvelope({ ...refusal, status: "refused", exitCode: 1 });
-      }
-      function inputRefusal(definition: { id: string }, names: string, flag: boolean) {
-        const selectorNames = names;
-        const dropped = "payload";
-        const recovery = [
-          ...(flag ? [] : ["Run mstar status snapshot"]),
-          \`drop \${selectorNames} to run \${definition.id}\`,
-          flag ? "" : \`drop \${dropped}\${flag ? "" : \` (\${dropped})\`}\`,
-        ].filter(Boolean).join("; ");
-        return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery });
-      }
-      function hiddenActionRefusal(definition: { id: string }) {
-        return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-          recovery: \`Reconnect with mstar mcp --profile full to call \${definition.id}.\` });
-      }
-      hiddenActionRefusal({ id: "x" });
-    `, "packages/cli/src/fixture.ts");
+      const refusal = { code: "x.blocked", message: "Blocked", recovery: "Run mstar status snapshot" };
+      refusalEnvelope({ ...refusal, status: "refused" });
+    `, ENGINE);
   });
 
-  test("keeps failing empty array-joined recovery and opaque const spreads", () => {
+  test("builds and checks each conditional array-spread join separately", () => {
     expectClasses(`
       refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
-        recovery: [""].filter(Boolean).join("; ") });
-      const refusal = { command: "x", message: "Blocked", ...(flag ? {} : { recovery: dynamic() }) };
-      refusalEnvelope({ ...refusal, status: "refused", code: "x.blocked" });
-    `, ["missing-recovery", "missing-recovery"], "packages/cli/src/fixture.ts");
+        recovery: [...(flag ? ["Run mstar status snapshot"] : [])].filter(Boolean).join("; ") });
+    `, ["missing-recovery"], ENGINE);
+    expectClean(`
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: [...(flag ? ["Run mstar status snapshot"] : ["Run mstar run status --run r1"])].filter(Boolean).join("; ") });
+    `, ENGINE);
+    expectClasses(`
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: [...(flag ? ["Run mstar run status --bogus"] : ["Run mstar status snapshot"])].filter(Boolean).join("; ") });
+    `, ["unreachable-recovery"], ENGINE);
+  });
+
+  test("preserves next fields in const spreads", () => {
+    expectClasses(`
+      const refusal = { code: "x.blocked", message: "Blocked", recovery: "Run mstar status snapshot", next: continuation() };
+      refusalEnvelope({ ...refusal, status: "refused" });
+    `, ["unreachable-recovery"], ENGINE);
+    expectClasses(`
+      const RETRY = [["mstar", "status", "snapshot"]];
+      const refusal = { code: "x.blocked", message: "Blocked", recovery: "Run mstar status snapshot", next: RETRY };
+      refusalEnvelope({ ...refusal, status: "refused" });
+    `, ["unreachable-recovery"], ENGINE);
+  });
+
+  test("keeps call-result properties and typeof nullish branches unproven", () => {
+    expectClasses(`
+      function facts() { return { recovery: "" }; }
+      const result = facts();
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery: result.recovery });
+      function nullable(details: { recovery?: string }) {
+        const recovery = typeof details.recovery === "string" ? details.recovery : undefined;
+        refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery });
+      }
+    `, ["missing-recovery", "missing-recovery"], ENGINE);
   });
 });
 

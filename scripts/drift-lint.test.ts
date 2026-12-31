@@ -3348,6 +3348,7 @@ describe("Guard 23 retired CLI/store instructions", () => {
     ["comma which is not synced", "Write directly to `store.db`, which is not synced.\n"],
     ["Chinese comma retention bypass", "运行 `mstar store init`，若不再使用旧目录。\n"],
     ["bare no before store.db", "When no `store.db` exists, create one.\n"],
+    ["preceding live command cannot supply negation", "mstar-harness store upgrade — not `mstar store init`.\n"],
     ["retired workflow family", "Run `mstar workflow lifecycle`.\n"],
     ["retired session family", "Run `mstar session run`.\n"],
     ["retired persist family", "Run `mstar persist get`.\n"],
@@ -3688,6 +3689,32 @@ describe("Guard 1 CLI grammar — shared extractCliGrammar()", () => {
     expect(retired.failures).toEqual([
       'skills/sample/SKILL.md:1 citation references unknown or retired CLI command "mstar plan prepare"',
     ]);
+  });
+
+  test("checks shell-fence commands behind shell control prefixes", () => {
+    const result = check([
+      "```bash",
+      "if command -v mstar >/dev/null 2>&1; then mstar issue add --bogus; fi",
+      "```",
+    ].join("\n"));
+    expect(result.failures).toEqual([
+      'skills/sample/SKILL.md:2 citation references unsupported option --bogus for "mstar issue add"',
+    ]);
+  });
+
+  test("matches compound family prefixes with trailing arguments without accepting retired one-token families", () => {
+    const compound: CliGrammar = {
+      verbs: new Set(["run archive continue"]),
+      flagsByVerb: new Map([["run archive continue", new Set(["--help"])]]),
+    };
+    expect(checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text: "Run `mstar run archive r1`." }], { grammar: compound, binNames })).toMatchObject({ failures: [] });
+    const storeGrammar: CliGrammar = {
+      verbs: new Set(["store upgrade"]),
+      flagsByVerb: new Map([["store upgrade", new Set(["--help"])]]),
+    };
+    expect(checkCliGrammarCitations([{ rel: "skills/sample/SKILL.md", text: "Run `mstar store init`." }], { grammar: storeGrammar, binNames })).toMatchObject({
+      failures: ['skills/sample/SKILL.md:1 citation references unknown or retired CLI command "mstar store init"'],
+    });
   });
 
   test("reads all Guard 1 corpus roots including hooks JSON and codex TOML", () => {

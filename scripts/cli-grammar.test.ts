@@ -32,6 +32,11 @@ describe("argvFailure", () => {
 });
 
 describe("RETIRED_CLI_COMMAND", () => {
+  test("is anchored at a CLI token boundary and ignores hyphenated non-command prefixes", () => {
+    const text = "my-mstar store init; mstar-harness store upgrade; mstar-harness store init";
+    expect([...text.matchAll(RETIRED_CLI_COMMAND)].map((match) => match[0])).toEqual(["mstar-harness store init"]);
+  });
+
   test("covers retired families and subcommands without matching the live store upgrade", () => {
     const text = [
       "mstar plan prepare",

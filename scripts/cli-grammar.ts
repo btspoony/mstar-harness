@@ -4,7 +4,7 @@ import { getCommandSchemas } from "../packages/commands/src/families/schema";
 
 /** Retired CLI families and subcommands that no longer exist in the live grammar. */
 export const RETIRED_CLI_COMMAND =
-  /\bmstar(?:-harness)?\s+(?:status\s+validate|store\s+init|plan\s+(?:run|prepare|status|done|show|complete|bind)|workflow\b|session\b|persist\b|sdd\b|iteration\b)/g;
+  /(?<![\w-])mstar(?:-harness)?\s+(?:status\s+validate|store\s+init|plan\s+(?:run|prepare|status|done|show|complete|bind)|workflow\b|session\b|persist\b|sdd\b|iteration\b)/g;
 
 export interface CliGrammar {
   verbs: Set<string>;

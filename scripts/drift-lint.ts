@@ -1394,7 +1394,10 @@ function matchCliGrammarPath(path: readonly string[], grammar: CliGrammar): CliG
     const candidate = base.join(" ");
     if (grammar.verbs.has(candidate)) return { verbs: [candidate], consumed: end };
     const family = prefixVerbs(candidate);
-    if (family.length > 0 && end === path.length) return { verbs: family, consumed: end };
+    // see scripts/drift-lint.ts (Guard 1) — a compound family prefix may carry trailing positional argument tokens; a
+    // one-token family must consume the whole path so a retired child verb is not
+    // accepted as an argument (e.g. `store init`).
+    if (family.length > 0 && (end === path.length || end >= 2)) return { verbs: family, consumed: end };
   }
   return undefined;
 }
@@ -1415,7 +1418,7 @@ function cliGrammarSpans(rel: string, text: string): Array<{ text: string; line:
     }
     if (inShellFence) {
       const command = trimmed.replace(/^\$\s+/, "");
-      if (/^(?:mstar|mstar-harness)\s/.test(command)) spans.push({ text: command, line: index + 1 });
+      if (/(?:^|[;&|()\s])(?:mstar|mstar-harness)\s/.test(command)) spans.push({ text: command, line: index + 1 });
     }
   }
   if (rel.endsWith(".json")) {
@@ -4096,7 +4099,10 @@ export function checkRetiredCliStoreInstructions(corpus: {
         })),
       ].sort((a, b) => a.index - b.index);
       for (const { kind, hit, index } of hits) {
-        const localPrefix = line.slice(0, index).split(/[;|,，。]|\.\s/).pop() ?? "";
+        const clausePrefix = line.slice(0, index).split(/[;|,，。]|\.\s/).pop() ?? "";
+        // see scripts/drift-lint.ts (Guard 23) — a preceding live command token in the same clause must not contribute a
+        // negation word that exempts the retired hit.
+        const localPrefix = /(?<![\w-])mstar(?:-harness)?\b/.test(clausePrefix) ? "" : clausePrefix;
         const suffix = line.slice(index + hit.length);
         const exempt =
           RETIRED_CLI_STORE_PREFIX_NEGATION.some((pattern) => pattern.test(localPrefix)) ||
