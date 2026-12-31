@@ -3,7 +3,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, statSyn
 import path from "node:path";
 import { homedir } from "node:os";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
-import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveDecisionsDir, resolveKnowledgeDir, resolveSpecsDir, resolveRunsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir, resolvePlanDir } from "@mstar-harness/engine/kernel";
+import { storeRootDir, trackedDirCandidates, resolveAdrDir, resolveDecisionsDir, resolveKnowledgeDir, resolveSpecsDir, resolveRunsDir, ArchitectureConfigError, DocumentFrontmatterError, extractFrontmatterAndBody, loadMstarc, parseSimpleFrontmatter, parseDocumentFrontmatter, TestingConfigError, validateIntegrationMergeLease, isReadOnlyAssignmentRole, resolveDispatchCaller, readMainWorktree, resolveHarnessDir, validateDocumentFrontmatter, resolveProcessHarnessDir, resolvePlanDir, readPackageScripts } from "@mstar-harness/engine/kernel";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
 import type { GateResult } from "@mstar-harness/engine/kernel";
 import { analyzeTestHygiene, assertKnowledgeDocumentCompleteness, assertLightDarkParity, assertSddTddTriple, ADR_BUCKETS, ADR_CLASSES, checkArchBoundaries, checkDesignContrast, checkFixtureSync, checkKnowledgeStaleness, checkLockedPathsDiff, checkLockedPathsDiffManifest, checkLockedPathsDiffWithBase, checkSingleSource, classifySkillLint, collectDesignConsumerFiles, collectDesignGlobFiles, completenessLevel, DECISIONS_CORE_FILES, findSimplifyMarkers, findTemporaryMarkers, findCommentedCode, findCommentPointers, findUnclassifiedComments, findUntrackedTodos, isTestFilePath, isTestSourcePath, knownTokensByTheme, lintDecisionsCorpus, lintRepoSkills, LOCKED_PATHS_FILE, normalizeRepoPath, parseDesignFixture, parseDesignFrontmatter, scanDanglingCssVars, sourceDialect, findEphemeralCitations, findProvenanceCitations, CODE_FILE_EXTENSIONS, lintAdrDoc, lintAdrTree, lintIterationCompass, lintFiveQuestion, lintFrontmatter, lintLoadOrder, lintShippedTaskPacks, registeredPackSkills, lintSpecsDoc, lintSpecsTree, planEvidenceBaselines, planQualityBar, scopeGuard, stripFrontmatter, validateDesignTokenFrontmatter, validateCapabilityAsset, validateCapabilityDeclarations, validateRoleMapping, validateSchemaFields, checkMarkdownLinks, checkParagraphAnchoring, readTrackedMarkdown } from "@mstar-harness/engine/lint";
@@ -993,7 +993,7 @@ function lintOne(file: string, cwd: string, pointerCache: Map<string, boolean>, 
   const violations: Violation[] = [];
   const markers: string[] = [];
   switch (resolved) {
-    case "plan": violations.push(...planQualityBar(text).violations); break;
+    case "plan": violations.push(...planQualityBar(text, { packageScripts: readPackageScripts(cwd) }).violations); break;
     case "skill":
       // why: under `generic` only the frontmatter PRESENCE rule holds; the name
       // and description contracts are this harness's skill-authoring rules.
@@ -1304,9 +1304,6 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (input.entry === true && (input.plan !== undefined || input.planId !== undefined)) {
             throw new SddScriptError("usage: worktree verify --entry --run <id> accepts no plan selector; plan selection belongs to the L1 mode", 2);
           }
-          if (input.entry === true && input.mainBranch !== undefined) {
-            throw new SddScriptError("usage: worktree verify --entry --run <id> accepts no --main-branch; the override belongs to the L1 mode", 2);
-          }
           if (input.l2 !== true && input.tracks !== undefined) {
             throw new SddScriptError("usage: worktree verify --tracks <json> is only valid with --l2; the entry, control-clean, delivery-check and default L1 modes refuse it", 2);
           }
@@ -1414,18 +1411,34 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           if (runLedger.tracks.length === 0) {
             return refusal(id, "worktree.entry.track-missing", `run "" has no tracks to verify`, { runId: entryRunId }, "Record the track scope in the ledger, then rerun `mstar worktree verify --run=<run> --entry`.");
           }
-          const planId = runLedger.plan ?? runLedger.tracks[0]?.id ?? entryRunId;
-          const planFile = planFileFor(planId);
-          if (!existsSync(planFile)) {
-            return refusal(id, "worktree.entry.plan-not-found", `plan "" not found at `, { runId: entryRunId, planId }, "Correct the plan id in the ledger, then rerun `mstar worktree verify --run=<run> --entry`.");
+          let expectedMainBranch = input.mainBranch;
+          if (expectedMainBranch === undefined) {
+            const planIds = [
+              ...new Set(
+                [runLedger.plan, ...runLedger.tracks.map((track) => track.id)].filter(
+                  (candidate): candidate is string => typeof candidate === "string" && candidate.trim() !== "",
+                ),
+              ),
+            ];
+            const declarations: { planId: string; branch: string }[] = [];
+            for (const planId of planIds) {
+              const planFile = planFileFor(planId);
+              if (!existsSync(planFile)) continue;
+              let headers: Map<string, string>;
+              try {
+                headers = planDeclaredHeaders(planFile);
+              } catch (error) {
+                return refusal(id, "worktree.main.declaration-malformed", `plan "${planId}" header ${planFile} has a malformed main_worktree_branch declaration: ${error instanceof Error ? error.message : String(error)}`, { runId: entryRunId, planId }, RECORDED_MAIN_BRANCH_RECOVERY);
+              }
+              const branch = (headers.get("main worktree branch") ?? "").trim();
+              if (branch !== "") declarations.push({ planId, branch });
+            }
+            const declaredBranches = [...new Set(declarations.map((entry) => entry.branch))];
+            if (declaredBranches.length > 1) {
+              return refusal(id, "worktree.main.declaration-conflicting", `registered plan headers declare conflicting main_worktree_branch values: ${declarations.map((entry) => `${entry.planId}=${entry.branch}`).join(", ")}`, { runId: entryRunId, declarations }, RECORDED_MAIN_BRANCH_RECOVERY);
+            }
+            expectedMainBranch = declaredBranches[0] ?? runLedger.target;
           }
-          let headers: Map<string, string> | undefined;
-          try {
-            headers = planDeclaredHeaders(planFile);
-          } catch (error) {
-            return refusal(id, "worktree.main.declaration-malformed", `plan "${planId}" header ${planFile} has a malformed main_worktree_branch declaration: ${error instanceof Error ? error.message : String(error)}`, { runId: entryRunId, planId }, RECORDED_MAIN_BRANCH_RECOVERY);
-          }
-          const expectedMainBranch = headers?.get("main_worktree_branch") ?? "";
           const trackBranch = runLedger.tracks[0]?.branch;
           const gate = workflowEntryPreDispatchCheck({
             workflowType: "plan",
@@ -2448,7 +2461,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           });
         const needsCode = targets.some((file) => (forced ?? lintType(file)) === "code");
         const needsKnowledgeRoot = forced === "knowledge";
-        const repoRoot = changed?.root ?? (needsCode ? await gitTop(context) : undefined) ?? (needsKnowledgeRoot ? probeCheckoutRoot(abs) : undefined) ?? context.cwd;
+        const repoRoot = changed?.root ?? (needsCode ? await gitTop(context) : undefined) ?? (needsKnowledgeRoot ? probeCheckoutRoot(abs) : undefined) ?? (forced === "plan" ? probeCheckoutRoot(isDir ? abs : path.dirname(abs)) ?? probeCheckoutRoot(context.cwd) ?? undefined : undefined) ?? context.cwd;
         const pointerCache = new Map<string, boolean>();
         const results = targets.map((file) => {
           const fileType = forced ?? lintType(file);

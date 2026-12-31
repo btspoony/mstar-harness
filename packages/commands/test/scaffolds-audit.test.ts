@@ -171,8 +171,6 @@ describe("object-first scaffolds and audit actions", () => {
       expect(combined).toMatchObject({ command: "worktree.verify", status: "usage" });
       const entryPlan = await run("worktree.verify", { entry: true, run: "wf", plan: "p" }, context);
       expect(entryPlan).toMatchObject({ command: "worktree.verify", status: "usage" });
-      const entryMain = await run("worktree.verify", { entry: true, run: "wf", mainBranch: "main" }, context);
-      expect(entryMain).toMatchObject({ command: "worktree.verify", status: "usage" });
       const l2Extra = await run("worktree.verify", { l2: true, run: "wf", tracks }, context);
       expect(l2Extra).toMatchObject({ command: "worktree.verify", status: "usage" });
       const tracksWithoutL2 = await run("worktree.verify", { tracks }, context);

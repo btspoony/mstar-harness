@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
-import { gitRead, planQualityBar } from "@mstar-harness/engine/kernel";
+import { dirname, join, relative } from "node:path";
+import { gitRead, planQualityBar, readPackageScripts } from "@mstar-harness/engine/kernel";
 import {
   RUN_MODES,
   RUN_OUTCOMES,
@@ -9,6 +9,7 @@ import {
   archiveRun,
   initRun,
   landRunTrack,
+  probeCheckoutRoot,
   runStatus,
   upsertRunTrack,
   type RunMode,
@@ -279,7 +280,8 @@ async function executeRun(id: string, input: RunInput, context: InvocationContex
       const planId = parsed.plan ?? "";
       const planFile = planId !== "" && !/[\\/]/.test(planId) ? join(harnessDir, "plans", `${planId}.md`) : null;
       if (planFile !== null && existsSync(planFile)) {
-        const quality = planQualityBar(readFileSync(planFile, "utf8"));
+        const repoRoot = probeCheckoutRoot(context.cwd) ?? dirname(harnessDir);
+        const quality = planQualityBar(readFileSync(planFile, "utf8"), { packageScripts: readPackageScripts(repoRoot) });
         if (!quality.ok) {
           return ok(id, {
             ...ledger,

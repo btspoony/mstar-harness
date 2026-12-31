@@ -161,6 +161,7 @@ type EffectState = "acknowledged" | "declined" | "unacknowledged" | "unreadable"
 
 const DECLINE_KEYS = ["at", "code", "details", "message"];
 const EFFECT_KEYS = ["acknowledgedAt", "receipt"];
+const LEGACY_RETIRED_EFFECT_KEYS = ["acknowledgedAt", "legacyRetiredAt", "receipt"];
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -196,8 +197,9 @@ function effectStateOf(row: Record<string, unknown>): EffectState {
   }
   if (!isPlainRecord(parsed)) return "unreadable";
   if (hasExactKeys(parsed, ["declined"])) return isOwnedDecline(row, parsed.declined) ? "declined" : "unreadable";
-  if (!hasExactKeys(parsed, EFFECT_KEYS)) return "unreadable";
+  if (!hasExactKeys(parsed, EFFECT_KEYS) && !hasExactKeys(parsed, LEGACY_RETIRED_EFFECT_KEYS)) return "unreadable";
   if (!isPlainRecord(parsed.receipt)) return "unreadable";
+  if ("legacyRetiredAt" in parsed && typeof parsed.legacyRetiredAt !== "string") return "unreadable";
   return typeof parsed.acknowledgedAt === "string" ? "acknowledged" : "unacknowledged";
 }
 
@@ -226,8 +228,10 @@ function assertLaneQuiescent(operations: readonly LaneOperation[], where: string
   if (outstanding.length > 0) {
     throw incompletePair(
       `The collaboration authority ${where} holds ${outstanding.length} composite effect(s) that are not settled ` +
-        `(${outstanding.map((row) => `${row.operationId}: ${row.state}`).join(", ")}). Replay each owning verb so its ` +
-        `acknowledgement lands (or its refusal is recorded), then take the backup against a quiescent authority.`,
+        `(${outstanding.map((row) => `${row.operationId}: ${row.state}`).join(", ")}). For legacy pre-7.0 composite rows, ` +
+        `run \`mstar store upgrade --operator <name>\` to retire them losslessly before re-running ` +
+        `\`mstar store backup --out <abs-manifest>\`; otherwise replay each owning verb so its acknowledgement lands ` +
+        `(or its refusal is recorded), then take the backup against a quiescent authority.`,
     );
   }
 }
