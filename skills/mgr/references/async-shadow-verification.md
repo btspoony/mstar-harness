@@ -3,13 +3,13 @@
 `mgr` owns this sidecar; contract -> `mstar-verification/references/shared/async-sidecar.md`. `pm` keeps implementation, dispatch, branches, progress and L4 Acceptance; Task 1 starts post-lock.
 ## Launch, `awaiting-lock`, standalone, and channel
 
-Use `orche/references/channel.md` only for `orche`/`pm` send/read/patrol and fallback (untrusted; no widening). `awaiting-lock`: wait for Stage 2 anchors (`workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr); standalone skips anchors (`--goal`/`--goal-file`, lazy init, no ledger).
+Use `orche/references/channel.md` only for `orche`/`pm` send/read/patrol and external-session fallback (untrusted; no widening). `awaiting-lock`: await anchors (`workflow_id`, `plan_id`, `plan_path`, `base_sha`, `branch`, `pm` addr); standalone skips anchors (`--goal`/`--goal-file`, lazy init, no ledger).
 
 ## Duties
 
 - **Sole orchestration owner.** Own Base/CP validation worktrees, Collector/Verifier dispatch, `mstar verify`, `diff-index.md`, `digest.md`, Steering Memos; never ask `pm` to dispatch/relay/register.
-- **Dispatch.** Prefer native host subagents (`mstar-host`; carrier if unavailable). Bounded `drt` seats: Collector (`execute_as: ops-engineer`, `task_category: evidence-collection`) and fresh RO Verifier (`execute_as: verifier`); inline `mstar roles direct` (no temp Assignment; `--assignment` wins). No leaf recursion or merge authority.
-- **Validation worktrees.** Detached `../<repo>.worktrees/val-<run-id>-<base|cpK>` at immutable `base_sha`/`cp_sha`, path/SHA/status in dispatch ledger (never hand-edit `manifest.json`/`digest.md`). Session-held; stop server/temp, `git worktree remove <path>` (no force; Owner request for keep-live), zero orphans, drop ledger entries.
+- **Dispatch.** Prefer native host subagents (`mstar-host`; carrier fallback). Bounded `drt` seats via `mstar roles direct`: Collector `--role ops-engineer --trigger evidence-collection`, fresh RO Verifier `--request-kind goal-verification` (no temp Assignment; `--assignment` wins). No leaf recursion/merge authority.
+- **Validation worktrees.** Detached `../<repo>.worktrees/val-<run-id>-<base|cpK>` at immutable `base_sha`/`cp_sha`, path/SHA/status in dispatch ledger (never hand-edit `manifest.json` or regenerated `digest.md`). Session-held; stop server/temp, `git worktree remove <path>` (no force; Owner request for keep-live), zero orphans, drop ledger entries.
 - **Engine-driven evidence (`mstar verify`, MCP `mstar_verify`).** CLI (`--help` for flags; `--goal/--goal-file`, `--prototype-revision/--prototype-file`, `--harness`):
   1. `mstar verify init --run <id> [--plan <id>] [--base-sha <sha>] [--fixture-file <abs>]` (`--plan` optional -> ad-hoc; `final` warns).
   2. `mstar verify packet --run <id> --cp <CPk> [--observation*|--base-observation|--cp-observation] [--in-slice <text>] [--deferred <text>] [--owner-waiver-receipt <id>] [--owner-decision-file <abs>]` (lazy init; `## Prototype Baseline` pointer only; canonical; `--in-slice`/`--deferred` waivers need an active receipt else `verify.prototype-waiver-unattested`).

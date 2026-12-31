@@ -27,7 +27,7 @@ Pass `--run <id>` to address a run ledger, `--id <id>` to address an issue, and 
 | Inspect, bind, adopt, restore or withdraw collaboration authority / remote binding | `mstar store collaboration` (`show` is read-only; others write under authorization) |
 | Run verification cycle (`--run <id>` or ledger-free `--run <slug>`) | `init`→`packet`→`record` (`--packet <abs>` for `on-track`); coordinator `resolve-memo` (`--owner-waiver-receipt`/`--owner-decision-file`, `--recovery-attempt`); read `status` |
 | Lock/unlock tests, verify pack/id, journey | `mstar verify lock-tests`/`unlock-tests` (coordinator)/`bootstrap`/`doctor`/`journey`; visual gates `verify.visual-captures-missing`/`design-metrics-failed`/`fixture-not-tracked` |
-| Serve Owner workbench; read bundles/decisions; record decision | `mstar view serve`, `view list` (multi-plan `evidence:<run>/<plan>`), `view decisions`, `view decide` (leaf `view.leaf-seat-forbidden`; steering sync) |
+| Serve Owner workbench; read bundles/decisions; record decision | `mstar view serve`, `view list` (multi-plan `evidence:<run>/<plan>`), `mstar view decisions`, `view decide` (leaf `view.leaf-seat-forbidden`; steering sync) |
 | Validate an Assignment before dispatch | `mstar roles dispatch` |
 | Resolve a direct role closure inline or from an Assignment file | `mstar roles direct` |
 | Verify run-entry, L1 per-plan or L2 parallel worktree topology | `mstar worktree verify` (`--entry` with `--run`, default L1 with plan + `--run`, or `--l2 --tracks`) |

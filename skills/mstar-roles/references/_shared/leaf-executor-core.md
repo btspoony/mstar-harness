@@ -38,7 +38,7 @@ For repo/process edits, supply the PM with actual edit time, editor seat, observ
 
 ## Git NEVER (repo writes)
 
-When writing tracked files. Where mounted, `hooks/git-guard.mjs` blocks default-branch commits, bare force pushes, irreversible destructive git, PR merges, and direct publishes; shared `evaluateHostWriteGate` (OMP/OpenCode/DSH/hooks) guards retired coordination docs, tamper-lock paths, and `write.verification-state-protected` (direct run-ledger/manifest/memo writes).
+When writing tracked files. Where mounted, `hooks/git-guard.mjs` blocks default-branch commits, bare force pushes, irreversible destructive git, PR merges, and direct publishes; shared `evaluateHostWriteGate` across host write gates guards retired coordination docs, tamper-lock paths, and `write.verification-state-protected` (direct run-ledger/manifest/memo writes).
 
 - **Per-task commits**: commit each task ID on the authorized `Working branch` so review and revert stay scoped; batch into one closing commit only when PM explicitly allows it.
 - **Checkout verification**: when `Worktree path` is assigned, `cd` into it and confirm `git rev-parse --show-toplevel` matches before the first write or commit — avoid falling back to the repo root, delivery checkout, or primary checkout (`Write domain: control` names the control root itself). Report **`Worktree path used`** (absolute).

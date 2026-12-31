@@ -16,7 +16,7 @@ On invoke-based hosts, emit matching invokes (`mstar-host` § 1); Markdown alone
 
 ## PM-Specific NEVER Rules
 
-On any hit, repair state or mark `Blocked`. Guards: `hooks/git-guard.mjs` (default-branch/force/destructive/PR merge/publish) and shared `evaluateHostWriteGate` across OMP/OpenCode/DSH/hooks (retired paths, tamper locks, `write.verification-state-protected`).
+On any hit, repair state or mark `Blocked`. Guards: `hooks/git-guard.mjs` (default-branch/force/destructive/PR merge/publish) and shared `evaluateHostWriteGate` across host write gates (retired paths, tamper locks, `write.verification-state-protected`).
 
 - **Dispatch:** matching invokes every turn (no paste-only); batch `N >= 2` ready invokes; specialist edits stay outside `skills/pm/SKILL.md` § PM Execution Boundary.
 - **Findings/scope:** capture findings with `mstar issue add --run <id>` when a run is active, otherwise unscoped `mstar issue add`; use canonical `severity`; `zero-residual` fixes/re-reviews all severities; open issues need blocker-defer + follow-up; Prepare substantive work (`quick`: trivial only); track deferred/split scope before GO/`Done`.
