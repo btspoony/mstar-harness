@@ -37,9 +37,9 @@ This doc records the fix decision (migrate + contract test + boot-manifest verif
 
 ## Solution
 
-1. **Manifest migration** (plan `<plan-id>` T1, commit `0fcb4803`): remove the top-level `dshClient` key; add nested `"dsh": { "bundle": { "patch": … }, "client": { "inject": […原样…], "platform": "web" } }`. `dsh.bundle.patch` (cordis patch path) and exports["./client"] (→ dist/client.js) stay untouched.
+1. **Manifest migration** (commit `0fcb4803`): remove the top-level `dshClient` key; add nested `"dsh": { "bundle": { "patch": … }, "client": { "inject": […原样…], "platform": "web" } }`. `dsh.bundle.patch` (cordis patch path) and exports["./client"] (→ dist/client.js) stay untouched.
 2. **Contract regression test** (`packages/dsh/tests/manifest-contract.spec.ts`, 6 cases / 12 expect()): `dsh.client.platform === 'web'`; `inject` is an exact string array and every row is a declared peerDependency; the legacy top-level `dshClient` key is REMOVED; `dsh.bundle.patch` unchanged; exports["./client"] resolves to an existing build artifact. Any future upstream rename or manifest regression → this test fails first, before runtime symptoms.
-3. **Doc sync** (T3): `packages/dsh/README.md` / `packages/dsh/README.zh.md` / `packages/dsh/bundle/README.md` + `skills/mstar-host/references/hosts/dsh.md` (source + mirrored copy via `bundle-assets`, byte-identical) `dshClient` wording → `dsh.client`, including the discovery-mechanism description; changelog fragment (.changes/unreleased/dsh-upstream-client-manifest.md).
+3. **Doc sync**: `packages/dsh/README.md` / `packages/dsh/README.zh.md` / `packages/dsh/bundle/README.md` + `skills/mstar-host/references/hosts/dsh.md` (source + mirrored copy via `bundle-assets`, byte-identical) `dshClient` wording → `dsh.client`, including the discovery-mechanism description; changelog fragment (.changes/unreleased/dsh-upstream-client-manifest.md).
 
 ## What Didn't Work / Investigation path
 

@@ -15,7 +15,7 @@ tags:
 
 # Execution receipts: retention anchors, per-verb replay expiry, and the epoch fallacy
 
-**Kind**: Knowledge (design semantics) · **Status**: current — the anchors and the slim envelope are the active-only execution store's contract · **Feeds**: anyone changing receipt retention, payload shape or replay anchors
+**Kind**: Knowledge (design semantics) · **Status**: historical — the execution store (store.db and its deleted modules execution-store.ts, packages/engine/src/kernel/store-db.ts and execution-discard.ts) was retired in v7.0 (commit `84179561a`); the retention, slim-envelope and replay-anchor principles below are reusable design lessons, not a description of a live execution store · **Feeds**: anyone designing receipt retention, payload shape or replay anchors
 
 ## Context
 

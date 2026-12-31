@@ -13,9 +13,9 @@ tags:
   - path-resolution
   - workspace-marker
 related_components:
-  - packages/commands/src/host-health/paths.ts (resolveCliPath, declaresWorkspaces)
-  - packages/cli/src/utils.ts (re-export)
-  - package.json (cli:dev wrapper)
+  - packages/commands/src/host-health/paths.ts
+  - packages/cli/src/utils.ts
+  - package.json
 applies_when:
   - Resolving user-supplied relative paths in repo tooling that runs under bun (bun run, bun run --cwd)
   - Designing env-var precedence chains (MSTAR_CLI_PROJECT_ROOT / INIT_CWD / PWD) in any CLI

@@ -17,8 +17,7 @@ tags:
   - operator-intent
   - panel-writes
 related_components:
-  - packages/engine milestone CAS writes
-  - dsh once-reader
+  - packages/engine/src/domains/issue/milestone-store.ts
 ---
 
 # A form draft is the operator's intent, not a copy of the record

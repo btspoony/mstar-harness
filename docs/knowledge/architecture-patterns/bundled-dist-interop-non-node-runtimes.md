@@ -37,7 +37,7 @@ plus `__commonJS(…)` wrappers whose bodies called `__require("tty")` / `__requ
 Two independent causes, either one sufficient:
 
 1. **Any CommonJS package left in the bundle.** The engine's only CJS node was `debug@4.4.3`, reached transitively (`mdast-util-from-markdown` / `micromark-extension-gfm` → `micromark@4.0.2` → `debug`), arriving through micromark's `development` export condition. `--external debug` and `NODE_ENV=production` remove the wrappers but **still emit the preamble**; bun 1.4.0 ignores `--conditions`.
-2. **A literal `import("node:sqlite")` in our own ESM source.** Bundling a literal dynamic import of a `node:` builtin emits the same banner. Four acquisition sites (store-db.ts, store-activation.ts, execution-recovery.ts ×2) were affected; ablation showed each conversion was load-bearing.
+2. **A literal `import("node:sqlite")` in our own ESM source.** Bundling a literal dynamic import of a `node:` builtin emits the same banner. Four acquisition sites in the pre-v7 store modules — now-deleted historical files store-db.ts, store-activation.ts and execution-recovery.ts (two call sites in the last) — were affected; ablation showed each conversion was load-bearing.
 
 ## Decision (pattern)
 

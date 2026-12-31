@@ -25,6 +25,8 @@ tags:
 
 ## Problem
 
+> Historical layout note (reviewed 2026-12-31): the v3 workflow snapshot and project residuals document shapes and default `.mstar` root layout below belong to the retired v3 layout; the live `harnessDocKindOfTarget` and `caseFoldedDocKind` helpers are in `packages/engine/src/domains/run/gates.ts` and `packages/engine/src/domains/run/host-gate-paths.ts` (run snapshot shapes), and `evaluateHostWriteGate` is in `packages/engine/src/domains/run/host-write-gate.ts`. The root-misclassification and fail-open lessons remain the reusable part.
+
 The v3 write-gate classifies a target path as one of the three coordination documents — root status.json, workflows/{id}/snapshot.json, projects/{id}/residuals.json — and validates it with the matching engine validator; everything else is not a gated write (silent pass). Under the DEFAULT `.mstar` layout (where plans/ lives INSIDE the harness root), classification resolved the harness root via `resolveHarnessDir`'s rung-3 plans/ probe. The probe matched the NESTED `{HARNESS_DIR}/plans` subdir and returned it as the root, so all three coordination docs fell outside the canonical harness-relative set, classification returned `null`, and every write passed silently — the gate failed OPEN exactly when the layout was the most common one. A second defect (W-REV-3) surfaced in the same fix wave: with a nested SPARSE harness (a `{HARNESS_DIR}/` missing one of the three full markers) below an outer FULL-marker root, the probe returned the outer root and the inner docs were silently ungated.
 
 ## Symptoms
@@ -48,7 +50,7 @@ The v3 write-gate classifies a target path as one of the three coordination docu
 5. **Parity across the classification surfaces** (same fix-wave): `packages/omp/src/hooks/pre/mstar-gates.ts` and the tracked `hooks/src/mstar-write-gate.ts` (omp), `packages/opencode-v2/src/gates/write.ts`, and the dsh gates (`packages/dsh/src/gates/status.ts` / `packages/dsh/src/gates/adapter.ts`). The standalone `tools/*` validators moved into the CLI MCP server and their arms were deleted along with the removed tools/ directory in `packages/omp`. The dsh gates document an intentional divergence: they already resolve `{HARNESS_DIR}` per calling-session workspace through the shared `HarnessResolver` BEFORE the intent slot, so classification is against that resolved root — no second probe, no W-REV-3 rebuild.
 
 ```ts
-// Paraphrased — engine packages/engine/src/domains/workflow/gates.ts harnessDocKindOfTarget
+// Paraphrased — engine packages/engine/src/domains/run/gates.ts harnessDocKindOfTarget
 // (omp/opencode/opencode-v2/dsh gates consume this same classifier)
 const name = basename(resolved);
 if (name !== STATUS_FILE && name !== SNAPSHOT_FILE && name !== REGISTER_FILE) return null;

@@ -18,7 +18,7 @@ applies_when:
   - A validator/parser works in source form or under `node` but misparses or garbles the same code when the bun-executed bundle runs
   - Considering source-level `\uXXXX` escapes as "the fix" for bundle-encoding issues
 related_components:
-  - packages/engine/src/domains/workflow/dispatch.ts
+  - packages/engine/src/domains/run/dispatch.ts
   - packages/engine/src/domains/lint/comment-scan.ts
   - scripts/escape-dist-literals.ts
   - scripts/ascii-literal-utils.ts

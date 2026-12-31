@@ -1,12 +1,12 @@
 ---
-module: MCP published-surface measurement (mcp-fold ceiling)
+module: MCP published-surface measurement (folded tools/list character-count method)
 date: 2026-11-05
 problem_type: best_practice
 category: best-practices
 severity: low
 plan_id: <plan-id>
 applies_when:
-  - Re-measuring the published MCP surface before changing PUBLISHED_SURFACE_CEILING_CHARS
+  - Measuring the folded MCP published surface after tool-profile or fold-schema changes
   - Any probe that imports @mstar-harness/* from the primary checkout to measure built behavior
   - A measurement disagrees with the suite that owns it
 tags:
@@ -19,7 +19,7 @@ tags:
 
 # Problem
 
-The published MCP surface is enforced as one exact character count over every folded tool's description plus its input JSON schema, read back from tools/list in packages/cli/test/mcp-fold.test.ts. Measuring it from the primary checkout with a throwaway probe reported 33,564 while the suite in a feature worktree reported 33,629 — a 65-character gap that was briefly mistaken for the tree's real surface and used to attribute a ceiling change to the wrong field pair.
+The historical mcp-fold test enforced one exact character count over every folded tool's description plus its input JSON schema, read back from tools/list. **Historical test path (deleted, not live):** packages/cli/test/mcp-fold.test.ts and the PUBLISHED_SURFACE_CEILING_CHARS ceiling constant were both removed in commit `84179561a` (execution store and workflow command family retirement) and do not exist at this revision. Today folded tools are published by `registerMcpCommands` in `packages/cli/src/mcp/register.ts` and profile membership is covered by `packages/commands/src/tool-profiles.test.ts`; apply the measurement method below to re-measure that live surface (or to calibrate a new ceiling if one is reintroduced). Measuring it from the primary checkout with a throwaway probe reported 33,564 while the suite in a feature worktree reported 33,629 — a 65-character gap that was briefly mistaken for the tree's real surface and used to attribute a ceiling change to the wrong field pair.
 
 # What Didn't Work
 
