@@ -472,7 +472,7 @@ describe('shared envelope', () => {
       await seedFile(join(root, 'DESIGN.md'), DESIGN_BROKEN)
       await seedFile(audit, AUDIT_SECRET)
 
-      const fiber = await ctx.plugin(plugin, { harnessDir })
+      const fiber = await ctx.use(plugin, { harnessDir })
       await fireWrite(ctx, join(root, 'DESIGN.md'))
       await fireWrite(ctx, audit)
       expect(advisories).toHaveLength(2)
@@ -482,7 +482,7 @@ describe('shared envelope', () => {
       expect(await fireWrite(ctx, join(root, 'DESIGN.md'))).toBeUndefined()
       expect(advisories.length).toBe(before)
 
-      const reloaded = await ctx.plugin(plugin, { harnessDir })
+      const reloaded = await ctx.use(plugin, { harnessDir })
       await fireWrite(ctx, join(root, 'DESIGN.md'))
       await fireWrite(ctx, audit)
       expect(advisories.length).toBe(before + 2)

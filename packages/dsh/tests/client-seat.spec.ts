@@ -222,7 +222,7 @@ describe('workflow panel — sidebar seat registration (plugin entry)', () => {
     const { ctx, slots, sidebarRightTouched } = makeCtx()
     apply(ctx)
     const disposeFixture = declareFixture(slots, { withConversation: true })
-    expect(slots.entries('conversation.view')).toHaveLength(0)
+    expect(slots.entries('conversation.view' as never)).toHaveLength(0)
     expect(slots.entries('sidebar.right.pane.tab')).toHaveLength(1)
     // The guide capsule's open is the host's gesture — the entry never needs
     // the imperative controller, and the trapping getter proves it stayed

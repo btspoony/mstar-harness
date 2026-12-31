@@ -41,8 +41,6 @@ export interface Config {
   roleMap?: Record<string, string>
   rolePresets?: Record<string, string>
   roleGate?: 'off' | 'warn' | 'hard'
-  workflowGate?: 'off' | 'warn' | 'ask' | 'hard'
-  workflowNames?: string[]
 }
 
 /**
@@ -195,9 +193,13 @@ export const Config: z<Config> = z.object({
     },
   ).default(undefined as unknown as Record<string, string>),
   roleGate: z.union(['off', 'warn', 'hard']).default('hard').extra('volatile', true),
-  workflowGate: z.union(['off', 'warn', 'ask', 'hard']).default('warn'),
-  workflowNames: z.array(z.string()).default(undefined as unknown as string[]),
 }) as z<Config>
+const WORKFLOW_NAME_CONTROL_CHARS = /[\u0000-\u001F\u007F]/g
+
+/** Strip ASCII control characters from ledger display names (pure, never throws). */
+export function normalizeWorkflowName(value: string): string {
+  return value.replace(WORKFLOW_NAME_CONTROL_CHARS, '')
+}
 /** One violation line for logs and the typed veto message. */
 export function formatViolation(violation: ValidationResult): string {
   return `[${violation.severity}] ${violation.code}: ${violation.message}${violation.fix !== undefined ? ` (fix: ${violation.fix})` : ''}`

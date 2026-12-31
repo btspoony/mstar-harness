@@ -39,7 +39,6 @@ import {
 } from './dispatch.ts'
 import { isAssignmentShaped, resolveDispatchHard } from './dispatch-assignment.ts'
 import { dispatchCallerOf, hasTerminalRefusal } from './dispatch-core.ts'
-import { gateWorkflow } from './dispatch-workflow-branch.ts'
 import { handOffResolvedCarrier } from './role-persona.ts'
 
 /**
@@ -314,28 +313,13 @@ async function gateDispatch(
   readHint?: () => SessionHintRead,
 ): Promise<PreToolDecision | undefined> {
   const toolName = exec.name
-  // The carrying session's hint — derived ONCE per tool call through the
-  // adapter (the plugin's only owner of the durable binding store) and shared
-  // by the workflow branch, the dispatch branch's selection reads and the
-  // ledger record below. `dispatch-workflow-branch.ts` therefore stays free of a runtime
-  // agent-flow / engine-status-store dependency (the adapter is the acyclic
-  // junction).
-  //
-  // LAZY on purpose: `tools/pre-execute` fires for EVERY tool call, and most
-  // calls are neither a workflow tool nor a dispatch tool — deriving eagerly
-  // would charge every one of them a binding-store read for a hint no branch
-  // reads. The thunk below memoizes the one derivation a gated call needs.
-  // see packages/dsh/src/gates/adapter.ts
+  // The carrying session's hint is shared by the dispatch-selection reads and
+  // the ledger record below; keep it lazy because `tools/pre-execute` fires
+  // for every tool call. see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
   let derived: SessionHintRead | undefined
   const hintReadOf: () => SessionHintRead = readHint ?? (() => (derived ??= adapter.sessionHintFor(exec.agent)))
-  // WORKFLOW/RALPH BRANCH — BEFORE the subagent prompt branch: the workflow
-  // tools are gated by their own fixed-name branch, never by
-  // `DEFAULT_DISPATCH_TOOLS` addition.
-  // see docs/knowledge/architecture-patterns/dsh-workflow-composition-gate-coverage.md
-  const workflowDecision = await gateWorkflow(ctx, harnessDir, config, adapter, exec, hintReadOf)
-  if (workflowDecision !== undefined) return workflowDecision
   // AGENT TEAMS BRANCH — BEFORE and TERMINAL FOR the names it owns (the
-  // workflow branch above demonstrates the same placement): the team tools
+  // earlier branch demonstrates the same placement): the team tools
   // carry the Assignment text in a different argument field per tool and are
   // gated by their own fixed-name branch, never by addition to
   // `DEFAULT_DISPATCH_TOOLS`. Returning the branch result UNCONDITIONALLY —

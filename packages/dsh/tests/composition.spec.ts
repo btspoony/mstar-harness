@@ -1,10 +1,10 @@
 /**
  * REAL-composition tier (see docs/knowledge/architecture-patterns/dsh-mstar-engine-integration.md):
  * boots the REAL-composition app by mounting the seam rows directly with
- * `ctx.plugin` in the dsh app's row order (harness.ts `bootApp`), applying
+ * `ctx.use` in the dsh app's row order (harness.ts `bootApp`), applying
  * the plugin Config through the shipping schemastery validation — entry
  * semantics, config validation, fiber mounting, and settlement are cordis's
- * own `ctx.plugin` path (no `@cordisjs/plugin-loader`, no bare `cordis`).
+ * own `ctx.use` path (no `@cordisjs/plugin-loader`, no bare `cordis`).
  *
  * Seam boundary: at dev time the dsh seam packages resolve from the npm registry, so this boot
  * composes the plugin + engine + the REAL registry seams; Tasks 3–5 extend
@@ -24,7 +24,7 @@ afterEach(async () => {
   booted = undefined
 })
 
-describe('@mstar-harness/dsh REAL-composition boot (direct ctx.plugin rows)', () => {
+describe('@mstar-harness/dsh REAL-composition boot (direct ctx.use rows)', () => {
   it('resolves the configured harness dir and validates a fixture status.json inside the app', async () => {
     const app = booted = await bootApp()
     const { ctx, harnessDir } = app

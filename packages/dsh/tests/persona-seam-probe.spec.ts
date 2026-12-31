@@ -137,11 +137,11 @@ describe('persona seam probe — real composition (bootApp, fake subagents servi
     const { captured, restore } = captureLogs()
     let result: PersonaSeamProbeResult | undefined
     try {
-      await ctx.plugin({
+      await ctx.use({
         name: 'persona-seam-probe-apply-ctx-fixture',
         inject: ['loader'],
         apply: (applyCtx: Context) => { result = probeRolePersonaSeam(applyCtx) },
-      } as Parameters<Context['plugin']>[0])
+      } as Parameters<Context['use']>[0])
       expect(result).toEqual({ ok: true, reason: 'service-absent' })
       expect(captured).toHaveLength(1)
       expect(captured[0]![0]).toBe('debug')

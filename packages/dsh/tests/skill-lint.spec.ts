@@ -497,7 +497,7 @@ describe('skill lint gate — fs/write-intent listener (content-blind slot)', ()
       const advisories = captureAdvisories(ctx)
       try {
         await seedSkill(root, 'broken-skill', NO_DESCRIPTION_SKILL)
-        const fiber = await ctx.plugin(plugin, { skillRoots: [root] })
+        const fiber = await ctx.use(plugin, { skillRoots: [root] })
         await ctx.waterfall('fs/write-intent', skillTarget(root, 'broken-skill'), {}, () => undefined)
         expect(advisories).toHaveLength(1)
 
@@ -506,7 +506,7 @@ describe('skill lint gate — fs/write-intent listener (content-blind slot)', ()
         expect(await ctx.waterfall('fs/write-intent', skillTarget(root, 'broken-skill'), {}, () => undefined)).toBeUndefined()
         expect(advisories.length).toBe(before)
 
-        const reloaded = await ctx.plugin(plugin, { skillRoots: [root] })
+        const reloaded = await ctx.use(plugin, { skillRoots: [root] })
         await ctx.waterfall('fs/write-intent', skillTarget(root, 'broken-skill'), {}, () => undefined)
         expect(advisories.length).toBe(before + 1)
         await reloaded.dispose()

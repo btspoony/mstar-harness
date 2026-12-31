@@ -246,7 +246,7 @@ describe.skipIf(skipReason !== undefined)('installed-deployment e2e ', () => {
     const rolesPayload = settingsRolesPayload()
     expect(rolesPayload, 'settings payload carries the materialized roles').toBeDefined()
     await booted.fallbacksFiber!.dispose()
-    await booted.ctx.plugin(fallbacksModule, { ...fallbacksModule.defaultFallbacksConfig, roles: rolesPayload })
+    await booted.ctx.use(fallbacksModule, { ...fallbacksModule.defaultFallbacksConfig, roles: rolesPayload })
     booted.ctx.events.emit('subagent/start', startInfo('e2e-convergence'))
 
     await waitFor('seeds', () => {

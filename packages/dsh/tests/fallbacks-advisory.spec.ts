@@ -331,7 +331,7 @@ describe('fallbacks adoption advisory — mounted, warn-only, bounded', () => {
     booted = await bootApp()
     ;(booted.ctx.get('loader') as unknown as FakeLoaderRegistry).entriesList = [liveEntry(rowConfig([]))]
     await withLogs(async (captured) => {
-      const fiber1 = await booted!.ctx.plugin(fakeFallbacksProvider(new FakeAdvisoryService({ roles: [] })))
+      const fiber1 = await booted!.ctx.use(fakeFallbacksProvider(new FakeAdvisoryService({ roles: [] })))
       booted!.ctx.events.emit('subagent/start', startInfo('agent-1'))
       await waitFor('first-declared', () => captured.some(([, message]) => message.includes('mstar seeds declared')))
       const afterFirst = captured.length
@@ -339,7 +339,7 @@ describe('fallbacks adoption advisory — mounted, warn-only, bounded', () => {
       await Promise.resolve()
       expect(captured.slice(afterFirst)).toEqual([])
       await fiber1.dispose()
-      const fiber2 = await booted!.ctx.plugin(fakeFallbacksProvider(new FakeAdvisoryService({ roles: [] })))
+      const fiber2 = await booted!.ctx.use(fakeFallbacksProvider(new FakeAdvisoryService({ roles: [] })))
       const beforeReconverge = captured.length
       booted!.ctx.events.emit('subagent/start', startInfo('agent-3'))
       await waitFor('reconverge', () => captured.slice(beforeReconverge).some(([, message]) => message.includes('mstar seeds declared')))
@@ -360,13 +360,13 @@ describe('fallbacks adoption advisory — mounted, warn-only, bounded', () => {
         await declareGate
         return { applied: seeds.map((s) => s.id), skipped: [], conflicts: [] }
       }
-      const fiber1 = await booted!.ctx.plugin(fakeFallbacksProvider(first))
+      const fiber1 = await booted!.ctx.use(fakeFallbacksProvider(first))
       booted!.ctx.events.emit('subagent/start', startInfo('agent-1'))
       await waitFor('in-flight', () => heldDeclares === 2)
       await fiber1.dispose()
       releaseDeclare()
       await waitFor('stale-settle', () => first.calls.filter((c) => c === 'getEffectiveRoles').length === 3)
-      const fiber2 = await booted!.ctx.plugin(fakeFallbacksProvider(new FakeAdvisoryService({ roles: [] })))
+      const fiber2 = await booted!.ctx.use(fakeFallbacksProvider(new FakeAdvisoryService({ roles: [] })))
       const beforeReconverge = captured.length
       booted!.ctx.events.emit('subagent/start', startInfo('agent-2'))
       await waitFor('reconverge', () => captured.slice(beforeReconverge).some(([, message]) => message.includes('mstar seeds declared')))
@@ -390,7 +390,7 @@ describe('fallbacks adoption advisory — mounted, warn-only, bounded', () => {
       return { applied: seeds.map((s) => s.id), skipped: [], conflicts: [] }
     }
     await withLogs(async (captured) => {
-      await booted!.ctx.plugin(fakeFallbacksProvider(fake))
+      await booted!.ctx.use(fakeFallbacksProvider(fake))
       booted!.ctx.events.emit('subagent/start', startInfo('latch-abort'))
       await waitFor('degraded-warn', () => captured.some(([, message]) => message.includes('aborted (degraded')))
       await waitFor('retry-terminal', () => stubDeclares >= 4)
@@ -425,7 +425,7 @@ describe('fallbacks adoption advisory — mounted, warn-only, bounded', () => {
       throw new Error('settings write failed')
     }
     await withLogs(async (captured) => {
-      await booted!.ctx.plugin(fakeFallbacksProvider(fake))
+      await booted!.ctx.use(fakeFallbacksProvider(fake))
       const degradedWarns = (): number => captured.filter(([, message]) => message.includes('aborted (degraded')).length
       booted!.ctx.events.emit('subagent/start', startInfo('dedup-1'))
       await waitFor('warn-1', () => degradedWarns() === 1)

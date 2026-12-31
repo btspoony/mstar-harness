@@ -8,8 +8,7 @@
  * Sibling modules — `dispatch-assignment.ts` (header grammar, shape guard, hard
  * resolution), `dispatch-core.ts` (caller + shared gate core),
  * `dispatch-lease.ts` (lease re-verify), `dispatch-worktree.ts` (L1/L2
- * isolation), `dispatch-workflow.ts` (workflow-gate input),
- * `dispatch-workflow-branch.ts` (the workflow/ralph branch) and
+ * isolation),
  * `dispatch-listener.ts` (the `tools/pre-execute` listener and the
  * Assignment/Team branches).
  *
@@ -20,6 +19,7 @@
  *
  * Module boundary: no barrel — every importer names the owning module by
  * explicit relative path, and this file re-exports nothing from a sibling.
+ * see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
  */
 
 import type { GateResult } from '@mstar-harness/engine/kernel'
@@ -37,19 +37,6 @@ export const DISPATCH_LOGGER = 'mstar/dispatch-gate'
  * see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md
  */
 export const DEFAULT_DISPATCH_TOOLS = ['subagent', 'subagent_fork'] as const
-
-/**
- * The fixed workflow/ralph tool names the workflow gate matches: the workflow
- * tool registers under Config-default name `'workflow'` and is RENAMEABLE per
- * instance (`toolName`, `tool-workflow/src/index.ts:41`); `ralph` is a
- * fixed name (`tool-ralph/src/index.ts:413`). A renamed instance is out
- * of reach until its name is configured — the same documented caveat as
- * `DEFAULT_DISPATCH_TOOLS`. The workflow tools are gated by THEIR OWN
- * branch, never by addition to `DEFAULT_DISPATCH_TOOLS` (that list stays
- * `['subagent', 'subagent_fork']`).
- * see docs/knowledge/architecture-patterns/dsh-workflow-composition-gate-coverage.md
- */
-export const DEFAULT_WORKFLOW_TOOLS = ['workflow', 'ralph'] as const
 
 /**
  * The fixed dsh Agent Teams tool names the dispatch gate matches, mapped to

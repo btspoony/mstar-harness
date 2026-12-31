@@ -4,7 +4,7 @@
 
 [Morning Star](https://github.com/btspoony/mstar-harness) 的一等公民 dsh（DeepSeek Harness）宿主插件——一个 cordis 函数插件，在进程内挂载 mstar engine，实现 engine `HostAdapter`（`host: 'dsh'`），守护运行时自有数据库与已退役协调文档的写入，在 `Enforcement: hard` 时阻止被禁止的 subagent 派发，对挂载技能根下的 `SKILL.md` 写入执行 lint，通过 dsh skill-filesystem 提供者挂载 mstar `skills/` 镜像（单一规范挂载），并向每个组合后的 agent 步骤追加一条持久化 `mstar-engine` catalog 行。
 
-本插件的运行时要求来自 dsh 宿主：宿主提供的运行时必须暴露原生 `node:sqlite` 模块供协作库使用（宿主闸门依赖该能力）。Bun 托管的宿主不做版本门禁——工作区清单中的 `engines.bun` 声明的是开发工具链；`packages/dsh/package.json#engines` 声明的 Node 版本下限只约束 Node 入口。
+本插件的运行时要求来自 dsh 宿主：宿主提供的运行时必须暴露原生 `node:sqlite` 模块供协作库使用（宿主闸门依赖该能力）。Bun 托管的宿主不做版本门禁——工作区清单中的 `engines.bun` 声明的是开发工具链；`packages/dsh/package.json#engines` 声明的 Node 版本下限只约束 Node 入口。支持的 DSH 版本范围由 `engines.dsh` 声明；`peerDependencies` 只列出插件实际导入的 DSH 模块。
 
 ## 使用
 
@@ -44,7 +44,7 @@ dsh plugin --profile web add dsh-llm-fallbacks
 dsh plugin --profile headless add @mstar-harness/dsh
 ```
 
-所有插件能力都走 `dsh-base` 提供的 seam（status/dispatch/lease/worktree 闸门、技能挂载、engine-status catalog、harness 规则 system-prompt 注入），因此一次性运行中 harness 完整可用。请从仓库工作目录启动。Headless 注意：一次性 turn 不会等待 `run_in_background` 子代理（前台派发或在结束 turn 前收回后台结果）；没有应答方时 `ask_user_question` 与审批提示会 fail-closed，请显式指定权限预设；浏览器客户端半边只在 web profile 加载。
+所有插件能力都走 `dsh-base` 提供的 seam（status/dispatch/lease/worktree 闸门、技能挂载、engine-status catalog、harness 规则 system-prompt 注入），因此一次性运行中 harness 完整可用。请从仓库工作目录启动。当前 DSH 版本默认让 Web、Desktop 与 headless 会话进入 Agent Mode（`ptc`/`run_code`）：内层 `tools.*` 调用仍会经过 `tools/pre-execute` 与 `tools/post-execute`，所以 dispatch、lease 与 leaf-seat 闸门继续覆盖它们。Headless 注意：一次性 turn 不会等待 `run_in_background` 子代理（前台派发或在结束 turn 前收回后台结果）；没有应答方时 `ask_user_question` 与审批提示会 fail-closed，请显式指定权限预设；浏览器客户端半边只在 web profile 加载。
 
 ### 配置
 
@@ -60,8 +60,6 @@ dsh plugin --profile headless add @mstar-harness/dsh
 | `skillRoots` | `string[]` | 未设置 | 额外注册到 dsh skill-filesystem 提供者的技能根。 |
 | `bundledSkillDir` | `string` | 包内 `harness-skills/` 镜像 | 注册到 dsh skill-filesystem 提供者的内置技能根（包相对，最后扫描）。 |
 | `catalogTtlMs` | `number` | `60000` | pre-step catalog 缓存刷新间隔（ms）：按工作区缓存的统一 `mstar-engine` catalog 行多久重读一次文件原生运行账本、协作库、compass 与知识索引。 |
-| `workflowGate` | `'off' \| 'warn' \| 'ask' \| 'hard'` | `'warn'` | workflow/ralph 闸门模式（见 Gates → Workflow / ralph gate）。 |
-| `workflowNames` | `string[]` | 未设置 | workflow 名称白名单（视为已知的 `meta.name`）。推荐值：`['mstar-audit-fanout', 'mstar-pr-seats', 'mstar-review-single']`。 |
 
 ### 挂载后插件做什么
 
@@ -73,6 +71,7 @@ dsh plugin --profile headless add @mstar-harness/dsh
 - **内置命令**——`ctx.commands` 注册来自打包 `harness-commands/` 镜像的 mstar 命令；每条声明 frontmatter `input` 提示，web 客户端据此认领 `/name ` 并等待后续参数。
 - **pre-step catalog 行**——咨询式 `agent/pre-step` 监听器追加一条统一的 `mstar-engine` catalog 消息，携带一条 delta 行，汇总信息只进 payload（见 § Engine-status catalog）。
 - **侧栏面板**——挂载 `mstar view serve --embed=sidebar` 的薄 iframe 壳（见 § Web 客户端插件）。
+- **System-prompt 契约**——harness 规则是持久 system-prompt section；只有承载会话的 agent 已开启 Team 模式（`ctx.agentTeams.isEnabled(agent)`）时才追加 Agent Teams 契约。
 
 ### 强制语义
 
@@ -96,10 +95,6 @@ dsh plugin --profile headless add @mstar-harness/dsh
 
 配置技能根下限定 `SKILL.md` 的 `fs/write-intent` 监听器对写入前磁盘文档运行 `lintFrontmatter` + `lintFiveQuestion`；违规在 warn 模式下咨询，在 hard 模式下为修复逃生咨询。
 
-### Workflow / ralph 闸门
-
-`tools/pre-execute` 分支对 `workflow` 与 `ralph` 工具调用执行门禁：`workflowGate`（`off` | `warn` | `ask` | `hard`）依次检查已记录可写范围（P-b）、`workflowNames` 白名单（P-a）与首次出现审批（P-c）。判定行（`ok` / `advisory` / `denied` / `ask`）记入文件原生 agent-flow 账本；畸形参数在所有模式下放行并告警一次。
-
 ## LLM fallbacks 集成
 
 可选的 `dsh-llm-fallbacks` 插件提供基于角色的 subagent 配置（角色种子与采纳咨询）；角色身份投递本身走原生 subagent preset 通道。mstar 插件对 fallbacks 包零运行时、零类型引用；消费的服务面由 `src/gates/fallbacks-structural.ts` 的本地结构化类型镜像。
@@ -117,16 +112,6 @@ mstar 技能通过 dsh skill-filesystem 提供者以单一规范挂载（`provid
 ## 命令
 
 插件在 `ctx.commands` 上注册来自打包 `harness-commands/` 镜像的 mstar 命令（全集见 [`docs/commands.md`](../../docs/commands.md)）。每条注册读取命令的 `name`/`description`/`input` frontmatter；声明的 `input` 提示作为 `input.hint` 暴露，因此菜单选择会把 `/name ` 插入输入框并等待后续参数。
-
-## Workflow 脚本
-
-模型交给 dsh `workflow` 工具的三个代表只读扇出脚本位于 `workflows/`，是包相对的普通 JavaScript——不是 TypeScript，也没有 `export const meta` 语句。`scripts/dsh-workflow-files-contract.test.ts` 校验交付面：每个已发布正文可解析、`package.json` 会发布 `workflows` 目录、且 [`workflows/README.md`](workflows/README.md) 的 `meta` 身份与 `**File**` 锚点正好指向磁盘上的文件。
-
-| 文件 | 用途 | 必需 `args` |
-| --- | --- | --- |
-| `workflows/mstar-audit-fanout.js` | 代码库审计：每个类别一个只读席位，按 8 席 subagent 池分批 | `repo`, `auditRef`, `recon`（可选 `categories`，缺省为全部九类） |
-| `workflows/mstar-pr-seats.js` | PR 审查席位：2-3 个域席位加可选的跨域安全席位，只出 findings | `worktree`, `target`, `diffBase`, `auditRef`, `budgetLine`, `domains`（2–3 个标签）（另有 `security`, `diffFile`） |
-| `workflows/mstar-review-single.js` | 单席 SDD task 审查者；审查者不占自己的席位 | `planId`, `taskId`, `reviewCwd`, `branch`, `briefPath`, `implementerReport`, `diffFile`, `diffBase`, `diffHead`, `globalConstraints` |
 
 ## 共享 MCP 连接（声明的 control root）
 
@@ -159,12 +144,12 @@ mstar 技能通过 dsh skill-filesystem 提供者以单一规范挂载（`provid
 
 ## Agent-flow 账本
 
-宿主状态是文件原生的：会话绑定与状态发射位于 `{HARNESS_DIR}/evidence/dsh-state.json`；agent-flow 事件、已接受源身份、扫描边界与 workflow 行按运行存放在 `{RUNS_DIR}/<run-id>/agent-flow.jsonl` 与 `{RUNS_DIR}/<run-id>/dsh-scan-bounds.json`。写入是原子 tmp+rename 并带锁文件；读取 fail-soft，损坏文件降级而不会破坏闸门。派发与结算证据是咨询式的、try/catch 包裹：账本不可用从不阻断派发或结算。
+宿主状态是文件原生的：会话绑定与状态发射位于 `{HARNESS_DIR}/evidence/dsh-state.json`；agent-flow 事件、已接受源身份、扫描边界与历史 workflow 行按运行存放在 `{RUNS_DIR}/<run-id>/agent-flow.jsonl` 与 `{RUNS_DIR}/<run-id>/dsh-scan-bounds.json`。写入是原子 tmp+rename 并带锁文件；读取 fail-soft，损坏文件降级而不会破坏闸门。派发与结算证据是咨询式的、try/catch 包裹：账本不可用从不阻断派发或结算。
 
 - **记录点**——`DshHostAdapter.dispatchGate` 记录每个到达闸门的 Assignment 形态派发（`ok` / `advisory` / `denied`）；非 Assignment 文本保持静默。
 - **记录身份**——已验证的原生 workflow 事件保留 `{sessionId, streamId, seq}` 与 `wfe1:<kind>:<sessionId>:<streamId>:<seq>`；实时工具调用行可携带 `wfc1:<sessionId>:<callId>:<kind>`。
 - **派发 / 结算**——每个 Assignment 形态派发一行；结算在前台于 `tools/post-execute` 配对，后台按 `jobId` 经 jobs 注册表配对；`subagent-link` 行只记录观测到的子会话身份，不伪造完成。
-- **Workflow 行**——`workflow-run`、`workflow-agent`、`workflow-run-end` 与 `workflow-verdict` 行来自已验证的 `tool-workflow/*` 事件与 workflow 闸门；面板窗口是有界读取投影。
+- **历史 Workflow 行**——来自早期 DSH 版本的 `workflow-run`、`workflow-agent`、`workflow-run-end` 与 `workflow-verdict` 行仍可作为历史读取；当前 DSH 不暴露 `workflow`/`ralph` 工具，插件不再写入这些类型的新行。
 
 ## Web 客户端插件（workflow 面板）
 

@@ -15,8 +15,8 @@
  * listeners and the service) before any registry/catalog consumer can observe
  * the reloaded app — no half-removed contribution survives.
  *
- * Mount form: `ctx.plugin(plugin, config)` (Plugin.Object shape — the same
- * mount `ctx.plugin` performs for a function plugin, dsh-private compact
+ * Mount form: `ctx.use(plugin, config)` (Plugin.Object shape — the same
+ * mount `ctx.use` performs for a function plugin, dsh-private compact
  * HMR-safety pattern); the REAL-composition boot is covered by the
  * status/dispatch/lease suites.
  */
@@ -122,7 +122,7 @@ describe('HMR safety — fiber.dispose removes every gate contribution', () => {
 
     try {
       // Mount 1 — every gate is live on the new fiber.
-      const fiber = await ctx.plugin(plugin, { enforcement: 'hard', harnessDir })
+      const fiber = await ctx.use(plugin, { enforcement: 'hard', harnessDir })
       expect(ctx.dshMstar).toBeDefined()
       const denied = await ctx.waterfall('tools/pre-execute', subagentExec(MISSING_EXECUTE_AS), defaultAllow)
       expect(denied).toMatchObject({ kind: 'deny' })
@@ -133,7 +133,7 @@ describe('HMR safety — fiber.dispose removes every gate contribution', () => {
       expect(dispatchAfter).toEqual({ kind: 'allow' })
 
       // HMR reload — a fresh fiber restores the full gate set.
-      const reloaded = await ctx.plugin(plugin, { enforcement: 'hard', harnessDir })
+      const reloaded = await ctx.use(plugin, { enforcement: 'hard', harnessDir })
       expect(ctx.dshMstar).toBeDefined()
       const deniedAgain = await ctx.waterfall('tools/pre-execute', subagentExec(MISSING_EXECUTE_AS), defaultAllow)
       expect(deniedAgain).toMatchObject({ kind: 'deny' })
@@ -162,7 +162,7 @@ describe('HMR safety — fiber.dispose removes every gate contribution', () => {
     const inbox = [inboxMessage()]
     try {
       // Mount 1 — the skill-lint advisory and the catalog append are live.
-      const fiber = await ctx.plugin(plugin, { harnessDir, skillRoots: [skillRoot] })
+      const fiber = await ctx.use(plugin, { harnessDir, skillRoots: [skillRoot] })
       await ctx.waterfall('fs/write-intent', skillTarget(skillRoot, 'broken-skill'), {}, () => undefined)
       expect(skillAdvisories).toHaveLength(1)
       const live = await ctx.waterfall('agent/pre-step', stepPayload(inbox), defaultEnter(inbox))
@@ -177,7 +177,7 @@ describe('HMR safety — fiber.dispose removes every gate contribution', () => {
       expect(after).toEqual({ kind: 'enter', messages: inbox })
 
       // HMR reload — a fresh fiber restores both.
-      const reloaded = await ctx.plugin(plugin, { harnessDir, skillRoots: [skillRoot] })
+      const reloaded = await ctx.use(plugin, { harnessDir, skillRoots: [skillRoot] })
       await ctx.waterfall('fs/write-intent', skillTarget(skillRoot, 'broken-skill'), {}, () => undefined)
       expect(skillAdvisories.length).toBe(before + 1)
       const again = await ctx.waterfall('agent/pre-step', stepPayload(inbox), defaultEnter(inbox))
@@ -217,7 +217,7 @@ describe('HMR safety — fiber.dispose removes every gate contribution', () => {
     try {
       // Mount 1 — the channel is live: a role-matched start selects the
       // role's preset in the request.
-      const fiber = await ctx.plugin(plugin, { harnessDir, rolePresets: { [EXECUTE_AS]: PRESET } })
+      const fiber = await ctx.use(plugin, { harnessDir, rolePresets: { [EXECUTE_AS]: PRESET } })
       await startOnce()
       expect(provider.starts[0]!.request.agentPreset).toBe(PRESET)
 
@@ -228,7 +228,7 @@ describe('HMR safety — fiber.dispose removes every gate contribution', () => {
       expect(provider.starts[1]!.request.agentPreset).toBeUndefined()
 
       // HMR reload — a fresh fiber restores the channel.
-      const reloaded = await ctx.plugin(plugin, { harnessDir, rolePresets: { [EXECUTE_AS]: PRESET } })
+      const reloaded = await ctx.use(plugin, { harnessDir, rolePresets: { [EXECUTE_AS]: PRESET } })
       await startOnce()
       expect(provider.starts[2]!.request.agentPreset).toBe(PRESET)
       await reloaded.dispose()

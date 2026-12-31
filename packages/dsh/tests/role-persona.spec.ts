@@ -246,7 +246,7 @@ describe('native role-preset channel — Config.rolePresets → SubagentStartReq
     new FakeLoaderRegistry(ctx)
     let rejected = false
     try {
-      await ctx.plugin(plugin, { harnessDir: join(tmpdir(), 'dsh-role-preset-config'), rolePresets: { [EXECUTE_AS]: '   ' } } as never)
+      await ctx.use(plugin, { harnessDir: join(tmpdir(), 'dsh-role-preset-config'), rolePresets: { [EXECUTE_AS]: '   ' } } as never)
     } catch (error) {
       rejected = true
       expect((error as Error).message).toContain('must name a deployed agent preset id')
@@ -274,8 +274,8 @@ describe('native role-preset channel — Config.rolePresets → SubagentStartReq
     }
     let handed: unknown
     try {
-      await ctx.plugin(MinimalSubagents as Parameters<Context['plugin']>[0])
-      const fiber = await ctx.plugin(plugin, { harnessDir: join(root, '.mstar'), rolePresets: { [EXECUTE_AS]: PRESET_ID } })
+      await ctx.use(MinimalSubagents as Parameters<Context['use']>[0])
+      const fiber = await ctx.use(plugin, { harnessDir: join(root, '.mstar'), rolePresets: { [EXECUTE_AS]: PRESET_ID } })
       ctx.on('internal/get', (_readCtx, name, _error, next) => {
         const value: unknown = next()
         if (name !== 'subagents') return value
@@ -370,7 +370,7 @@ describe('native role-preset channel — Config.rolePresets → SubagentStartReq
     expect(provider.starts[0]!.request.agentPreset).toBe(PRESET_ID)
 
     await app.pluginFiber!.dispose()
-    const second = await app.ctx.plugin(plugin, { harnessDir: app.harnessDir, rolePresets: { [EXECUTE_AS]: PRESET_ID_ALT } })
+    const second = await app.ctx.use(plugin, { harnessDir: app.harnessDir, rolePresets: { [EXECUTE_AS]: PRESET_ID_ALT } })
     try {
       await withCapturedLogs(async (captured) => {
         await startActivationViaNativeChannel(app, specFor('fake-spawn', textPrompt(ASSIGNMENT_PROMPT)))
@@ -412,7 +412,7 @@ describe('native role-preset channel — wrapper mechanics', () => {
     new FakeLoaderRegistry(ctx)
     new FakeAgentPresetRegistry(ctx, { declared: [PRESET_ID, PRESET_ID_ALT] })
     const service = new RecordingSubagents(ctx)
-    await ctx.plugin(plugin, { harnessDir: join(root, '.mstar'), rolePresets: { [EXECUTE_AS]: PRESET_ID } })
+    await ctx.use(plugin, { harnessDir: join(root, '.mstar'), rolePresets: { [EXECUTE_AS]: PRESET_ID } })
     try {
       const spec = specFor('fake-spawn', textPrompt(ASSIGNMENT_PROMPT), { label: 'child label', childId: 'child-1', delivery: 'caller' })
       const { promise, resolve, reject } = Promise.withResolvers<unknown>()

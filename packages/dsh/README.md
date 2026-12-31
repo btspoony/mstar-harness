@@ -4,7 +4,7 @@ English | [中文](README.zh.md)
 
 [Morning Star](https://github.com/btspoony/mstar-harness) as a first-class dsh (DeepSeek Harness) host — a cordis function plugin that mounts the mstar engine in-process, implements the engine `HostAdapter` (`host: 'dsh'`), guards runtime-owned database writes and retired coordination documents, blocks disallowed subagent dispatches when `Enforcement: hard` is on, lints `SKILL.md` writes under the mounted skill roots, mounts the mstar `skills/` mirror through the dsh skill-filesystem provider (single canonical mount), and appends a durable `mstar-engine` catalog row to every composed agent step.
 
-The plugin's runtime requirement comes from the dsh host: the runtime that host provides must expose the native `node:sqlite` module for the collaboration lane (the capability the host gate requires). A Bun-hosted host is not version-gated — `engines.bun` in the workspace manifests declares the development toolchain — and the Node version floor declared in `packages/dsh/package.json#engines` applies to Node entrypoints only.
+The plugin's runtime requirement comes from the dsh host: the runtime that host provides must expose the native `node:sqlite` module for the collaboration lane (the capability the host gate requires). A Bun-hosted host is not version-gated — `engines.bun` in the workspace manifests declares the development toolchain — and the Node version floor declared in `packages/dsh/package.json#engines` applies to Node entrypoints only. The supported DSH range is declared by `engines.dsh`; `peerDependencies` lists only the DSH modules the plugin imports.
 
 ## Usage
 
@@ -44,7 +44,7 @@ The plugin also mounts in the dsh **headless** profile (`dsh --profile headless 
 dsh plugin --profile headless add @mstar-harness/dsh
 ```
 
-Every plugin capability rides a `dsh-base` seam that headless inherits — status/dispatch/lease/worktree gates, the skill mount, the engine-status catalog, harness-rules system-prompt injection — so the harness is live in a one-shot run. Launch from the repo working directory. Headless caveats: one-shot turns do not await `run_in_background` children (dispatch seats foreground or collect background results before ending the turn); `ask_user_question` and approval prompts fail closed with no answerer, so run under an explicit permission preset; the browser client half is web-profile-only.
+Every plugin capability rides a `dsh-base` seam that headless inherits — status/dispatch/lease/worktree gates, the skill mount, the engine-status catalog, harness-rules system-prompt injection — so the harness is live in a one-shot run. Launch from the repo working directory. Current DSH releases default Web, Desktop and headless sessions to Agent Mode (`ptc`/`run_code`): nested `tools.*` calls still traverse `tools/pre-execute` and `tools/post-execute`, so the dispatch, lease and leaf-seat gates keep covering them. Headless caveats: one-shot turns do not await `run_in_background` children (dispatch seats foreground or collect background results before ending the turn); `ask_user_question` and approval prompts fail closed with no answerer, so run under an explicit permission preset; the browser client half is web-profile-only.
 
 ### Configuration
 
@@ -60,8 +60,6 @@ Every plugin capability rides a `dsh-base` seam that headless inherits — statu
 | `skillRoots` | `string[]` | unset | Additional skill roots registered with the dsh skill-filesystem provider. |
 | `bundledSkillDir` | `string` | packaged `harness-skills/` mirror | Bundled skill root registered with the dsh skill-filesystem provider (package-relative, scanned last). |
 | `catalogTtlMs` | `number` | `60000` | Pre-step catalog cache refresh interval (ms): how often the per-workspace unified `mstar-engine` catalog row re-reads file-native run ledgers, the collaboration lane, the compass and the knowledge index. |
-| `workflowGate` | `'off' \| 'warn' \| 'ask' \| 'hard'` | `'warn'` | Workflow/ralph gate mode (see Gates → Workflow / ralph gate). |
-| `workflowNames` | `string[]` | unset | Workflow name allowlist (`meta.name` values treated as known). Recommended: `['mstar-audit-fanout', 'mstar-pr-seats', 'mstar-review-single']`. |
 
 ### What the plugin does when mounted
 
@@ -73,6 +71,7 @@ Every plugin capability rides a `dsh-base` seam that headless inherits — statu
 - **Bundled commands** — `ctx.commands` registrations for the shipped mstar commands from the packaged `harness-commands/` mirror; each declares a frontmatter `input` hint so the web client claims `/name ` and waits for follow-up args.
 - **Pre-step catalog row** — an advisory `agent/pre-step` listener appends ONE unified `mstar-engine` catalog message carrying ONE delta line plus payload-only rollups (see § Engine-status catalog).
 - **Sidebar panel** — a thin iframe shell mounting `mstar view serve --embed=sidebar` (see § Web client plugin).
+- **System-prompt contract** — harness rules are a durable system-prompt section; the Agent Teams contract is appended only when the carrying agent's Team mode is on (`ctx.agentTeams.isEnabled(agent)`).
 
 ### Enforcement semantics
 
@@ -96,10 +95,6 @@ Writable Assignment dispatch with a resolved plan id compares the Assignment's w
 
 `fs/write-intent` listener scoped to `SKILL.md` files under the configured skill roots runs `lintFrontmatter` + `lintFiveQuestion` on the pre-write on-disk document; violations are advisory in warn mode and repair-escape advisories in hard mode.
 
-### Workflow / ralph gate
-
-A `tools/pre-execute` branch gates `workflow` and `ralph` tool calls: `workflowGate` (`off` | `warn` | `ask` | `hard`) checks recorded writable scope (P-b), a `workflowNames` allowlist (P-a), and first-seen approval (P-c). Verdict rows (`ok` / `advisory` / `denied` / `ask`) are recorded in the file-native agent-flow ledger; malformed args pass through with one warn in every mode.
-
 ## LLM fallbacks integration
 
 The optional `dsh-llm-fallbacks` plugin powers role-based subagent configuration (role seeds and the adoption advisory); role identity delivery itself rides the native subagent preset channel. The mstar plugin carries zero runtime or type references to the fallbacks package; the consumed service surface is mirrored by local structural types in `src/gates/fallbacks-structural.ts`.
@@ -117,16 +112,6 @@ The mstar skills mount through the dsh skill-filesystem provider as a single can
 ## Commands
 
 The plugin registers the bundled mstar commands on `ctx.commands` from the packaged `harness-commands/` mirror (full set: [`docs/commands.md`](../../docs/commands.md)). Each registration reads the command's `name`/`description`/`input` frontmatter; a declared `input` hint is advertised as `input.hint`, so the menu pick inserts `/name ` into the composer and waits for follow-up args.
-
-## Workflow scripts
-
-The three read-only fan-out scripts the model hands to the dsh `workflow` tool live in `workflows/` as plain, package-relative JavaScript — not TypeScript and with no `export const meta` statement. `scripts/dsh-workflow-files-contract.test.ts` checks the delivery surface: every shipped body parses, `package.json` ships the `workflows` directory, and [`workflows/README.md`](workflows/README.md)'s `meta` identities and `**File**` anchors name exactly the files on disk.
-
-| File | Purpose | Required `args` |
-| --- | --- | --- |
-| `workflows/mstar-audit-fanout.js` | Codebase audit: one read-only seat per category, batched to the 8-seat subagent pool | `repo`, `auditRef`, `recon` (+ optional `categories`, default all nine) |
-| `workflows/mstar-pr-seats.js` | PR review seats: 2-3 domain seats plus an optional cross-domain security seat, findings only | `worktree`, `target`, `diffBase`, `auditRef`, `budgetLine`, `domains` (2–3 labels) (+ `security`, `diffFile`) |
-| `workflows/mstar-review-single.js` | One fresh-context SDD task reviewer; reviewers take no seat of their own | `planId`, `taskId`, `reviewCwd`, `branch`, `briefPath`, `implementerReport`, `diffFile`, `diffBase`, `diffHead`, `globalConstraints` |
 
 ## Shared MCP connection (declared control root)
 
@@ -159,12 +144,12 @@ An advisory `agent/pre-step` waterfall listener appends ONE `mstar-engine` catal
 
 ## Agent-flow ledger
 
-Host state is file-native: session bindings and status emissions live in `{HARNESS_DIR}/evidence/dsh-state.json`; agent-flow events, accepted source identities, scan bounds and workflow rows live per run under `{RUNS_DIR}/<run-id>/agent-flow.jsonl` and `{RUNS_DIR}/<run-id>/dsh-scan-bounds.json`. Writes are atomic tmp+rename with a lock file; reads are fail-soft so a damaged file degrades instead of breaking a gate. Dispatch and settle evidence is advisory and try/catch-contained: an unavailable ledger never blocks a dispatch or settle.
+Host state is file-native: session bindings and status emissions live in `{HARNESS_DIR}/evidence/dsh-state.json`; agent-flow events, accepted source identities, scan bounds and legacy workflow rows live per run under `{RUNS_DIR}/<run-id>/agent-flow.jsonl` and `{RUNS_DIR}/<run-id>/dsh-scan-bounds.json`. Writes are atomic tmp+rename with a lock file; reads are fail-soft so a damaged file degrades instead of breaking a gate. Dispatch and settle evidence is advisory and try/catch-contained: an unavailable ledger never blocks a dispatch or settle.
 
 - **Recording point** — `DshHostAdapter.dispatchGate` records every Assignment-shaped dispatch that reaches the gate (`ok` / `advisory` / `denied`); non-Assignment text stays silent.
 - **Record identity** — verified native workflow events retain `{sessionId, streamId, seq}` and `wfe1:<kind>:<sessionId>:<streamId>:<seq>`; live tool-call rows may carry `wfc1:<sessionId>:<callId>:<kind>`.
 - **Dispatch / settle** — one row per Assignment-shaped dispatch; settle pairs a foreground call in `tools/post-execute` or a background `jobId` through the jobs registry; a `subagent-link` row records observed child session identity without fabricating completion.
-- **Workflow rows** — `workflow-run`, `workflow-agent`, `workflow-run-end` and `workflow-verdict` rows come from verified `tool-workflow/*` events and the workflow gate; panel windows are bounded read projections.
+- **Legacy workflow rows** — `workflow-run`, `workflow-agent`, `workflow-run-end` and `workflow-verdict` rows from earlier DSH releases remain readable as history; current DSH exposes no `workflow`/`ralph` tools, so the plugin writes no new rows of these kinds.
 
 ## Web client plugin (workflow panel)
 
