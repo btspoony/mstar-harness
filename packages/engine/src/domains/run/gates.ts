@@ -121,7 +121,7 @@ function resolveHarnessRootOf(target: string): string | null {
 /**
  * Classify `targetPath` as a canonical `{HARNESS_DIR}` coordination
  * document: basename is `status.json` at the harness root or `snapshot.json`
- * under `{WORKFLOW_DIR}/<id>/` (harness-relative, one path component each),
+ * under `workflows/<id>/` (harness-relative, one path component each),
  * AND the harness root resolves — marker probe first (custom-layout-aware
  * Phase-5 F1), `resolveHarnessDir` as the fixed-root fallback. The snapshot
  * rel is computed against the RESOLVED layout dir (`.mstarc` `runs_dir`

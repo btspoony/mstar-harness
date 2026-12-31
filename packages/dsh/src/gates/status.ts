@@ -83,7 +83,7 @@ export type HarnessDocKind = 'status' | 'snapshot'
  * Classify one fs target as a canonical `{HARNESS_DIR}` coordination
  * document: basename ∈ {status.json, snapshot.json} AND the harness-relative
  * path matches the canonical home (root `status.json`,
- * `{WORKFLOW_DIR}/<id>/snapshot.json` — one path component each).
+ * `workflows/<id>/snapshot.json` — one path component each).
  *
  * The snapshot rel is computed against the RESOLVED layout dir
  * (`resolveRunsDir` — a `.mstarc` `[config] runs_dir` declaration
@@ -241,7 +241,7 @@ async function snapshotFindingsCleanupViolations(doc: unknown, harnessDir: strin
           `the findings cleanup gate for ${plans.map((row) => row.planId).join(', ')} cannot be evaluated: ` +
           `[${authority.code}] ${authority.message}`,
         fix:
-          'restore the collaboration authority (mstar store init, or the reviewed collaboration apply/activate sequence) — ' +
+          'restore the collaboration authority (mstar store upgrade --operator <name>, or the reviewed collaboration apply/activate sequence) — ' +
           'an unavailable findings authority is never treated as no findings',
       },
     ]
@@ -261,7 +261,7 @@ async function snapshotFindingsCleanupViolations(doc: unknown, harnessDir: strin
           `the findings cleanup gate for plan ${row.planId} cannot be evaluated: ` +
           `${typeof code === 'string' && code !== '' ? `[${code}] ` : ''}${(error as Error).message}`,
         fix:
-          'restore the collaboration authority (mstar store init, or the reviewed collaboration apply/activate sequence) — ' +
+          'restore the collaboration authority (mstar store upgrade --operator <name>, or the reviewed collaboration apply/activate sequence) — ' +
           'an unavailable findings authority is never treated as no findings',
       })
     }

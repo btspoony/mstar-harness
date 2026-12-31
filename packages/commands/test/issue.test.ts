@@ -582,7 +582,7 @@ describe("issue command family", () => {
   test("issueRecoveryFor handles collaboration.upgrade-required, collaboration.not-initialized, and batch store.revision-conflict explicitly", () => {
     expect(issueRecoveryFor("issue.list", "collaboration.upgrade-required", "schema behind", "<id>")).toContain("mstar store upgrade --operator <name>");
     const notInit = issueRecoveryFor("issue.list", "collaboration.not-initialized", "no store", "<id>");
-    expect(notInit).toContain("mstar store init");
+    expect(notInit).toContain("mstar store upgrade --operator <name>");
     expect(notInit).toContain("remote bind");
     const batchConflict = issueRecoveryFor("issue.batch", "store.revision-conflict", "stale store", "<id>");
     expect(batchConflict).toContain("expectStore");

@@ -134,10 +134,10 @@ function recoveryTextFor(code: string): string {
     return "A concurrent writer advanced the ledger row. Re-read the item with `mstar issue-sync pending` and retry.";
   }
   if (code === "store.not-active") {
-    return "Activate the store first: `mstar harness init` then `mstar store init`, then re-run.";
+    return "Activate the store first: `mstar harness init` then `mstar store upgrade --operator <name>`, then re-run.";
   }
   if (code === "store.not-initialized") {
-    return "Create the store first: `mstar harness init` then `mstar store init`; retrying cannot create it.";
+    return "Create the store first: `mstar harness init` then `mstar store upgrade --operator <name>`; retrying cannot create it.";
   }
   if (code === "usage") return "Run `mstar issue-sync pending --help` for the accepted flags and payload shapes.";
   return "Read the cause, resolve it, then re-run the same issue-sync verb: `pending` plans the work, `apply` records results, and `ingest` imports native records.";

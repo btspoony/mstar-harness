@@ -119,14 +119,14 @@ export async function leaseGateViolations(
     )]
   }
   const row = activeRowsOf(source.snapshot).find((candidate) => candidate?.id === planId)
-  if (row === undefined) return sdd ? [leaseViolation('lease.dispatch.plan-not-found', `plan ${planId} is not registered in ACTIVE workflow ${source.workflowId}`, 'register the plan row in the workflow and run `mstar plan prepare` before writable dispatch')] : []
+  if (row === undefined) return sdd ? [leaseViolation('lease.dispatch.plan-not-found', `plan ${planId} is not registered in ACTIVE workflow ${source.workflowId}`, 'register the track in the run ledger with `mstar run track --run <run> --track <track> --worktree <abs> --branch <branch>` before writable dispatch')] : []
   if (!sdd && row.status !== 'InProgress') return []
   const metadata = asRecord(row.metadata)
   const rowWorktreePath = typeof metadata?.worktree_path === 'string' ? metadata.worktree_path : ''
   const rowWorkingBranch = typeof metadata?.working_branch === 'string' ? metadata.working_branch : ''
   const violations: ValidationResult[] = []
   if (rowWorktreePath === '' || rowWorkingBranch === '') {
-    violations.push(leaseViolation('lease.dispatch.unverifiable', `plan ${planId} has no recorded worktree/branch scope in ACTIVE workflow ${source.workflowId}`, 'record the row scope through `mstar plan prepare --worktree-path <abs> --working-branch <name>` before writable dispatch'))
+    violations.push(leaseViolation('lease.dispatch.unverifiable', `plan ${planId} has no recorded worktree/branch scope in ACTIVE workflow ${source.workflowId}`, 'record the track scope through `mstar run track --run <run> --track <track> --worktree <abs> --branch <branch>` before writable dispatch'))
   } else {
     const worktree = assignmentEntriesValue(entries, 'worktree_path')
     const wt = worktree === undefined ? undefined : firstToken(worktree)
