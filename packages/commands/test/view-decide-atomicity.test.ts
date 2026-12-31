@@ -277,4 +277,31 @@ describe("mstar view decide steering receipt atomicity", () => {
       disposition: "owner-waived",
     });
   });
+
+  test("owner-waive rollback preserves a single-newline prior receipt and removes the new one", async () => {
+    const fixture = await seededFixture(false);
+    const ctx = invocation(fixture.root);
+    const prior =
+      "# Owner Decisions\n\n## Owner decision\n\n```yaml\ndecision_id: \"dec-1\"\nreceipt_id: \"OD-001\"\nbundle_id: \"evidence:test-run/plan-demo\"\ndecision_key: \"steering:other\"\ntarget_revision: \"r1+p1\"\naction: \"owner-waive\"\ndecided_at: \"2026-01-01T00:00:00.000Z\"\n```\n";
+    writeFileSync(fixture.decisionsPath, prior, "utf8");
+    const manifest = JSON.parse(readFileSync(fixture.manifestPath, "utf8")) as { memos: Array<Record<string, unknown>> };
+    manifest.memos[0]!.memo_path = path.join(fixture.root, "outside-memo.md");
+    writeFileSync(fixture.manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+    const refused = await executeCommand(
+      "view.decide",
+      {
+        harness: fixture.harness,
+        bundle: BUNDLE_ID,
+        key: DECISION_KEY,
+        revision: TARGET_REVISION,
+        action: "owner-waive",
+        note: "owner accepted the risk",
+      },
+      ctx,
+    );
+    expect(refused).toMatchObject({ status: "refused", code: "view.decision-write-refused", exitCode: 1 });
+    const after = readFileSync(fixture.decisionsPath, "utf8");
+    expect(after).toBe(prior);
+    expect(after).not.toContain("OD-002");
+  });
 });

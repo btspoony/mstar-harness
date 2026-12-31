@@ -425,19 +425,22 @@ export function removeOwnerDecisionReceipt(bundleDir: string, receiptId: string)
   const path = decisionsPath(bundleDir);
   if (!existsSync(path)) return false;
   const existing = readNoFollow(path);
-  let removed = false;
-  const next = existing.replace(/## Owner decision\n\n```yaml\n([\s\S]*?)\n```\n\n/g, (block, yamlBody: string) => {
-    if (removed) return block;
+  const blockPattern = /## Owner decision\r?\n\r?\n```yaml\r?\n([\s\S]*?)\r?\n```/g;
+  let next = existing;
+  for (const match of existing.matchAll(blockPattern)) {
+    let data: Record<string, unknown>;
     try {
-      const data = parseYaml(yamlBody) as Record<string, unknown>;
-      if (asString(data.receipt_id) !== receiptId) return block;
+      data = parseYaml(match[1]!) as Record<string, unknown>;
     } catch {
-      return block;
+      continue;
     }
-    removed = true;
-    return "";
-  });
-  if (!removed) return false;
+    if (asString(data.receipt_id) !== receiptId) continue;
+    const start = match.index ?? 0;
+    const tail = existing.slice(start + match[0].length);
+    next = tail.trim() === "" ? existing.slice(0, start) : existing.slice(0, start) + tail;
+    break;
+  }
+  if (next === existing) return false;
   if (next.trim() === "# Owner Decisions") {
     rmSync(path, { force: true });
     return true;
