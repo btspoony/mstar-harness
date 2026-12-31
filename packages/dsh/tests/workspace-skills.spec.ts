@@ -63,7 +63,7 @@ describe('dsh workspace .agents/skills isolation', () => {
     new SkillRegistry(ctx)
     new FakeLoaderRegistry(ctx)
     try {
-      const fiber = await ctx.plugin(plugin, { bundledSkillDir: pluginSkillsDir })
+      const fiber = await ctx.use(plugin, { bundledSkillDir: pluginSkillsDir })
       const listed = await ctx.skills.list({ cwd: workspace })
       const repoSkill = listed.find((s) => s.name === 'repo-local-tool')
       expect(repoSkill).toBeDefined()
@@ -96,7 +96,7 @@ describe('dsh workspace .agents/skills isolation', () => {
     new SkillRegistry(ctx)
     new FakeLoaderRegistry(ctx)
     try {
-      const fiber = await ctx.plugin(plugin, { bundledSkillDir: pluginSkillsDir })
+      const fiber = await ctx.use(plugin, { bundledSkillDir: pluginSkillsDir })
       const listed = await ctx.skills.list({ cwd: workspace })
       expect(listed.filter((s) => s.provider === 'mstar-workspace')).toEqual([])
       await fiber.dispose()

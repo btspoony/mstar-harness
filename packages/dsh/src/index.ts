@@ -110,7 +110,6 @@ export {
   readAgentFlow,
   recordDispatch,
   recordSettle,
-  recordWorkflowVerdict,
 } from './gates/agent-flow.ts'
 export type {
   AgentFlowEvent,
@@ -118,7 +117,6 @@ export type {
   SettleOutcome,
   WorkflowGateMode,
   WorkflowVerdict,
-  WorkflowVerdictInput,
 } from './gates/agent-flow.ts'
 export { Config, HarnessResolver, skillLocalConfig } from './gates/_shared.ts'
 export type { StatusGateAdvisory } from './gates/status.ts'
@@ -438,7 +436,7 @@ export function apply(ctx: Context, config: Config): void {
 
   const skillConfig = skillLocalConfig(config)
   if (skillConfig !== undefined) {
-    ctx.plugin(
+    ctx.use(
       { name: skillLocalName, inject: skillLocalInject, Config: SkillLocalSchema, apply: applySkillLocal },
       skillConfig,
     )

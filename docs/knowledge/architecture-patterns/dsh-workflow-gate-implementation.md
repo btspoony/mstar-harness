@@ -25,6 +25,8 @@ applies_when:
 
 ## Context
 
+> Historical: DSH removed the `workflow` and `ralph` tools in 0.3.0-rc.3; mstar deleted the workflow gate, ask cache and scripts in the 0.4.1 corridor alignment. The composition lessons below still generalize to other non-prompt-args gates.
+
 W-B3 (iter-<plan-id>, plan `<plan-id>`) implemented the four-tier `workflowGate` (off/warn/ask/hard) with P-a name allowlist, P-b lease attribution, P-c first-seen ask. Three composed-behavior defects survived task review and were only caught at plan QC — each is a pattern-level lesson. Capability model (what channels exist): `docs/knowledge/architecture-patterns/dsh-workflow-composition-gate-coverage.md`; this doc is the implementation-pattern companion.
 
 ## Guidance

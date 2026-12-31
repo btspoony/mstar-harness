@@ -1,4 +1,5 @@
 /**
+ * see packages/dsh/README.md
  * Manifest contract for the dsh web client module (plan
  * , Task 1 — AC anchor AC-8).
  *
@@ -19,8 +20,9 @@
  *
  * Assertions:
  * - `dsh.client.platform === 'web'` and `dsh.client.inject` is the exact
- *   string array the boot graph injects as edges, and every inject row is a
- *   declared `peerDependencies` entry;
+ *   informational dependency-name array of the client half; DSH reads it as
+ *   package metadata, not Cordis service injection, and every row is declared
+ *   by this package (peer or dev dependency);
  * - the legacy top-level `dshClient` key is GONE (upstream has no
  *   compatibility fallback — a resurrected old field would silently
  *   un-discover the plugin);
@@ -45,17 +47,18 @@ import { join, normalize, relative } from 'node:path'
 const PKG_DIR = join(import.meta.dir, '..')
 const pkg = JSON.parse(readFileSync(join(PKG_DIR, 'package.json'), 'utf8')) as Record<string, unknown>
 
-/** The inject faces the boot graph wires as edges — documented contract (plan sidebar §L1.4). */
+/** Informational package-name dependencies of the client half. see packages/dsh/README.md */
 const EXPECTED_INJECT = [
-  '@deepseek-ai/dsh-client-store',
-  '@deepseek-ai/dsh-client-ui-conversation',
-  '@deepseek-ai/dsh-client-locale',
-  // The panel's data path: the shared `/api` typert gateway lives on the
-  // client `connection` service, so the panel row waits for it.
+  '@deepseek-ai/dsh-api-session-controller',
   '@deepseek-ai/dsh-client-connection',
-  // The right-Sidebar tab-type registry + keyed seats the panel registers
-  // into (the two-stage seat contract).
+  '@deepseek-ai/dsh-client-locale',
+  '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-renderer',
+  '@deepseek-ai/dsh-client-ui-sidebar',
   '@deepseek-ai/dsh-client-ui-sidebar-right',
+  '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-theme',
+  '@deepseek-ai/dsh-session',
 ]
 
 describe('manifest contract: dsh.client (upstream client-modules discovery)', () => {
@@ -73,16 +76,15 @@ describe('manifest contract: dsh.client (upstream client-modules discovery)', ()
     expect((client.inject as unknown[]).every((i) => typeof i === 'string')).toBe(true)
   })
 
-  it('every dsh.client.inject row is a declared peerDependency (a named package is a declared peer)', () => {
-    // The repo contract: a package named in `dsh.client.inject` must be a
-    // declared peer — consumers resolve every injected face from their own
-    // dependency graph, and a missing peer is a boot failure on the user's
-    // install, not here. The reverse combination (a peer absent from inject)
-    // is allowed; this direction is not.
+  it('every dsh.client.inject row names a package declared by this manifest', () => {
+    // see packages/dsh/README.md — DSH reads inject as informational package-name metadata, not Cordis
+    // service injection; the client entry's own `export const inject` owns
+    // service waits. Keep the rows tied to packages this manifest declares.
     const peers = pkg.peerDependencies as Record<string, string> | undefined
+    const dev = pkg.devDependencies as Record<string, string> | undefined
     const client = (pkg.dsh as Record<string, unknown>).client as Record<string, unknown>
     for (const name of client.inject as string[]) {
-      expect(peers?.[name], `${name} is injected but not declared in peerDependencies`).toBeTypeOf('string')
+      expect(peers?.[name] ?? dev?.[name], `${name} is listed in dsh.client.inject but not declared`).toBeTypeOf('string')
     }
   })
 

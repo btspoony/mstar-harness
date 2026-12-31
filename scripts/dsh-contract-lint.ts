@@ -7,7 +7,7 @@
  *
  * 1. Seat bounding (#555 acceptance 1) — every Assignment in
  *    `skills/mstar-host/references/hosts/dsh.md` and
- *    `packages/dsh/workflows/README.md`
+ *    `skills/mstar-dispatch-gates/references/dispatch-and-assignment.md`
  *    that the engine's own field gate demands bounding fields for (a review
  *    seat, or an `audit` round) must carry a `Budget` label AND a `Return shape`
  *    label. The engine decides: each `## Assignment` segment is handed whole to
@@ -65,14 +65,14 @@ import {
 /** The dsh host documents the gates read (relative to the repo root). */
 export const DOCS = [
   "skills/mstar-host/references/hosts/dsh.md",
-  "packages/dsh/workflows/README.md",
+  "skills/mstar-dispatch-gates/references/dispatch-and-assignment.md",
 ] as const;
 
 /** The document that must keep naming every carrier tool. */
 export const TEAM_DOC = "skills/mstar-host/references/hosts/dsh.md";
 
 /** The canonical seat-template document: check 1 must keep reading segments from it. */
-export const SEAT_TEMPLATE_DOC = "packages/dsh/workflows/README.md";
+export const SEAT_TEMPLATE_DOC = "skills/mstar-dispatch-gates/references/dispatch-and-assignment.md";
 
 /** The dsh package whose README language pair is pinned. */
 export const README_RECORDER = "packages/dsh/README.i18n.yaml";

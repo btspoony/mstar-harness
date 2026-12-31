@@ -23,10 +23,9 @@
  */
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { asRecord, COLLABORATION_DB_FILE } from './_shared.ts'
+import { asRecord, COLLABORATION_DB_FILE, normalizeWorkflowName } from './_shared.ts'
 import type { HarnessResolver } from './_shared.ts'
 import { truncateLedgerField } from './agent-flow.ts'
-import { normalizeWorkflowName } from './workflow-policy.ts'
 
 /** Logger label for the goal bridge (dsh logger naming: `<scope>/<subject>`). */
 export const GOAL_BRIDGE_LOGGER = 'mstar/goal-bridge'

@@ -1,11 +1,12 @@
 /**
+ * see packages/dsh/README.md
  * Shared REAL-composition boot for `@mstar-harness/dsh` tests (
  * pattern, extended for the Task 3 status gate): boots the REAL-composition
- * app by mounting the seam rows directly with `ctx.plugin` in the exact
+ * app by mounting the seam rows directly with `ctx.use` in the exact
  * order the dsh app composes them (skill → system-prompt → tools → commands
  * → mstar), applying the plugin Config through the shipping schemastery
  * validation — entry/config semantics and fiber mounting are cordis's own
- * `ctx.plugin` path, with no `@cordisjs/plugin-loader` involved (the plugin
+ * `ctx.use` path, with no `@cordisjs/plugin-loader` involved (the plugin
  * bundle carries no bare `cordis` dependency; only `@deepseek-ai/cordis`).
  *
  * Seam boundary: dev-time the dsh seam packages resolve from the npm registry
@@ -971,10 +972,6 @@ export interface BootOptions {
   rolePresets?: Record<string, string>
   /** Dispatch-role gate mode (Config `roleGate`). */
   roleGate?: 'off' | 'warn' | 'hard'
-  /** Workflow/ralph gate mode (Config `workflowGate`,). */
-  workflowGate?: 'off' | 'warn' | 'ask' | 'hard'
-  /** Workflow name allowlist (Config `workflowNames`; empty/absent ⇒ every name unknown). */
-  workflowNames?: string[]
   /**
    * Seed a minimal v2 tree (root status.json + one active workflow snapshot)
    * under the boot harness dir BEFORE the plugin applies — the v3
@@ -1312,7 +1309,7 @@ export async function seedHarness(harnessDir: string, files: Record<string, stri
 
 /**
  * Boot a REAL-composition app: mount the seam rows directly with
- * `ctx.plugin` in the dsh app's row order, applying the mstar plugin Config
+ * `ctx.use` in the dsh app's row order, applying the mstar plugin Config
  * through the shipping schemastery validation. No `@cordisjs/plugin-loader`:
  * the bundle depends only on `@deepseek-ai/cordis`.
  * @param options - config override and root placement.
@@ -1484,8 +1481,6 @@ export async function bootApp(options: BootOptions = {}): Promise<BootResult> {
   if (options.roleMap !== undefined) config.roleMap = options.roleMap
   if (options.rolePresets !== undefined) config.rolePresets = options.rolePresets
   if (options.roleGate !== undefined) config.roleGate = options.roleGate
-  if (options.workflowGate !== undefined) config.workflowGate = options.workflowGate
-  if (options.workflowNames !== undefined) config.workflowNames = options.workflowNames
 
   const ctx = new Context()
   ctx.baseUrl = pathToFileURL(root).href + '/'
@@ -1581,12 +1576,12 @@ export async function bootApp(options: BootOptions = {}): Promise<BootResult> {
     const mod = modules.get(row.name)
     if (mod === undefined) throw new Error(`unexpected boot row: ${row.name}`)
     const mountable = (mod as { default?: unknown }).default ?? mod
-    // `ctx.plugin` validates a plain config object against the plugin's
+    // see packages/dsh/README.md — `ctx.use` validates a plain config object against the plugin's
     // schemastery `Config` (the same validation the loader applied to rows).
     // The fiber handle is captured SYNCHRONOUSLY (the plugin call returns the
     // wrapped fiber; the await only settles activation) — the entry-config
     // resolver above reads it from inside the activation window.
-    const pending = ctx.plugin(mountable as Parameters<Context['plugin']>[0], row.name === '@mstar-harness/dsh' && Object.keys(config).length > 0 ? config : undefined)
+    const pending = ctx.use(mountable as Parameters<Context['use']>[0], row.name === '@mstar-harness/dsh' && Object.keys(config).length > 0 ? config : undefined)
     if (row.name === 'dsh-llm-fallbacks') fallbacksFiberBox.fiber = pending
     const fiber = await pending
     // The fallbacks row handle  the

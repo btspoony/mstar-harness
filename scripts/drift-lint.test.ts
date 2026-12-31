@@ -2746,7 +2746,6 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
       "INSTALL.md": install,
       "packages/sample/README.md": packageReadme,
       "packages/dsh/bundle/README.md": "",
-      "packages/dsh/workflows/README.md": "",
       "packages/dsh/docs/DETAIL.md": "",
       "docs/migration-5.0.md": "`mstar report` `mstar_report` `store init --discard-legacy`\n",
       "CHANGELOG.md": "`mstar report` `mstar_report` `store init --discard-legacy`\n",
@@ -2776,21 +2775,15 @@ describe("checkUserFacingDocReferences — Guard 20 user-facing doc references",
     });
   });
 
-  test("dsh bundle, workflows, and DETAIL docs are included in Guard 20 scans", () => {
+  test("dsh bundle and DETAIL docs are included in Guard 20 scans", () => {
     withTempDir((dir) => {
       writeRepo(dir, "");
       writeTree(dir, {
         "packages/dsh/bundle/README.md": "`mstar report`\n",
-        "packages/dsh/workflows/mstar-demo-flow.js": "",
-        "packages/dsh/workflows/README.md":
-          "Throws `mstar-demo-flow missing args`.\n`mstar-unknown-flow missing args`\n`mstar_report`\n",
         "packages/dsh/docs/DETAIL.zh.md": "`skill.lint`\n",
       });
       const result = checkRepo(dir);
       expect(result.failures.some((row) => row.includes("packages/dsh/bundle/README.md:1"))).toBe(true);
-      expect(result.failures.some((row) => row.includes("packages/dsh/workflows/README.md:1"))).toBe(false);
-      expect(result.failures.some((row) => row.includes("packages/dsh/workflows/README.md:2"))).toBe(true);
-      expect(result.failures.some((row) => row.includes("packages/dsh/workflows/README.md:3"))).toBe(true);
       expect(result.failures.some((row) => row.includes("packages/dsh/docs/DETAIL.zh.md:1"))).toBe(true);
     });
   });

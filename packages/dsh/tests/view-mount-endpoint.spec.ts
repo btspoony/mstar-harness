@@ -89,7 +89,7 @@ function gatewayWithFakeStart(
 describe('viewMount endpoint — registration on the shared /api gateway', () => {
   it('serves mstar/viewMount from the composed plugin beside the picker write', async () => {
     const app = (booted = await bootApp({ sessionsService: 'fake' }))
-    await app.ctx.plugin(TypertRegistry)
+    await app.ctx.use(TypertRegistry)
     const registry = app.ctx.get('typert') as { local: { get(endpoint: string): unknown } }
     const descriptor = registry.local.get(VIEW_MOUNT_ENDPOINT) as Record<string, unknown> | undefined
     expect(descriptor).toMatchObject({

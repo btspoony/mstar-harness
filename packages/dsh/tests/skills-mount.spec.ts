@@ -256,13 +256,13 @@ describe('skills mount via the plugin (real composition)', () => {
       new SkillRegistry(ctx)
       new FakeLoaderRegistry(ctx)
       try {
-        const fiber = await ctx.plugin(plugin, { skillRoots: [tempRoot] })
+        const fiber = await ctx.use(plugin, { skillRoots: [tempRoot] })
         expect((await ctx.skills.list()).map((skill) => skill.name)).toContain('temp-one')
 
         await fiber.dispose()
         expect(await ctx.skills.list()).toEqual([])
 
-        const reloaded = await ctx.plugin(plugin, { skillRoots: [tempRoot] })
+        const reloaded = await ctx.use(plugin, { skillRoots: [tempRoot] })
         expect((await ctx.skills.list()).map((skill) => skill.name)).toContain('temp-one')
         await reloaded.dispose()
         expect(await ctx.skills.list()).toEqual([])

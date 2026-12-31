@@ -1207,7 +1207,6 @@ export function checkCliCitationsInText(
     cliCommands: Set<string>;
     binNames: string[];
     lineBase?: number;
-    /** see packages/dsh/workflows/README.md - non-CLI identifiers sharing the bin prefix. */
     nonBinPrefixes?: ReadonlySet<string>;
   },
 ): { cliCitationsChecked: number; failures: string[] } {
@@ -3155,7 +3154,6 @@ const RETIRED_COMMAND_IDS: Readonly<Record<string, true>> = {
 export const TOOL_ADMISSION_MANIFEST = "scripts/tool-admission.manifest.json";
 const USER_FACING_DSH_DOCS = [
   "packages/dsh/bundle/README.md",
-  "packages/dsh/workflows/README.md",
 ] as const;
 
 /** Derive admitted native host tool names from `scripts/tool-admission.manifest.json`.
@@ -3313,16 +3311,6 @@ export function checkUserFacingDocReferences(
     [...RUNTIME_TOOL_PROFILE, ...MAINTENANCE_TOOL_PROFILE]
       .map((id) => `mstar_${id.split(".")[0]!.replace(/-/g, "_")}`),
   );
-  // why: packages/dsh/workflows/README.md quotes thrown workflow error prefixes
-  // like `mstar-audit-fanout missing args: ...`; derive those module names from disk.
-  const dshWorkflowsDir = join(repoRoot, "packages/dsh/workflows");
-  const dshWorkflowNames = existsSync(dshWorkflowsDir)
-    ? new Set(
-        readdirSync(dshWorkflowsDir, { withFileTypes: true })
-          .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
-          .map((entry) => entry.name.slice(0, -".js".length)),
-      )
-    : undefined;
   const collection = collectUserFacingDocFiles(repoRoot);
   failures.push(...collection.failures);
 
@@ -3353,7 +3341,6 @@ export function checkUserFacingDocReferences(
           cliCommands: guardCliCommands,
           binNames: opts.binNames,
           lineBase: index,
-          nonBinPrefixes: rel === "packages/dsh/workflows/README.md" ? dshWorkflowNames : undefined,
         });
         cliCitationsChecked += cited.cliCitationsChecked;
         failures.push(...cited.failures.map((row) => row.replace(" citation references ", " references ")));

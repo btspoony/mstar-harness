@@ -147,12 +147,12 @@ export function registerHarnessPrompt(
         order: HARNESS_RULES_SECTION_ORDER,
         text: (context) => {
           const harnessDir = resolveAssemblyHarnessDir(context, options.resolver, bootHarnessDir)
-          const teamMounted = teamLayerMounted(ctx)
+          const teamActive = teamActiveFor(ctx, context)
           const payload = statusCache.payloadFor(context)
           if (payload === undefined || hasActiveWorkflow(payload)) {
-            return harnessRulesText(harnessDir, sectionEnforcement(harnessDir), teamMounted)
+            return harnessRulesText(harnessDir, sectionEnforcement(harnessDir), teamActive)
           }
-          return teamMounted ? TEAM_DELEGATION_CONTRACT : ''
+          return teamActive ? TEAM_DELEGATION_CONTRACT : ''
         },
       })
       disposeContext = view.context({
@@ -208,30 +208,38 @@ function sectionEnforcement(harnessDir: string | null): EnforcementFlag {
 /** see docs/knowledge/architecture-patterns/dsh-delegation-channel-contract.md — appended only while Agent Teams is mounted. */
 const TEAM_DELEGATION_CONTRACT = [
   'delegation: Agent Teams is mounted — writable work defaults to one durable teammate per writable track: `subagent` / `subagent_fork` creates that teammate on a Team-mode root, and that teammate is reused through `send_message` instead of one creation call per task; `team_task_*` is the shared board coordinating the work.',
-  'read-only: 1–2 read-only seats go to `subagent` only (a `subagent_fork` inherits the completed conversation, so review and audit seats would lose their fresh context); on a Team-mode root that same call also creates a continuable child, which is reused by name, so a read-only seat is not a free one. Fan-out of 3+ goes to `workflow`, whose children are fresh one-shot subagents and never join the team; a profile that disables the direct `subagent` rows carries read-only work of any size through `workflow`, whose script is chosen by the work.',
-  'dispatch prompt: every delegation prompt — `workflow agent()` included — opens with YAML front matter `execute_as: <role>` and "## Assignment"; the role gate cannot repair a header-less `workflow` child.',
+  'read-only: 1–2 read-only seats go to `subagent` only (a `subagent_fork` inherits the completed conversation, so review and audit seats would lose their fresh context); on a Team-mode root that same call also creates a continuable child, which is reused by name, so a read-only seat is not a free one. Fan-out of 3+ starts multiple `subagent` calls (in Agent Mode, call `tools.subagent` from one `run_code` program; collect with `wait_agent` or the completion notices); these children are fresh one-shot subagents and never join the team.',
+  'dispatch prompt: every delegation prompt (including `tools.subagent` called from `run_code`) opens with YAML front matter `execute_as: <role>` and "## Assignment"; the role gate cannot repair a header-less dispatch.',
   'carrier: each Assignment rides exactly one gated carrier (`subagent`/`subagent_fork` `prompt`, `team_task_create.description`, `team_task_update.description`, or `send_message.message`).',
 ].join('\n')
 
 const DSH_DELIVERY_DISCIPLINE =
   'leaf delivery: leaf subagents return their final Completion Report in the closing message, never via the `report` tool (`reportDelivery: quiet` strands reports).'
 
-function teamLayerMounted(ctx: Context): boolean {
+interface AgentTeamsView {
+  isEnabled(agent: unknown): boolean
+}
+
+/** A Team contract is injected only when the carrying agent's Team mode is on. see packages/dsh/README.md */
+function teamActiveFor(ctx: Context, context: object): boolean {
+  const agent = (context as { agent?: unknown } | null | undefined)?.agent
+  if (agent === undefined || agent === null) return false
   try {
-    return ctx.get('agentTeams') !== undefined
+    const teams = ctx.get('agentTeams') as AgentTeamsView | undefined
+    return typeof teams?.isEnabled === 'function' && teams.isEnabled(agent) === true
   } catch {
     return false
   }
 }
 
-function harnessRulesText(harnessDir: string | null, enforcement: EnforcementFlag, teamMounted: boolean): string {
+function harnessRulesText(harnessDir: string | null, enforcement: EnforcementFlag, teamActive: boolean): string {
   return [
     'This session runs under the Morning Star (mstar) harness: prompts and tool calls are governed by the harness gates and rules.',
     `enforcement: ${enforcement.hard ? 'hard' : 'soft'}`,
     `harness dir: ${stripInterpolationHazard(harnessDir ?? 'none')}`,
     'For lifecycle, routing, authorization, or delivery work, read `skill://mstar-harness-core` — the authoritative harness entry point. Standalone Layer 3 pure domain skills load on demand without requiring `mstar-harness-core` first.',
     DSH_DELIVERY_DISCIPLINE,
-    ...(teamMounted ? [TEAM_DELEGATION_CONTRACT] : []),
+    ...(teamActive ? [TEAM_DELEGATION_CONTRACT] : []),
   ].join('\n')
 }
 

@@ -261,7 +261,7 @@ describe("entry wiring — ctx.inject(['llm-fallbacks']) conditional child re-fi
     expect(fallbacksService(app.ctx)).toBeUndefined()
 
     const first = new FakeSeedsService({ roles: [] })
-    const fiber1 = await app.ctx.plugin(fallbacksProvider(first))
+    const fiber1 = await app.ctx.use(fallbacksProvider(first))
     await waitFor(() => first.declareCalls.length === 1)
     const expectedIds = subagentRoleIds(REAL_MIRROR)
     expect(first.declareCalls[0]!.map((d) => d.id).sort()).toEqual([...expectedIds].sort())
@@ -270,7 +270,7 @@ describe("entry wiring — ctx.inject(['llm-fallbacks']) conditional child re-fi
     expect(fallbacksService(app.ctx)).toBeUndefined()
 
     const second = new FakeSeedsService({ roles: [] })
-    const fiber2 = await app.ctx.plugin(fallbacksProvider(second))
+    const fiber2 = await app.ctx.use(fallbacksProvider(second))
     await waitFor(() => second.declareCalls.length === 1)
     expect(second.declareCalls[0]).toEqual(first.declareCalls[0])
     await fiber2.dispose()
@@ -280,7 +280,7 @@ describe("entry wiring — ctx.inject(['llm-fallbacks']) conditional child re-fi
     const app = booted = await bootApp()
     const failing = new FakeSeedsService({ roles: [] })
     failing.declareSeeds = async () => { throw new Error('settings write failed') }
-    const fiber = await app.ctx.plugin(fallbacksProvider(failing))
+    const fiber = await app.ctx.use(fallbacksProvider(failing))
     await waitFor(() => failing.readbackCalls >= 1)
     await delay(50)
     expect(fallbacksService(app.ctx)).toBeDefined()

@@ -1,10 +1,11 @@
 /**
+ * see packages/dsh/README.md
  * Task 1 — probe foundation  the
  * capability probe distinguishes mounted / unmounted / disabled fallbacks
  * (service-first, loader-entries fallback).
  *
  * Composition case (b) applies the REAL registry `dsh-llm-fallbacks` through
- * the harness real-composition boot (`bootApp` + `ctx.plugin`): its consumed
+ * the harness real-composition boot (`bootApp` + `ctx.use`): its consumed
  * service-surface assertion is the executable STOP gate for caret-range
  * drift — a resolver that drops or reshapes a member mstar reads fails HERE,
  * not silently in production.
@@ -73,8 +74,8 @@ describe('fallbacks probe — mounted / unmounted / disabled', () => {
     // namespace's `provide` is declared `readonly` (metadata read by
     // loaders), which the cordis registry's mutable array type rejects —
     // same entry-shape cast the harness boot applies to seam rows.
-    const fallbacksPlugin = fallbacks as unknown as Parameters<Context['plugin']>[0]
-    await app.ctx.plugin(fallbacksPlugin)
+    const fallbacksPlugin = fallbacks as unknown as Parameters<Context['use']>[0]
+    await app.ctx.use(fallbacksPlugin)
 
     expect(fallbacksMounted(app.ctx)).toBe(true)
     const service = fallbacksService(app.ctx)

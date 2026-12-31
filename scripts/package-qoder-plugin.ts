@@ -187,8 +187,6 @@ export function qoderSkillDocument(file: string, source: string, nodeFloor?: str
   } else if (file === "skills/mstar-audit/references/pr-review-operations.md") {
     result = replaceRequired(result, /\(omp: the seat's card \/ `read agent:\/\/<id>`; a result that already reached the main agent is a completion whatever the card says\)/, "(a result that already reached the main agent is a completion)");
     result = replaceRequired(result, /^\*\*Host difference\*\* — nudging needs .*$/m, "**Host difference** — nudge a running seat only when the current Qoder session exposes a supported message operation. Otherwise keep the tier, shared cap and remaining budget in the dispatch prompt, and read overrun declarations from the returned result.");
-  } else if (file === "skills/mstar-audit/references/command-entries/amazing-pr-review.md") {
-    result = result.replace("; on dsh, the `deep` tier's seats run the native `workflow` script `mstar-pr-seats` (`mstar-host/references/hosts/dsh.md`, `packages/dsh/workflows/`)", "");
   } else if (file === "skills/mstar-iteration/references/pr-helper-discovery.md") {
     result = replaceRequired(result, /^\| `babysit` \/ `\*-babysit` \|.*$/m, "| `babysit` / `*-babysit` | Discover available skills by name through the Qoder session. |");
     result = replaceRequired(result, /^\| `greploop`（optional） \|.*$/m, "| `greploop`（optional） | Discover by name through the Qoder session; only adopt when the repo uses Greptile / has greploop. |");

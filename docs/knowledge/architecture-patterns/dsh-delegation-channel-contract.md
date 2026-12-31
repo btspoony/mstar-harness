@@ -1,7 +1,7 @@
 ---
 module: packages/dsh
 date: 2026-10-19
-last_updated: 2026-12-17
+last_updated: 2026-12-31
 severity: medium
 track: knowledge
 problem_type: architecture_pattern
@@ -11,7 +11,6 @@ tags:
   - delegation
   - agent-teams
   - subagent
-  - workflow
   - channel-contract
 related_components:
   - skills/mstar-host/references/hosts/dsh.md
@@ -22,7 +21,6 @@ related_components:
   - "@deepseek-ai/dsh-tool-agent-team"
   - "@deepseek-ai/dsh-tool-subagent-control"
   - "@deepseek-ai/dsh-tool-subagent"
-  - "@deepseek-ai/dsh-tool-workflow"
 applies_when:
   - routing MStar delegation on a dsh session
   - designing a gate, ledger, or panel surface that must cover every delegation channel
@@ -30,24 +28,26 @@ applies_when:
 plan_id: "<plan-id>, <plan-id>, <plan-id>"
 ---
 
-# dsh delegation channels: one contract, three transports
+# dsh delegation channels: one contract across subagent and Agent Teams carriers
 
 ## Context
 
-dsh ships three model-facing delegation surfaces, and a profile can expose several at once:
-`subagent`/`subagent_fork` (activation + the child's settlement notice; in rc.3 the same call is
-also how a durable teammate is created), the Agent Teams layer (the `team_task_*` board,
-`send_message`, `wait_agent`; a teammate IS a continuable subagent child), and `workflow` (a JS
-script over fresh one-shot `agent()` calls). MStar originally keyed host detection, the Assignment
+dsh ships two model-facing delegation surfaces, and a profile can expose several at once:
+`subagent`/`subagent_fork` (activation + the child's settlement notice; the same call is
+also how a durable teammate is created), and the Agent Teams layer (the `team_task_*` board,
+`send_message`, `wait_agent`; a teammate IS a continuable subagent child). DSH removed the
+`workflow` and `ralph` tools in 0.3.0-rc.3; the plugin's workflow gate, scripts and prompt guidance
+were retired in the 0.4.1 corridor alignment. MStar originally keyed host detection, the Assignment
 dispatch gate, and the agent-flow ledger on the `subagent` tool alone — so a team-only profile was
-invisible, ungated, and unrecorded. The rc.3 contract that holds:
+invisible, ungated, and unrecorded. The contract that holds:
 
 - **Selection is by work shape, not by tool preference.** One self-contained Assignment →
   `subagent`. Multi-seat / role-persistent / multi-round → Agent Teams. Read-only N≥3 fan-out →
-  `workflow` (chunked to the 8-slot child pool). Skills must capability-detect and never assume a
-  tool exists.
+  multiple `subagent` calls (in Agent Mode, call `tools.subagent` from one `run_code` program and
+  collect with `wait_agent` or the completion notices). Skills must capability-detect and never
+  assume a tool exists.
 - **One gate stack covers every carrier.** `DEFAULT_DISPATCH_TOOLS` stays
-  `['subagent','subagent_fork']`; the three rc.3 team carriers
+  `['subagent','subagent_fork']`; the three team carriers
   (team_task_create/update.description, send_message.message) route through the same core via a
   separate non-terminal branch. The gate fires only on Assignment-shaped text.
 - **The ledger never settles at tool return.** `subagent` / `subagent_fork` return
@@ -61,6 +61,10 @@ invisible, ungated, and unrecorded. The rc.3 contract that holds:
   1–32 lower-case letters, digits and hyphens starting with a letter, `lead` reserved, unique among
   one creator's children), resolved through `ctx.get('subagents')` (`namesOf` / `resolveName` /
   `listDescendants`). Refusals are `INVALID_AGENT_NAME` / `DUPLICATE_AGENT_NAME`.
+- **The Agent Teams contract is injected only while Team mode is on.** The `agentTeams` service is
+  mounted by `dsh-base` even when Team mode is off, so presence alone is not the signal: the
+  system-prompt provider checks `agentTeams.isEnabled(agent)` for the carrying session, matching
+  the host's per-root tool visibility.
 
 ## Guidance
 
@@ -73,9 +77,8 @@ invisible, ungated, and unrecorded. The rc.3 contract that holds:
   `provisioning` / `failed` member phase; the board's `writeScopes` is advisory — isolation comes
   from worktrees.
 - Capacity: width comes from the subagent activation pool (`maxActiveSubagents` 8 with hard reject —
-  no queue) and `maxDepth` 1, plus the board's `maxTasks` 256; workflow
-  `maxConcurrentAgents = min(16, cores−2)` is independent of both, so fan-out templates must chunk
-  to the pool width themselves.
+  no queue) and `maxDepth` 1, plus the board's `maxTasks` 256. Fan-out programs must keep the
+  number of in-flight child activations within the pool width.
 - Panel honesty: project the durable `continuation` row and derive a distinct non-running entity
   state; deriving `running` from "dispatch without a paired settle" turns protocol-standard task
   writes into phantom work.
@@ -124,7 +127,7 @@ pair is exactly as discoverable as the slot it points at.
 
 ## Prompt-carried delegation contract and its recorded cost
 
-`mstar:harness-rules` (`packages/dsh/src/gates/system-prompt.ts`) appends the delegation contract only when the Agent Teams service is mounted — without it the `team_task_*` board does not exist, so the contract's first line would name a board the session cannot write to. The mount check is read per assembly, not at apply, because the service may land after this plugin's apply on some compositions. The contract carries the two facts that are otherwise reachable only through `mstar-host` → `skills/mstar-host/SKILL.md` (§ `dsh`), which a coordinator that is mid-task on something else does not open; a session that never reads it dispatches writable work without a board row and hand-writes header-less `workflow agent()` prompts, and neither the dispatch gate (no pre-start seam on `workflow`) nor the role gate (reads only `execute_as`) can correct that after the fact.
+`mstar:harness-rules` (`packages/dsh/src/gates/system-prompt.ts`) appends the delegation contract only while `agentTeams.isEnabled(agent)` is true for the carrying session. `dsh-base` mounts the `agentTeams` service even when Team mode is off, and `tool-agent-team` hides `team_task_*` per root until the mode is enabled — so service presence alone would name a board the session cannot write to. The check is read per assembly with the assembly's `agent`; the service may land after this plugin's apply on some compositions. The contract carries the facts otherwise reachable only through `mstar-host` → `skills/mstar-host/SKILL.md` (§ `dsh`), which a coordinator that is mid-task on something else does not open. Header-less prompts are still corrected by the hard dispatch/role gates via `execute_as`.
 
 Recorded cost of that gate: on a NON-Team composition, where `subagent` is the delegation channel, the contract's dispatch-header rule is withheld. Under `hard` enforcement the dispatch/role gates still deny a header-less `subagent` prompt (`DEFAULT_DISPATCH_TOOLS`, declared in the dispatch.ts carrier leaf), but the default deployment is soft/warn-only, so there the rule is simply uncovered. Shipping the header rule unconditionally would close it; that is a separate behaviour change.
 

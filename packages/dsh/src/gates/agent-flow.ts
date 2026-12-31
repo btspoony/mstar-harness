@@ -33,7 +33,7 @@ import {
   type SubagentSurface,
   type TeamServiceContext,
 } from './team-identity.ts'
-import { normalizeWorkflowName } from './workflow-policy.ts'
+import { normalizeWorkflowName } from './_shared.ts'
 
 /** Default native-ledger read window. */
 export const AGENT_FLOW_DEFAULT_LIMIT = 50
@@ -55,7 +55,7 @@ export const AGENT_FLOW_TEAM_CHILD_CAPACITY = 1024
  * Session, or the unparented bucket — the only cross-parent scope). The record
  * count is deliberately NOT bounded by the scope's in-flight dispatch count: a
  * record no in-flight ref can ever claim is a legitimate leftover (a re-woken
- * child, a non-Assignment `subagent` child, a `workflow agent()` child), and
+ * child, a non-Assignment `subagent` child), and
  * refusing it would let it spend the chance of a genuine early end whose ref is
  * still waiting. Capacity is a memory bound only, so overflow replaces the
  * OLDEST record of the scope with an eviction marker: the dispatch that would
@@ -182,10 +182,9 @@ export type WorkflowStopReason = 'completed' | 'cancelled' | 'error'
  */
 export type WorkflowVerdict = DispatchVerdict | 'ask'
 /**
- * The workflow/ralph gate mode (Config `workflowGate` — plan
- * verdict rows), recorded on every verdict row.
- * `off` rows never exist: the gate short-circuits `off` BEFORE the policy,
- * so no verdict is produced.
+ * Historical workflow/ralph gate mode recorded on legacy verdict rows.
+ * Current DSH releases no longer expose the workflow or ralph tools, so these
+ * rows are read-only history and are never written again.
  */
 export type WorkflowGateMode = 'off' | 'warn' | 'ask' | 'hard'
 
@@ -348,7 +347,7 @@ export type AgentFlowEvent =
       workflow?: string
       /** `objective` for ralph calls — the ralph identity. */
       objective?: string
-      /** The effective `workflowGate` mode at decision time (never `off` — off records nothing). */
+      /** Historical gate mode recorded when the row was written. see packages/dsh/README.md */
       mode: WorkflowGateMode
       /** The gate verdict (ok/advisory/denied/ask). */
       verdict: WorkflowVerdict
@@ -1116,89 +1115,6 @@ export function recordWorkflowEvent(input: {
   return true
 }
 
-/**
- * Input for {@link recordWorkflowVerdict} — one gated workflow/ralph call's
- * decision identity (verdict +
- * metaName/objective + mode).
- */
-export interface WorkflowVerdictInput {
-  /** The resolved `{HARNESS_DIR}` the row records into. */
-  harnessDir: string
-  /** The in-flight tool call (structural read for the carrying session id). */
-  exec?: unknown
-  /** The matched tool name (`'workflow'` | `'ralph'`). */
-  tool: 'workflow' | 'ralph'
-  /** `meta.name` for workflow calls (the P-a/P-c allowlist identity). */
-  workflow?: string
-  /** `objective` for ralph calls (the ralph identity). */
-  objective?: string
-  /** The effective `workflowGate` mode at decision time. */
-  mode: WorkflowGateMode
-  /** The gate verdict. */
-  verdict: WorkflowVerdict
-  /** The policy violation code (advisory/ask/denied rows only). */
-  code?: string
-  /** The authorized directory and original generation selected by the gate. */
-  workflowId: string
-  resolvedWorkflowDir: string
-  selectedGeneration: DshSelectedGeneration
-}
-
-/**
- * Record one workflow/ralph gate verdict row . Fully
- * try/catch-contained — NEVER throws into the gate (`gateWorkflow` calls
- * this on EVERY policy decision); a failing record logs only
- * (`mstar/agent-flow`), so a ledger write never crashes or alters a
- * workflow call. The event is serialized lossless — optional fields
- * (`agent` / `workflow` / `objective` / `code`) omit when absent; the
- * display identity fields (`workflow` / `objective`) are capped at the
- * ledger boundary (same discipline as the W-B2 name cap) and the ralph
- * `objective` is routed through the SHARED `normalizeWorkflowName` strip at
- * this write boundary (— control-char discipline parity with the
- * name/label/phase fields; the gate already normalizes `workflow`). The
- * Persisted rows are JSON-serialized, so control characters cannot corrupt
- * the native ledger boundary; the panel view still normalizes hostile display
- * text. Malformed input is a caller bug — strict narrowing applies on READ,
- * never here.
- * @param input - the gate's decision identity (see {@link WorkflowVerdictInput}).
- */
-export function recordWorkflowVerdict(input: WorkflowVerdictInput): void {
-  try {
-    const workflowDir = input.resolvedWorkflowDir
-    if (workflowDir === '') {
-      log('warn', 'workflow verdict record refused — empty gate-resolved workflow directory')
-      return
-    }
-    const agent = input.exec !== undefined ? agentOfExec(input.exec) : undefined
-    const callId = input.exec !== undefined ? callIdOf(input.exec) : undefined
-    const event: AgentFlowEvent = {
-      v: 1,
-      ts: Date.now(),
-      kind: 'workflow-verdict',
-      ...(agent !== undefined ? { agent } : {}),
-      tool: input.tool,
-      ...(input.workflow !== undefined && input.workflow !== ''
-        ? { workflow: truncateLedgerField(input.workflow, WORKFLOW_LEDGER_MAX_NAME_LENGTH) }
-        : {}),
-      ...(input.objective !== undefined && input.objective !== ''
-        ? { objective: truncateLedgerField(normalizeWorkflowName(input.objective), WORKFLOW_LEDGER_MAX_NAME_LENGTH) }
-        : {}),
-      mode: input.mode,
-      verdict: input.verdict,
-      ...(input.code !== undefined && input.code !== '' ? { code: input.code } : {}),
-    }
-    if (appendEvent(input.workflowId, event, callIdentity('workflow-verdict', agent, callId), input.harnessDir, input.selectedGeneration)) {
-      try {
-        invalidator?.(input.harnessDir)
-      } catch (error) {
-        log('error', `catalog invalidation failed (contained): ${errorMessage(error)}`)
-      }
-    }
-  } catch (error) {
-    log('error', `workflow verdict record failed (contained — the gate proceeds): ${errorMessage(error)}`)
-  }
-}
-
 /** Narrow one native JSON row to a valid v1 projected event (malformed rows → undefined). */
 function eventFromUnknown(value: unknown): AgentFlowLedgerEvent | undefined {
   const rec = asRecord(value)
@@ -1676,11 +1592,12 @@ function sweepUnclaimableChildEnds(pairing: AgentFlowPairing): void {
 
 /**
  * Keep one child `subagent/end` that arrived before its activation pairing was
+ * see packages/dsh/README.md
  * keyed. Admission is PER DIRECT PARENT and deliberately narrow: a record is
  * kept only while its own parent still has a dispatch in flight — never past
  * that window — but the count is NOT bounded by the parent's in-flight refs. A
  * record no ref can ever claim (a re-woken child's end, a non-Assignment
- * `subagent` child, a `workflow agent()` child) is a legitimate leftover, and
+ * `subagent` child) is a legitimate leftover, and
  * bounding the store by the ref count would make it spend the chance of a
  * genuine early end whose ref is still waiting. The one bound is the per-scope
  * capacity {@link AGENT_FLOW_ACTIVATION_END_CAPACITY}: at capacity the OLDEST
