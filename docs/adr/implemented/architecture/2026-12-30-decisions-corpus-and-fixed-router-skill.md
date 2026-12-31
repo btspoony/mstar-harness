@@ -31,3 +31,8 @@ Two repo-local skills (`design-principles` and `project-goals`) embedded mutable
 - Core files carry `sync_commit` and `covered_paths`; covered-path drift requires review and a bump, matching the repo-skills and knowledge conventions.
 - The retired inline skills are deleted with no compatibility layer; consumers read `project-decision` and `{DECISIONS_DIR}` instead.
 - Existing skill budgets remain unchanged; the new `mstar-doc-corpus/references/decisions.md` adds one contract reference rather than a new skill.
+
+## Addendum (2026-12-31)
+
+- **Stale `sync_commit` is an advisory.** `mstar lint --type decisions` now emits `decisions.sync-commit-stale` as a non-blocking warning/marker with `exit 0` when nothing else fails; missing or unreachable `sync_commit` and missing core files (`decisions.file-missing`) remain hard violations (`exit 1`).
+- **Coordinated contract changes.** See [Verification closed loop and cross-host write gate](2026-12-31-verification-closed-loop-and-cross-host-write-gate.md).

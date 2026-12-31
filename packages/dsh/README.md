@@ -65,7 +65,7 @@ Every plugin capability rides a `dsh-base` seam that headless inherits — statu
 
 ### What the plugin does when mounted
 
-- **Status / authority gate** — `fs/write-intent` + `fs/edit-intent` listeners run the engine's shared `evaluateHostWriteGate`: direct writes to runtime-owned database files (`collaboration.db` and its sidecars anywhere; `store.db` and its sidecars at a harness root) refuse unconditionally with `store.direct-write-refused`; writes to retired coordination documents (`status.json`, run `snapshot.json`) validate their content and block under hard enforcement while soft mode logs a warning.
+- **Status / authority gate** — `fs/write-intent` + `fs/edit-intent` listeners run the engine's shared `evaluateHostWriteGate`, which enforces four unconditional checks before retired-document validation: landed path symlink resolution (`write.symlink-resolution-refused`), tamper-lock (`write.tamper-lock` / `write.tamper-lock.manifest-invalid`, including manifest self-protection; recovery `mstar verify unlock-tests --paths <path> --reason "<why>"`), runtime-owned databases (`store.direct-write-refused`: `collaboration.db` and its sidecars anywhere; `store.db` and its sidecars at a harness root), and protected verification state (`write.verification-state-protected`: `{RUNS_DIR}/<id>/ledger.json`, `evidence/<run>[/<plan>]/manifest.json`, and `evidence/<run>[/<plan>]/steering/*.md`). Writes to retired coordination documents (`status.json`, run `snapshot.json`) validate their content and block under hard enforcement while soft mode logs a warning.
 - **Dispatch gate** — a `tools/pre-execute` listener on the delegation tool(s) validates subagent Assignment text through the engine's single `composeDispatchGate` composition (field gate, anti-recursion precheck, default-branch gate) plus the dsh lease gate and worktree L1/L2 checks.
 - **Skill-authoring lint** — `SKILL.md` writes under the configured skill roots run the engine skill-authoring lints (`lintFrontmatter` + `lintFiveQuestion`).
 - **Seam lints** — `DESIGN.md` / review-report (`{REVIEW_DIR}` = `{HARNESS_DIR}/reviews/`) / knowledge-doc / roles-dir writes under the harness get their artifact-specific engine lints.
@@ -76,7 +76,7 @@ Every plugin capability rides a `dsh-base` seam that headless inherits — statu
 
 ### Enforcement semantics
 
-Warn-only by default: gate violations log and emit advisory events (`mstar/status-gate`, `mstar/dispatch-gate`, `mstar/skill-lint`, seam advisories) and the action proceeds. `Enforcement: hard` — from the iteration compass frontmatter, the Assignment header, the repo `.mstarc` `[config] enforcement`, or the plugin Config (`enforcement: hard`) — escalates violations to a real veto/deny through the cordis refusal channels. Authority refusals (`store.direct-write-refused`, `write.symlink-resolution-refused`) refuse in both enforcement modes.
+Warn-only by default: gate violations log and emit advisory events (`mstar/status-gate`, `mstar/dispatch-gate`, `mstar/skill-lint`, seam advisories) and the action proceeds. `Enforcement: hard` — from the iteration compass frontmatter, the Assignment header, the repo `.mstarc` `[config] enforcement`, or the plugin Config (`enforcement: hard`) — escalates violations to a real veto/deny through the cordis refusal channels. Authority refusals (`store.direct-write-refused`, `write.symlink-resolution-refused`, `write.tamper-lock`, `write.tamper-lock.manifest-invalid`, `write.verification-state-protected`) refuse in both enforcement modes.
 
 ## Gates
 
@@ -138,7 +138,7 @@ When opted in, one profile-layer `mstar-mcp` row is the whole MCP channel for th
 
 **Connection identity.** The shared connection carries none; the per-call `sessionId` selector is published only on a connection launched with `mstar mcp --trust-caller-session-id`. A connection without it refuses a supplied id with `mcp.caller-identity-unavailable`.
 
-**Leaf seat guard.** `packages/commands/src/coordinator-seat.ts` is the single seat rule mirrored by this host's `tools/pre-execute` guard; its coordinator-only family and action sets are empty after the execution-family retirement, so the guard refuses no current command on seat grounds while still following any future coordinator-only command declared there.
+**Leaf seat guard.** `packages/commands/src/coordinator-seat.ts` is the single seat rule mirrored by this host's `tools/pre-execute` guard. `SEAT_ACTIONS` declares `verify.resolve-memo`, `verify.unlock-tests`, `run.archive`, and `view.decide` (with an empty `SEAT_FAMILIES`), so a leaf seat is denied for those actions across the CLI (`verify.leaf-seat-forbidden`, `run.leaf-seat-forbidden`, `view.leaf-seat-forbidden`), the MCP `--seat leaf` guard (`<command>.leaf-seat`), and this host's guard (`leaf-seat.coordinator-action`); any future coordinator-only command declared there is refused automatically.
 
 ## Engine seam mapping
 
@@ -146,7 +146,7 @@ When opted in, one profile-layer `mstar-mcp` row is the whole MCP channel for th
 |---|---|---|
 | core (applyEnforcement, GateResult/Severity) | cross-cutting veto/reject | delivered |
 | path (resolveHarnessDir) | harness-dir probing + runtime-database / retired-document target matching | delivered |
-| status (validateStatusWriteDoc, evaluateHostWriteGate) | `fs/write-intent` + `fs/edit-intent` on retired coordination documents and authority databases | delivered |
+| status (validateStatusWriteDoc, evaluateHostWriteGate) | `fs/write-intent` + `fs/edit-intent` on retired coordination documents, tamper-locked paths, authority databases, and protected verification state | delivered |
 | dispatch (composeDispatchGate, parseAssignmentFields) | `tools/pre-execute` on the delegation tools; lease and worktree L1/L2 checks | delivered |
 | host (resolveSkillRoot, HostAdapter) | engine host detection row + plugin adapter (`host: 'dsh'`) | delivered |
 | skill-authoring (lintFrontmatter, lintFiveQuestion) | skill-filesystem roots + `fs/write-intent` on SKILL.md | delivered |
@@ -188,7 +188,7 @@ The build bundles `src/` into `dist/` (engine inlined; `@deepseek-ai/*` runtime 
 - **Anti-recursion binding is a root-session identity** — `dispatchBinding` declares the dispatching root session's role; an unauthorized `pm` → `mgr` dispatch refuses `dispatch.target.mgr-unauthorized`.
 - **Lease gate diverges from opencode by design** — the dsh lease gate is additive (`lease.dispatch.*` codes) and fires for writable dispatches with a resolved plan id (sdd or `InProgress` rows).
 - **Engine single-version pin** — `@mstar-harness/engine` is an exact devDependency bundled into `dist/`; `readHarnessVersion()` reads the dsh package manifest next to the bundle.
-- **Status gate is content-blind by seam design** — the `fs/write-intent`/`fs/edit-intent` waterfall carries only `(target, actor)`, so the write that first corrupts a valid guarded document passes in both modes; hard mode allows an already-invalid document as a repair escape (`hard: true, repair: true`). Authority database writes are vetoed unconditionally.
+- **Status gate is content-blind by seam design** — the `fs/write-intent`/`fs/edit-intent` waterfall carries only `(target, actor)`, so the write that first corrupts a valid guarded document passes in both modes; hard mode allows an already-invalid document as a repair escape (`hard: true, repair: true`). Authority database writes, tamper-locked paths (including the manifest's self-protection and an invalid manifest), and protected verification state (`{RUNS_DIR}/<id>/ledger.json`, evidence manifests, and `steering/*.md`) are vetoed unconditionally through the shared `evaluateHostWriteGate`; recover a tamper-lock with `mstar verify unlock-tests --paths <path> --reason "<why>"`.
 - **Gate matching follows `displayPath`** — a backend reporting workspace-relative paths or remote/URI targets never matches and the gate is inert for them.
 - **design-md seam scope is global basename matching** — any `DESIGN.md` / `DESIGN.dark.md` write logs an advisory outside the harness; the write is never blocked.
 - **audit seam scope needs a resolved `{HARNESS_DIR}` to stay tight** — with no resolvable harness dir it falls back to matching a `reviews` path segment.

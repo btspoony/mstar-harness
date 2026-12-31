@@ -502,30 +502,9 @@ visual source of this system. The token values in `tokens.css` are the prototype
 the crowded Rule 1 pairs recorded above; the prototype's spacing rhythm, type ramp, row heights,
 radius scale, dot-based status treatment and container breakpoints are adopted unchanged.
 
-## Known tooling limitation — checklist key names
+## Completeness checker vocabulary
 
-The repository's design-document completeness checker (`mstar-design-md` →
-`completenessLevel`) scores a frontmatter by looking for fixed **legacy key names**
-(`background-100`, `gray-1000`, `blue-700`, `red-700`, `amber-700`, `copy-13`, `heading-20`, …).
-This system names roles, not shades, so the checker reports the colour and type items as
-missing even though the role set is complete — the frontmatter token validation itself
-passes. The equivalence is recorded here rather than satisfied by adding alias keys, because
-a second naming system in the same frontmatter is precisely the competing-token defect this
-document removes.
-
-| Checklist key it looks for | Role that carries it here |
-| --- | --- |
-| `background-100` | `bg-surface` |
-| `gray-1000` / `gray-900` | `text-primary` / `text-secondary` |
-| `blue-700` (accent scale) | `accent` |
-| `red-700` / `amber-700` | `danger` / `warning` |
-| `green-700` | `success` |
-| `copy-13` / `copy-14` | `body` / `emphasis` |
-| `heading-20` / `heading-28` | `screen-title` / `page-title` |
-
-A future change to the checker should teach it the role vocabulary; until then the gate that
-runs on every write (`validateDesignTokenFrontmatter`) is green, and the completeness score
-is a known false negative for this document.
+`mstar lint --type design-md` (`completenessLevel` in `packages/engine/src/domains/lint/design-md.ts`) recognizes the semantic role vocabulary directly: `bg-canvas` / `bg-surface`, `text-primary` / `text-secondary` / `text-muted`, `accent`, `success` / `warning` / `danger`, and typography `body` / `emphasis` / `page-title` / `screen-title`. It also reads dark-theme evidence (`dark-exists` / `dark-parity`) from the declared `designSystem.generatedStylesheet`. Level-1 colour and type items are therefore green from this frontmatter without alias keys; the remaining completeness gaps are the legacy scale/component items and the body checklist items supplied at call time (`breakpoints-2`, `breakpoints-4`, `spacing-rhythm`, and the component state entries).
 
 ## Accessibility floor
 
