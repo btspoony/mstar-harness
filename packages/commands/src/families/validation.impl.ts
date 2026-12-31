@@ -615,6 +615,41 @@ function fileRatchet(changed: { root: string; ranges: Map<string, [number, numbe
 /** see packages/commands/src/families/validation.ts `treeRows` — one `results[]` row per document. */
 type DocRow = { readonly file: string; readonly violations: Violation[]; readonly markers?: string[] };
 
+/** see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles - corpus-wide structural codes stay blocking under `--diff-base`. */
+const DECISIONS_STRUCTURAL_CODES: Readonly<Record<string, true>> = {
+  "decisions.corpus-missing": true,
+  "decisions.symlink-refused": true,
+  "decisions.file-missing": true,
+  "decisions.file-not-regular": true,
+  "decisions.file-unreadable": true,
+  "decisions.precedents-invalid": true,
+  "decisions.precedent-invalid": true,
+  "decisions.precedent-unreadable": true,
+};
+const REPO_SKILLS_STRUCTURAL_CODES: Readonly<Record<string, true>> = {
+  "repo-skills.agents-index-drift": true,
+  "repo-skills.structure": true,
+};
+
+/**
+ * see skills/mstar-use-cli/references/checks-and-lints.md § `mstar lint` rule profiles - judge one
+ * corpus row under `--diff-base`: a touched path (or a directory with a touched descendant)
+ * keeps every finding, an untouched path keeps only the corpus-wide structural invariants.
+ */
+function ratchetCorpusRow(
+  row: { readonly file: string },
+  violations: readonly Violation[],
+  markers: readonly string[],
+  structuralCodes: Readonly<Record<string, true>>,
+  ratchet: { readonly under: (dir: string) => boolean } | undefined,
+): DocRow | null {
+  if (ratchet === undefined) return { file: row.file, violations: [...violations], markers: [...markers] };
+  const touched = ratchet.under(row.file);
+  const kept = touched ? [...violations] : violations.filter((violation) => structuralCodes[violation.code] === true);
+  if (!touched && kept.length === 0) return null;
+  return { file: row.file, violations: kept, markers: touched ? [...markers] : [] };
+}
+
 /** see packages/engine/src/kernel/core.ts `GateResult.exemptions` — an exemption
  * or a baseline-recorded legacy claim rides the row's `markers`, the same channel
  * the code arm uses for a counted notice, so a clean exit still states why a
@@ -1823,8 +1858,14 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             decisionsDir = targetDir;
             decisionsRoot = probeCheckoutRoot(targetDir) ?? probeCheckoutRoot(context.cwd) ?? targetDir;
           }
+          const corpusRatchet = input.diffBase === undefined
+            ? undefined
+            : fileRatchet(await changedLineRanges(context, input.diffBase));
           const decisions = lintDecisionsCorpus(decisionsRoot, { decisionsDir });
-          const results = decisions.results.map((row) => ({ file: row.file, violations: row.violations as Violation[], markers: row.markers }));
+          const filtered = decisions.results
+            .map((row) => ratchetCorpusRow(row, row.violations as Violation[], row.markers, DECISIONS_STRUCTURAL_CODES, corpusRatchet))
+            .filter((row): row is DocRow => row !== null);
+          const results = filtered.length === 0 ? [{ file: decisions.decisionsDir, violations: [] as Violation[], markers: [] }] : filtered;
           if (decisions.warnings.length > 0) {
             context.effects.writeStderr?.(`decisions warnings: ${decisions.warnings.length}`);
           }
@@ -1843,7 +1884,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             );
           }
           const firstCode = results.flatMap((row) => row.violations)[0]?.code ?? "decisions.file-missing";
-          return decisions.ok
+          return results.every((row) => row.violations.length === 0)
             ? annotate(ok(id, payload), annotations, decisionsRoot)
             : annotate(
                 refusal(
@@ -1859,14 +1900,20 @@ export async function executeValidation(id: string, input: Input, context: Invoc
         }
         if (forced === "repo-skills") {
           const targetRoot = probeCheckoutRoot(probePath) ?? (isDir ? abs : path.dirname(abs));
+          const corpusRatchet = input.diffBase === undefined
+            ? undefined
+            : fileRatchet(await changedLineRanges(context, input.diffBase));
           const repoSkills = lintRepoSkills(targetRoot, { checkBudget: checkSkillDraftBudget });
-          const results = repoSkills.rows.map((row) => ({ file: row.file, violations: row.violations as Violation[], markers: row.markers }));
+          const filtered = repoSkills.rows
+            .map((row) => ratchetCorpusRow(row, row.violations as Violation[], row.markers, REPO_SKILLS_STRUCTURAL_CODES, corpusRatchet))
+            .filter((row): row is DocRow => row !== null);
+          const results = filtered.length === 0 ? [{ file: targetRoot, violations: [] as Violation[], markers: [] }] : filtered;
           if (repoSkills.warnings.length > 0) {
             context.effects.writeStderr?.(`repo-skills warnings: ${repoSkills.warnings.length}`);
           }
           const payload = { results, skills: repoSkills.skills, warnings: repoSkills.warnings };
           const firstCode = results.flatMap((row) => row.violations)[0]?.code ?? "repo-skills.structure";
-          return repoSkills.ok
+          return results.every((row) => row.violations.length === 0)
             ? annotate(ok(id, payload), annotations, targetRoot)
             : annotate(
                 refusal(

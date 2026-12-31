@@ -837,7 +837,7 @@ function appendEvent(
     selectedGeneration,
   )
   if (result.kind === 'degraded') {
-    log('warn', `agent-flow live row unavailable (${result.reason}); recover with mstar store init or the 5.x bridge in docs/migration-6.0.md for legacy files`)
+    log('warn', `agent-flow live row unavailable (${result.reason}); recover with mstar store upgrade --operator <name> or the 5.x bridge in docs/migration-6.0.md for legacy files`)
     return false
   }
   return true

@@ -1958,7 +1958,7 @@ function notInitialized(dbPath: string): StoreError {
   return new StoreError(
     "collaboration.not-initialized",
     `No collaboration store exists at ${dbPath}. Create this scope with the fresh initializer ` +
-      `("mstar store init") or the reviewed collaboration apply/activate sequence; nothing was created.`,
+      `("mstar store upgrade --operator <name>") or the reviewed collaboration apply/activate sequence; nothing was created.`,
   );
 }
 

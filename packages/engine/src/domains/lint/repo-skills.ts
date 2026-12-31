@@ -439,18 +439,16 @@ export function lintRepoSkills(
         const parts: string[] = [];
         if (missingFromIndex.length > 0) parts.push(`missing: ${missingFromIndex.join(", ")}`);
         if (extraInIndex.length > 0) parts.push(`stale: ${extraInIndex.join(", ")}`);
-        const warning: RepoSkillFinding = {
+        const violation: RepoSkillFinding = {
           ok: false,
-          severity: "low",
+          severity: "medium",
           code: "repo-skills.agents-index-drift",
           message: `root AGENTS.md mstar:repo-skills block drifted from .agents/skills/ (${parts.join("; ")})`,
           fix: "Run mstar harness sync-agents --apply to refresh the root AGENTS.md marker block.",
         };
-        warnings.push(warning);
-        const marker = `repo-skills.agents-index-drift: ${warning.message}`;
         const indexRow = rows.find((row) => row.file === rootAgentsPath);
-        if (indexRow !== undefined) indexRow.markers.push(marker);
-        else rows.push({ file: rootAgentsPath, slug: "AGENTS.md", violations: [], markers: [marker] });
+        if (indexRow !== undefined) indexRow.violations.push(violation);
+        else rows.push({ file: rootAgentsPath, slug: "AGENTS.md", violations: [violation], markers: [] });
       }
     }
   }

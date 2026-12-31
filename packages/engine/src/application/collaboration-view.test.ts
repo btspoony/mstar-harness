@@ -250,7 +250,7 @@ describe("collaboration view disclosure", () => {
     const failure = await readDashboardView({ context, view: "issues" }).catch((error: unknown) => error);
     const typed = dashboardFailure(failure);
     expect(typed.code).toBe("collaboration.not-initialized");
-    expect(typed.message).toContain("mstar store init");
+    expect(typed.message).toContain("mstar store upgrade --operator <name>");
     expect(typed.message).not.toContain(TEST_HOME);
     expect(typed.message).not.toMatch(/\.db\b/);
   });

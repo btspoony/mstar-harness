@@ -16,10 +16,10 @@ export function MstarPanelTitle({ useTabInfo }: MstarPanelTitleProps) {
   const { tab } = useTabInfo()
   return (
     // The chip renders in host chrome OUTSIDE the panel `.root`, where the
-    // `--mstar-space-*` ramp is not defined — the px fallback keeps the gap
-    // honest there (the token scale still applies wherever the ramp exists).
+    // `--ms-space-*` ramp may be absent — the px fallback keeps the gap honest
+    // there (the token scale still applies wherever the ramp exists).
     // see packages/dsh/src/client/panel/panel.module.css
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--mstar-space-1, 4px)' }}>
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--ms-space-1, 4px)' }}>
       <MstarGlyph size={14} />
       <span>{tab.title}</span>
     </span>
