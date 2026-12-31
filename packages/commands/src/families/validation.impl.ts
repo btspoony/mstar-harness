@@ -57,7 +57,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const RECORDED_MAIN_BRANCH_RECOVERY = "Declare `main_worktree_branch: <branch>` in the plan header, then rerun `mstar worktree verify <plan-id> --main-branch <branch>` (L1) or `mstar worktree verify --run <id> --entry --main-branch <branch>` (entry).";
+const RECORDED_MAIN_BRANCH_RECOVERY = "Declare `main_worktree_branch: <branch>` in the plan header, then rerun `mstar worktree verify <plan-id> --main-branch <branch>` (L1) or `mstar worktree verify --entry --run=<id> --main-branch <branch>` (entry).";
 
 type RecordedMainBranchResolution =
   | { ok: true; branch: string }
