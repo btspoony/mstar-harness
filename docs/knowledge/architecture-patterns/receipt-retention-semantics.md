@@ -143,7 +143,7 @@ a recovery):
 | Verb class | First outcome after prune |
 |---|---|
 | Workflow lifecycle ops | registry witness `coordination.workflow-not-found` / terminal-amendment refusal |
-| Terminal close | the same registry-witness refusal (read back = header + `mstar status validate`) |
+| Terminal close | the same registry-witness refusal (read back = header + `mstar status snapshot`) |
 | Terminal adoption | explicit stale CAS → `execution.header-revision-conflict`; omitted/current revision → `execution.adoption-refused` read-back |
 | Terminal discard | an identical retry replays its receipt; a different operation id → `workflow.discard-unknown` |
 | Terminal delivery repair | its full receipt replays under the same operation id; another id re-enters the repair admission (`already-recorded` / `unrepairable`) |

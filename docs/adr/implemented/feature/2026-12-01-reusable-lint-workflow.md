@@ -100,4 +100,4 @@ distribution surface. No second package exists.
 
 - **`strategy` lint is retired.** The `strategy` lint type and `STRATEGY.md` corpus were removed with no compatibility alias, so the `--profile mstar` listing in Decision item 3 no longer includes strategy checks.
 - **Nine checks and the current major tag.** `.github/workflows/lint.yml` exposes nine ordered checks — `code`, `adr`, `specs`, `knowledge`, `decisions`, `repo-skills`, `design-md`, `skill`, `markdown` — and consumers call the floating `@v7` major tag. `target` applies to `code`, `design-md`, `skill`, and `markdown`; `decisions`, `repo-skills`, and `design-md` were added after the original Decision's corpus set.
-- **Coordinated contract changes.** See [Verification closed loop and cross-host write gate](../../architecture/2026-12-31-verification-closed-loop-and-cross-host-write-gate.md).
+- **Coordinated contract changes.** See [Verification closed loop and cross-host write gate](../architecture/2026-12-31-verification-closed-loop-and-cross-host-write-gate.md).

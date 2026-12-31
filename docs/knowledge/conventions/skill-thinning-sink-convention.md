@@ -76,5 +76,5 @@ Related: `docs/knowledge/architecture-patterns/engineizing-prompt-workflows.md` 
 <!-- skills/mstar-plan-artifacts (thinned) -->
 ## status / residual addresses (v2)
 Snapshots: workflows/{id}/snapshot.json; project registers: projects/{id}/residuals.json; severity/lifecycle semantics verbatim.
-> **Engine check (when available):** `mstar status validate` (no `--path`; the file route is retired) — engine-absent hosts read the runtime field reference on the live side.
+> **Engine check (when available):** `mstar status snapshot` (read-only control-plane snapshot; the per-file route is retired) — engine-absent hosts read the runtime field reference on the live side.
 ```

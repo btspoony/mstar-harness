@@ -145,7 +145,12 @@ check. Remove that check from `checks` or add the corpus before enabling it.
 For `decisions` and `repo-skills`, a stale `sync_commit` (`decisions.sync-commit-stale`,
 `repo-skills.sync-commit-stale`) is reported as a non-blocking advisory warning/marker
 (exit `0` when nothing else fails), while a missing or unreachable `sync_commit` and
-missing core decision files remain hard violations (exit `1`).
+missing core decision files remain hard violations (exit `1`). For `knowledge`, a
+missing explicit repository path on a changed line is an advisory
+`compound.reference-missing` marker without `--diff-base`, and because the
+workflow passes `--diff-base <base>` in non-`strict` mode, a missing explicit
+repository path on a changed line escalates to a blocking violation and fails
+the `knowledge` check.
 
 ## Corpus setup
 

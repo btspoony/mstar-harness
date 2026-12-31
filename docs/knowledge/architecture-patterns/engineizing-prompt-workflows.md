@@ -47,7 +47,7 @@ The skill states every rule in prose; the engine implements the deterministic su
 Place a fenced blockquote callout immediately after the rule it enforces:
 
 ```markdown
-> **Engine check (when available):** run `mstar status validate <path>` (or
+> **Engine check (when available):** run `mstar status snapshot` (or
 > import { validateStatus } from "@mstar-harness/engine" in a host hook).
 > On `fail` -> do not proceed; fix and re-run. Skill text below remains
 > authoritative when the runtime is absent.
@@ -100,7 +100,7 @@ No machine can check it; every agent re-implements (or skips) the check differen
 status.json must contain version, updated_at, plans[] — and residual
 findings live at root only (reject dual-write).
 
-> **Engine check (when available):** run `mstar status validate <path>`
+> **Engine check (when available):** run `mstar status snapshot`
 > (or import { validateStatus } from "@mstar-harness/engine" in a host
 > hook). On `fail` -> do not proceed; fix and re-run. Skill text below
 > remains authoritative when the runtime is absent.
