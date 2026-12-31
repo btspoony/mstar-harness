@@ -110,6 +110,39 @@ describe("verify doctor/bootstrap without .mstar", () => {
     expect(brokenAdvisory.exitCode).toBe(0);
   });
 
+  test("explains the initial-commit recovery for an unborn repository with an unpinned sync_commit", async () => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "mstar-verify-doctor-unborn-")));
+    tempDirs.push(root);
+    git(root, "init", "-q", "-b", "main");
+    mkdirSync(path.join(root, "src"), { recursive: true });
+    writeFileSync(path.join(root, "src", "app.ts"), "export const value = 1;\n", "utf8");
+    const ctx = invocation(root);
+
+    const boot = await executeCommand("verify.bootstrap", { projectDir: root, app: "demo" }, ctx);
+    expect(boot.status).toBe("ok");
+    expect(dataOf(boot).sync_commit).toBe("unpinned");
+
+    const unborn = await executeCommand("verify.doctor", { projectDir: root, app: "demo" }, ctx);
+    expect(unborn.status).toBe("refused");
+    expect(unborn.code).toBe("verify.doctor-failed");
+    expect(unborn.exitCode).toBe(1);
+    expect((detailsOf(unborn).checks as Array<{ id: string; ok: boolean; detail: string }>).some((check) => check.id === "sync-commit" && !check.ok && check.detail.includes("unpinned"))).toBe(true);
+    const unbornRecovery = recoveryOf(unborn);
+    expect(unbornRecovery).toContain("initial commit");
+    expect(unbornRecovery).toContain("mstar verify bootstrap --project-dir <abs-path> --force");
+    expect(unborn.next?.[0]).toContain("bootstrap");
+    expect(unborn.next?.[0]).toContain("--force");
+
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "initial commit");
+    const rebootstrap = await executeCommand("verify.bootstrap", { projectDir: root, app: "demo", force: true }, ctx);
+    expect(rebootstrap.status).toBe("ok");
+    const healthy = await executeCommand("verify.doctor", { projectDir: root, app: "demo" }, ctx);
+    expect(healthy.status).toBe("ok");
+    expect(healthy.exitCode).toBe(0);
+    expect(dataOf(healthy).ok).toBe(true);
+  });
+
   test("keeps stale drift advisory by default and refuses only with --fail-on-drift", async () => {
     const { root } = initRepo();
     const ctx = invocation(root);

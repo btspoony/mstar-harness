@@ -260,6 +260,19 @@ function doctorEnvelope(id: string, result: DoctorVerificationResult, advisory: 
   });
   if (advisory || (!structuralFailure && !(staleDrift && failOnDrift))) return ok(id, result);
   if (structuralFailure) {
+    const unpinnedSyncCommit = result.checks.some((check) => check.id === "sync-commit" && !check.ok && check.detail.includes("unpinned"));
+    if (unpinnedSyncCommit) {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "verify.doctor-failed",
+        exitCode: 1,
+        message: `Verification doctor found unpinned sync_commit for ${result.root}`,
+        details: result,
+        next: [["mstar", "verify", "bootstrap", "--project-dir", result.root, ...(result.app === null ? [] : ["--app", result.app]), "--force"]],
+        recovery: "Make an initial commit in this repository, then rerun mstar verify bootstrap --project-dir <abs-path> --force. After that, rerun mstar verify doctor --project-dir <abs-path>.",
+      });
+    }
     const failedIds = result.checks.filter((check) => !check.ok).map((check) => check.id).join(", ");
     return refusalEnvelope({
       command: id,
