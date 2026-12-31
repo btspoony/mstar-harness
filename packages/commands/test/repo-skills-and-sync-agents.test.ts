@@ -260,7 +260,7 @@ See [guide](../../../docs/guide.md) and [spaced](../../../docs/my%20guide.md).
     expect(doctor.sync_commit).toBe(baseSha);
   });
 
-  test("detects structure, sync-commit missing/invalid/stale, broken-link, budget, and non-blocking retire/index advisories", async () => {
+  test("detects structure, sync-commit missing/invalid/stale, broken-link, budget, blocking index drift, and non-blocking retire advisory", async () => {
     const repo = makeTempRepo("mstar-repo-skills-all-");
     writeFile(repo, "src/core.ts", "export const v = 1;\n");
     const oldSha = commitAll(repo, "initial");
@@ -320,7 +320,7 @@ See [guide](../../../docs/guide.md) and [spaced](../../../docs/my%20guide.md).
     const resWarnings = ((res.details as { warnings?: Array<{ code?: string }> } | undefined)?.warnings ?? []);
     expect(resWarnings.some((w) => w.code === "repo-skills.sync-commit-stale")).toBe(true);
 
-    const staleRows = ((res.details as { results?: Array<{ file?: string; violations?: Array<{ code?: string; line?: number; message?: string }> }> }).results ?? []);
+    const staleRows = ((res.details as { results?: Array<{ file?: string; violations?: Array<{ code?: string; line?: number; message?: string; fix?: string }> }> }).results ?? []);
     const brokenLinks = staleRows.flatMap((row) => row.violations ?? []).filter((v) => v.code === "repo-skills.broken-link");
     expect(brokenLinks.some((v) => v.line === 11 && (v.message ?? "").includes("./missing-doc.md"))).toBe(true);
     expect(brokenLinks.some((v) => v.line === 11 && (v.message ?? "").includes("references/missing.md"))).toBe(true);
@@ -335,8 +335,15 @@ See [guide](../../../docs/guide.md) and [spaced](../../../docs/my%20guide.md).
     expect(nestedRes.exitCode).toBe(1);
     expect(allViolationCodes(nestedRes)).toContain("repo-skills.broken-link");
 
+    expect(codes).toContain("repo-skills.agents-index-drift");
+    const driftFixes = staleRows
+      .flatMap((row) => row.violations ?? [])
+      .filter((v) => v.code === "repo-skills.agents-index-drift")
+      .map((v) => v.fix ?? "");
+    expect(driftFixes.some((fix) => fix.includes("mstar harness sync-agents --apply"))).toBe(true);
+
     const markers = allMarkers(res);
-    expect(markers.some((m) => m.includes("repo-skills.agents-index-drift"))).toBe(true);
+    expect(markers.some((m) => m.includes("repo-skills.agents-index-drift"))).toBe(false);
     expect(markers.some((m) => m.includes("repo-skills.sync-commit-stale"))).toBe(true);
   });
 

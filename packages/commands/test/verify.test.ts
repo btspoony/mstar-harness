@@ -704,14 +704,19 @@ describe("verify command family", () => {
     const f = fixture();
     const ctx = invocation(f.root);
     const missing = await executeCommand("verify.doctor", { projectDir: f.root, app: "doctorapp", harness: f.harness }, ctx);
-    const missingData = dataOf(missing) as { ok: boolean; next: string[][] };
-    expect(missingData.ok).toBe(false);
-    expect(missingData.next[0]).toContain("bootstrap");
+    const recovery = expectRefusal(missing, "verify.doctor-failed", ["mstar verify bootstrap", "--project-dir"]);
+    expect(recovery).toContain("--advisory");
+    const missingDetails = detailsOf(missing) as { ok: boolean; warnings: string[] };
+    expect(missingDetails.ok).toBe(false);
+    expect(Array.isArray(missingDetails.warnings)).toBe(true);
+    expect(missing.next?.[0]).toContain("bootstrap");
 
     expectRefusal(await executeCommand("verify.doctor", { projectDir: f.root, app: "../escape", harness: f.harness }, ctx), "verify.invalid-input");
 
     await executeCommand("verify.bootstrap", { projectDir: f.root, app: "doctorapp", harness: f.harness }, ctx);
-    const foundData = dataOf(await executeCommand("verify.doctor", { projectDir: f.root, harness: f.harness }, ctx)) as { app: string; checks: Array<{ id: string; ok: boolean }> };
+    const advisory = await executeCommand("verify.doctor", { projectDir: f.root, harness: f.harness, advisory: true }, ctx);
+    expect(advisory.status).toBe("ok");
+    const foundData = dataOf(advisory) as { app: string; checks: Array<{ id: string; ok: boolean }> };
     expect(foundData.app).toBe("doctorapp");
     expect(foundData.checks.find((c) => c.id === "skill-md")?.ok).toBe(true);
     expect(foundData.checks.find((c) => c.id === "isolation-cues")?.ok).toBe(true);
