@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { applyAllowlist, argvFailure, countViolations, exitCodeFor, extractCliGrammar, formatStaleAllowlist, normalizeSnippet, parseAllowlist, recoveryFailure, scanSource, signatureFor, validateAllowlistEntries, type CliGrammar, type RefusalFinding } from "./lint-refusal-quality";
+import { applyAllowlist, argvFailure, countViolations, exitCodeFor, extractCliGrammar, formatStaleAllowlist, normalizeSnippet, parseAllowlist, recoveryFailure, REFUSAL_SCAN_ROOTS, scanRetiredCliCommands, scanSource, signatureFor, validateAllowlistEntries, type CliGrammar, type RefusalFinding } from "./lint-refusal-quality";
 
 const COMMANDS = "packages/commands/src/fixture.ts";
 const ENGINE = "packages/engine/src/fixture.ts";
@@ -1034,5 +1034,78 @@ describe("refusal quality scanner", () => {
     const overflow = applyAllowlist([finding, { ...finding, line: 2 }], [allowEntry(signature, 1, "SYNTH-STALE-COHORT")], "/repo");
     expect(formatStaleAllowlist(overflow.stale)).toContain("set expectedCount to the observed count (2) after confirming the extra occurrence");
     expect(exitCodeFor(result.findings, result.stale)).toBe(1);
+  });
+});
+
+describe("structured refusal proof for cli adapter patterns", () => {
+  test("proves cloned envelope fields, guarded recovery and array-joined recovery", () => {
+    expectClean(`
+      function outcomeRefusal(details: { recovery?: string }) {
+        const recovery = typeof details.recovery === "string" ? details.recovery : undefined;
+        const refusal = {
+          command: "x",
+          code: "x.blocked",
+          message: "Blocked",
+          ...(recovery === undefined ? {} : { recovery }),
+        };
+        return refusalEnvelope({ ...refusal, status: "refused", exitCode: 1 });
+      }
+      function inputRefusal(definition: { id: string }, names: string, flag: boolean) {
+        const selectorNames = names;
+        const dropped = "payload";
+        const recovery = [
+          ...(flag ? [] : ["Run mstar status snapshot"]),
+          \`drop \${selectorNames} to run \${definition.id}\`,
+          flag ? "" : \`drop \${dropped}\${flag ? "" : \` (\${dropped})\`}\`,
+        ].filter(Boolean).join("; ");
+        return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked", recovery });
+      }
+      function hiddenActionRefusal(definition: { id: string }) {
+        return refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+          recovery: \`Reconnect with mstar mcp --profile full to call \${definition.id}.\` });
+      }
+      hiddenActionRefusal({ id: "x" });
+    `, "packages/cli/src/fixture.ts");
+  });
+
+  test("keeps failing empty array-joined recovery and opaque const spreads", () => {
+    expectClasses(`
+      refusalEnvelope({ command: "x", status: "refused", code: "x.blocked", message: "Blocked",
+        recovery: [""].filter(Boolean).join("; ") });
+      const refusal = { command: "x", message: "Blocked", ...(flag ? {} : { recovery: dynamic() }) };
+      refusalEnvelope({ ...refusal, status: "refused", code: "x.blocked" });
+    `, ["missing-recovery", "missing-recovery"], "packages/cli/src/fixture.ts");
+  });
+});
+
+describe("retired CLI runtime scan", () => {
+  test("flags retired commands in runtime string and template literals", () => {
+    const findings = scanRetiredCliCommands(
+      'const a = "Run `mstar plan prepare`.";\nconst b = `Use mstar store init`;',
+      "packages/dsh/src/fixture.ts",
+    );
+    expect(findings.map((finding) => finding.snippet)).toEqual(["mstar plan prepare", "mstar store init"]);
+    expect(findings.map((finding) => finding.line)).toEqual([1, 2]);
+    expect(findings.every((finding) => finding.classification === "unreachable-recovery")).toBe(true);
+  });
+
+  test("ignores live commands, comments and identifiers", () => {
+    const source = [
+      "// mstar plan prepare is only mentioned in a comment",
+      'const live = "Run `mstar status snapshot`.";',
+      "const identifier = mstarWorkflowName;",
+    ].join("\n");
+    expect(scanRetiredCliCommands(source, "packages/omp/src/fixture.ts")).toEqual([]);
+  });
+
+  test("scans all six runtime packages", () => {
+    expect([...REFUSAL_SCAN_ROOTS]).toEqual([
+      "packages/engine/src",
+      "packages/commands/src",
+      "packages/cli/src",
+      "packages/dsh/src",
+      "packages/omp/src",
+      "packages/opencode-v2/src",
+    ]);
   });
 });

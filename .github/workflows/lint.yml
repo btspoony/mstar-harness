@@ -23,7 +23,7 @@ on:
   workflow_call:
     inputs:
       checks:
-        description: Comma-separated subset of code, adr, specs, knowledge, decisions, repo-skills, design-md, skill, markdown
+        description: Comma-separated subset of code, adr, specs, knowledge, decisions, repo-skills, design-md, skill, markdown, verify-doctor
         required: true
         type: string
       version:
@@ -91,7 +91,7 @@ jobs:
           # A physical newline is NOT a separator: items split on commas only.
           case "$CHECKS" in
             *$'\n'*|*$'\r'*)
-              echo "::error::checks must be a subset of code, adr, specs, knowledge, decisions, repo-skills, design-md, skill, markdown; got \"$(log_escape "$CHECKS")\""
+              echo "::error::checks must be a subset of code, adr, specs, knowledge, decisions, repo-skills, design-md, skill, markdown, verify-doctor; got \"$(log_escape "$CHECKS")\""
               exit 1
               ;;
           esac
@@ -104,9 +104,9 @@ jobs:
             value="${value%"${value##*[![:space:]]}"}"
             if [ -z "$value" ]; then continue; fi
             case "$value" in
-              code|adr|specs|knowledge|decisions|repo-skills|design-md|skill|markdown) ;;
+              code|adr|specs|knowledge|decisions|repo-skills|design-md|skill|markdown|verify-doctor) ;;
               *)
-                echo "::error::checks must be a subset of code, adr, specs, knowledge, decisions, repo-skills, design-md, skill, markdown; got \"$(log_escape "$CHECKS")\""
+                echo "::error::checks must be a subset of code, adr, specs, knowledge, decisions, repo-skills, design-md, skill, markdown, verify-doctor; got \"$(log_escape "$CHECKS")\""
                 exit 1
                 ;;
             esac
@@ -116,7 +116,7 @@ jobs:
             esac
           done < <(printf '%s' "$CHECKS" | tr ',' '\n')
           if [ -z "$selected" ]; then
-            echo "::error::checks must be a subset of code, adr, specs, knowledge, decisions, repo-skills, design-md, skill, markdown; got \"$(log_escape "$CHECKS")\""
+            echo "::error::checks must be a subset of code, adr, specs, knowledge, decisions, repo-skills, design-md, skill, markdown, verify-doctor; got \"$(log_escape "$CHECKS")\""
             exit 1
           fi
           case "$PROFILE" in
@@ -137,7 +137,7 @@ jobs:
           esac
           # The checks run in the docs/reusable-lint-workflow.md table's order regardless of input order.
           ordered=""
-          for value in code adr specs knowledge decisions repo-skills design-md skill markdown; do
+          for value in code adr specs knowledge decisions repo-skills design-md skill markdown verify-doctor; do
             case " $selected " in
               *" $value "*) ordered="$ordered $value" ;;
             esac
@@ -442,3 +442,11 @@ jobs:
           if [ -n "$BASE" ]; then args+=(--diff-base "$BASE"); fi
           if [ "$ANNOTATIONS" = "true" ] && [ "$HAS_ANNOTATIONS" = "true" ]; then args+=(--annotations); fi
           mstar-harness lint "$TARGET" "${args[@]}"
+
+      # Opt-in project-local doctor for .agents/skills/verify-<app>/: structure,
+      # covered paths, sync_commit drift and isolation cues. Auto-discovers the
+      # verify directory from the checkout root; no lint profile/diff/annotation
+      # flags apply.
+      - name: Verify doctor
+        if: contains(steps.validate.outputs.checks, ' verify-doctor ')
+        run: mstar-harness verify doctor

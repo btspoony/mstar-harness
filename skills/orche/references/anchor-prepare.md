@@ -28,7 +28,9 @@ Owner may run/skip. Method: `mstar-prepare`; craft: `mstar-roles/references/prot
 
 - **Pre-handoff loop (`p1 -> p2 -> confirmed pN`, capped at `p1 -> optional p2`):** preview decisions to Owner; same-seat feedback; keep decisions, bump `pN`, re-confirm before `handoff`. One fix round max; then Owner preview/advisory, no `p3`/`p4`. Blocking: broken JS/scripts, blank canvas, missing core journey, external URLs/CDN/fonts, security/`SecurityError`. Cosmetic: untranslated labels, overflow, non-core affordances advisory
 - **Mid-flight (`r1->r2` / `p1->p2`):** post-`handoff`, update bundle, bump `rN`/`pN`, broadcast to `pm`/`mgr`; `mstar verify init` allows forward revision advance, refuses backward (`verify.manifest-conflict`), stamping attempts so prior-revision passes invalidate.
-- **Owner preview (default).** In an Owner-facing session (never short-lived subagent) with CLI reachable, proactively author `goal-contract.md` (`decisions[]`) and start `mstar-harness view serve --target <selector>` in background; reuse an active listener only if reachable in this session and its target/config includes the requested bundle/settings (target, bind, lang, read-only, trust-proxy), else start one. Use `--bind tailscale` on `100.64.0.0/10`/remote else `127.0.0.1`, `--lang <zh|en>`; lead with tokenized workbench URL.
+- **Owner preview (default).** In an Owner-facing session (never a subagent), author `goal-contract.md` (`decisions[]`) and start `mstar-harness view serve --target <selector>`; reuse only a reachable listener matching target/bind/lang/read-only/trust-proxy.
+
+  `--bind auto` (default) prefers Tailscale `100.64.0.0/10` else `127.0.0.1`; explicit `--bind tailscale` fails closed (`view.tailscale-unavailable`); `--bind 127.0.0.1` is loopback-only. Set `--lang <zh|en>` and lead with the tokenized URL.
 - Stop the listener after confirmation or close. Raw path fallback only when CLI or port binding is unavailable (state why). Receipts: `mstar-harness view decisions` (`owner-decisions.md` append-only).
 
 ## Handoff outputs

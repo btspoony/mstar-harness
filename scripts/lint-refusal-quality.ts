@@ -3,88 +3,17 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import ts from "typescript5";
-import { getCommandDefinitions } from "../packages/commands/src/definitions";
-import { inputFields } from "../packages/cli/src/schema-branches";
-import { getCommandSchemas } from "../packages/commands/src/families/schema";
+import { RETIRED_CLI_COMMAND, argvFailure, commandFailure, extractCliGrammar, type CliGrammar } from "./cli-grammar";
 
+export { argvFailure, extractCliGrammar, type CliGrammar } from "./cli-grammar";
 export type RefusalClassification = "missing-cause-code" | "missing-recovery" | "unreachable-recovery" | "capability-unreachable" | "allowlisted" | "manual-recovery" | "invalid-manual-marker";
 export interface RefusalFinding { file: string; line: number; column: number; classification: RefusalClassification; reason: string; snippet: string; }
 export interface AllowlistEntry { signature: string; justification: string; trackingIssue: string; expectedCount?: number; }
-export interface CliGrammar {
-  verbs: Set<string>;
-  flagsByVerb: Map<string, Set<string>>;
-  positionalsByVerb?: Map<string, readonly { key: string; required: boolean; variadic: boolean; choices?: readonly string[] }[]>;
-  optionsByVerb?: Map<string, readonly { flags: readonly string[]; required: boolean; takesValue: boolean }[]>;
-  booleanFlagsByVerb?: Map<string, ReadonlySet<string>>;
-}
 
 
 export function normalizeSnippet(snippet: string): string { return snippet.trim().replace(/\s+/g, " "); }
 export function signatureFor(classification: string, file: string, snippet: string): string {
   return `${classification}:${file}:${createHash("sha256").update(normalizeSnippet(snippet)).digest("hex").slice(0, 12)}`;
-}
-export function extractCliGrammar(): CliGrammar {
-  const definitions = getCommandDefinitions();
-  const schemas = getCommandSchemas(definitions);
-  const verbs = new Set<string>();
-  const flagsByVerb = new Map<string, Set<string>>();
-  const positionalsByVerb = new Map<string, readonly { key: string; required: boolean; variadic: boolean; choices?: readonly string[] }[]>();
-  const optionsByVerb = new Map<string, readonly { flags: readonly string[]; required: boolean; takesValue: boolean }[]>();
-  const booleanFlagsByVerb = new Map<string, Set<string>>();
-  // A boolean option's value token is stripped by the CLI, so the accepted spelling comes
-  // from the input schema rather than the declared flags string — see
-  // packages/cli/src/command-adapter.ts (`cliOptionFlags`).
-  const hasBooleanType = (schema: Readonly<Record<string, unknown>>): boolean => {
-    if (schema.type === "boolean") return true;
-    const alternatives = schema.anyOf ?? schema.oneOf;
-    return Array.isArray(alternatives) && alternatives.some((part) => part !== null && typeof part === "object" && hasBooleanType(part as Readonly<Record<string, unknown>>));
-  };
-  const recordBooleanFlags = (verb: string, options: readonly { key: string; flags: string }[], input: unknown): void => {
-    const fields = inputFields(input);
-    const flags = booleanFlagsByVerb.get(verb) ?? new Set<string>();
-    for (const option of options) {
-      const field = fields.get(option.key);
-      if (!field || !hasBooleanType(field)) continue;
-      for (const flag of option.flags.match(/--?[A-Za-z][A-Za-z0-9-]*/g) ?? []) flags.add(flag);
-    }
-    booleanFlagsByVerb.set(verb, flags);
-  };
-  const optionsFor = (verb: string, options: readonly { key: string; flags: string; required: boolean }[]) => {
-    const booleans = booleanFlagsByVerb.get(verb) ?? new Set<string>();
-    return options.map((option) => {
-      const names = option.flags.match(/--?[A-Za-z][A-Za-z0-9-]*/g) ?? [];
-      return {
-        flags: names,
-        required: option.required,
-        takesValue: /(?:<[^>]+>|\[[^\]]+\])/.test(option.flags) && !names.some((flag) => booleans.has(flag)),
-      };
-    });
-  };
-  for (const definition of definitions) {
-    const verb = definition.cli.path.join(" ");
-    verbs.add(verb);
-    recordBooleanFlags(verb, definition.cli.options, definition.input.toJSONSchema());
-    const flags = flagsByVerb.get(verb) ?? new Set<string>();
-    for (const option of definition.cli.options) for (const flag of option.flags.split(/[ ,|]+/).filter((token) => /^--?/.test(token))) flags.add(flag);
-    flagsByVerb.set(verb, flags);
-    positionalsByVerb.set(verb, definition.cli.arguments.map(({ key, required, variadic, choices }) => ({ key, required, variadic, ...(choices ? { choices } : {}) })));
-    optionsByVerb.set(verb, optionsFor(verb, definition.cli.options));
-  }
-  for (const schema of schemas) {
-    const verb = schema.cli.path.join(" ");
-    verbs.add(verb);
-    recordBooleanFlags(verb, schema.cli.options, schema.input);
-    const flags = flagsByVerb.get(verb) ?? new Set<string>();
-    for (const option of schema.cli.options) for (const flag of option.flags.split(/[ ,|]+/).filter((token) => /^--?/.test(token))) flags.add(flag);
-    flagsByVerb.set(verb, flags);
-    positionalsByVerb.set(verb, schema.cli.arguments.map(({ key, required, variadic, choices }) => ({ key, required, variadic, ...(choices ? { choices } : {}) })));
-    optionsByVerb.set(verb, optionsFor(verb, schema.cli.options));
-  }
-  for (const [verb, flags] of flagsByVerb) {
-    flags.add("--help");
-    optionsByVerb.set(verb, [...(optionsByVerb.get(verb) ?? []), { flags: ["--help"], required: false, takesValue: false }]);
-  }
-  return { verbs, flagsByVerb, positionalsByVerb, optionsByVerb, booleanFlagsByVerb };
 }
 
 export interface ObjectAlternative {
@@ -93,7 +22,11 @@ export interface ObjectAlternative {
   unprovenFields: Map<string, ts.Expression>;
   independentPredicates: Set<string>;
 }
-export function objectAlternatives(expression: ts.Expression): ObjectAlternative[] {
+export function objectAlternatives(
+  expression: ts.Expression,
+  options: { resolveObjectIdentifier?: (identifier: ts.Identifier) => ts.Expression | undefined } = {},
+): ObjectAlternative[] {
+  const resolveObjectIdentifier = options.resolveObjectIdentifier;
   const mergeConditions = (left: Map<string, boolean>, right: Map<string, boolean>): Map<string, boolean> | undefined => {
     const merged = new Map(left);
     for (const [key, value] of right) {
@@ -176,11 +109,43 @@ export function objectAlternatives(expression: ts.Expression): ObjectAlternative
     }
     return [{ expression, conditions, independentPredicates }];
   };
-  const fromObject = (object: ts.ObjectLiteralExpression): ObjectAlternative[] => {
+  const fromObject = (object: ts.ObjectLiteralExpression, seenObjects = new Set<string>()): ObjectAlternative[] => {
     const spreadAlternatives = (spread: ts.Expression): ObjectAlternative[] =>
       values(spread).flatMap(({ expression: branch, conditions, independentPredicates }) => {
+        if (ts.isIdentifier(branch) && resolveObjectIdentifier && !seenObjects.has(branch.text)) {
+          const resolved = resolveObjectIdentifier(branch);
+          if (resolved) {
+            return values(resolved).flatMap((lookup) => {
+              const merged = mergeConditions(conditions, lookup.conditions);
+              if (!merged) return [];
+              const predicates = mergePredicates(independentPredicates, lookup.independentPredicates);
+              if (!ts.isObjectLiteralExpression(lookup.expression)) {
+                return [unknownObject(lookup.expression, merged, predicates)];
+              }
+              const nextSeen = new Set(seenObjects).add(branch.text);
+              const propagated = fromObject(lookup.expression, nextSeen).flatMap((alternative) => {
+                const combined = mergeConditions(merged, alternative.conditions);
+                if (!combined) return [];
+                return [{
+                  ...alternative,
+                  conditions: combined,
+                  independentPredicates: mergePredicates(predicates, alternative.independentPredicates),
+                }];
+              });
+              if (propagated.length === 0) return [];
+              const recoveryValues = propagated
+                .map((alternative) => alternative.fields.get("recovery"))
+                .filter((value): value is ts.Expression => value !== undefined);
+              return propagated.map((alternative) => {
+                const fields = new Map([...alternative.fields].filter(([name, value]) => name !== "next" || ts.isArrayLiteralExpression(value)));
+                if (!fields.has("recovery") && recoveryValues.length > 0) fields.set("recovery", recoveryValues[0]!);
+                return { ...alternative, fields };
+              });
+            });
+          }
+        }
         if (!ts.isObjectLiteralExpression(branch)) return [unknownObject(branch, conditions, independentPredicates)];
-        return fromObject(branch).flatMap((alternative) => {
+        return fromObject(branch, seenObjects).flatMap((alternative) => {
           const merged = mergeConditions(conditions, alternative.conditions);
           return merged ? [{
             ...alternative,
@@ -355,99 +320,6 @@ export function stringHelperReturns(sf: ts.SourceFile): Map<ts.FunctionDeclarati
     helperReturns.set(statement, collectReturnArms(statement.body));
   }
   return helperReturns;
-}
-/**
- * see scripts/lint-refusal-quality.test.ts ("counts a required variadic positional as a required argument"):
- * parse one command's tokens against the grammar. `literal` marks an argv array that
- * was never prose: its tokens keep their exact spelling and its values are never read
- * as connectors, so no token can end the scan early and hide a later flag.
- */
-function commandFailure(tokens: readonly string[], literal: boolean, grammar: CliGrammar): string | undefined {
-  const isOption = (token: string): boolean => /^--?[A-Za-z][A-Za-z0-9-]*(?:=[^\s,;.)!?]*)?$/.test(token.replace(/[,.)]+$/, ""));
-  const isBoundary = (token: string): boolean => !literal && /^(?:to|for|with|and|or|then|instead|otherwise|after|before|via)$/i.test(token);
-  const normalize = (token: string): string => literal ? token : token.replace(/[,.)]+$/, "");
-  const pathTokens: string[] = [];
-  for (const token of tokens) {
-    // see scripts/lint-refusal-quality.test.ts ("`--` terminates the argv: it is not an operand and its tokens are never parent options"): a terminator before
-    // the command path leaves the root command, so the remaining tokens are operands.
-    if (token === "--" || isOption(token) || isBoundary(token)) break;
-    pathTokens.push(normalize(token));
-  }
-  let verb: string | undefined;
-  let verbLength = 0;
-  for (let end = pathTokens.length; end > 0; end -= 1) {
-    const candidate = pathTokens.slice(0, end).join(" ");
-    if (!grammar.verbs.has(candidate)) continue;
-    verb = candidate;
-    verbLength = end;
-    break;
-  }
-  if (!verb) return "recovery command path is absent from the help grammar";
-  const positionals = grammar.positionalsByVerb?.get(verb) ?? [];
-  // see packages/commands/src/families/session.ts (`session run` declares a required
-  // variadic argv): every required positional counts, so omitting it is not executable.
-  const requiredPositionals = positionals.filter(({ required }) => required).length;
-  const maxArgs = positionals.at(-1)?.variadic ? Number.POSITIVE_INFINITY : positionals.length;
-  const options = grammar.optionsByVerb?.get(verb) ?? [];
-  const flags = grammar.flagsByVerb.get(verb) ?? new Set<string>();
-  const supplied = new Set<string>();
-  const args: string[] = [];
-  // see scripts/lint-refusal-quality.test.ts "`--` terminates the argv: it is not an operand and its tokens are never parent options": a lone `--` is the
-  // argv terminator, not an operand, and every token after it is an operand value, so it can
-  // neither satisfy a positional nor be read as a parent-command option.
-  let terminated = false;
-  for (let index = verbLength; index < tokens.length; index += 1) {
-    const token = tokens[index]!;
-    if (terminated) {
-      args.push(normalize(token));
-      continue;
-    }
-    if (token === "--") {
-      terminated = true;
-      continue;
-    }
-    if (isBoundary(token)) {
-      if (/^(?:and|or|then)$/i.test(token)) continue;
-      break;
-    }
-    if (!isOption(token)) {
-      args.push(normalize(token));
-      continue;
-    }
-    const equalsIndex = token.indexOf("=");
-    const flag = (equalsIndex < 0 ? token : token.slice(0, equalsIndex)).replace(/[,.)]+$/, "");
-    if (!flags.has(flag)) return `recovery command references unsupported option ${flag}`;
-    supplied.add(flag);
-    const option = options.find(({ flags: aliases }) => aliases.includes(flag));
-    const attachedValue = equalsIndex >= 0 && token.slice(equalsIndex + 1).length > 0;
-    // Commander strips a boolean option's value token, so `--flag true`, `--flag=true` and
-    // `--flag=` all refuse as excess input; the accepted spelling names the flag alone — see
-    // packages/cli/src/command-adapter.ts (`cliOptionFlags`).
-    if (!option?.takesValue && (equalsIndex >= 0 || /^(?:true|false)$/i.test(tokens[index + 1] ?? ""))) return `recovery command supplies a value for boolean flag ${flag}`;
-    if (option?.takesValue && !attachedValue) {
-      const next = equalsIndex >= 0 ? "" : tokens[index + 1];
-      // see scripts/lint-refusal-quality.test.ts ("`--` is never an option value: the option is left without one"): the terminator
-      // is never consumed as a value, so the option is left without one.
-      if (!next || next === "--" || isOption(next)) return `${option.required ? "missing required option" : "option"} value for ${flag}`;
-      if (equalsIndex < 0) index += 1;
-    }
-  }
-  if (args.length < requiredPositionals) return `recovery command is missing a required positional argument for ${verb}`;
-  if (args.length > maxArgs) return `recovery command has too many positional arguments for ${verb}`;
-  for (const [index, argument] of positionals.entries()) {
-    if (argument.choices && args[index] !== undefined && !argument.choices.includes(args[index]!)) {
-      return `positional value is not in declared choices for ${argument.key} in ${verb}`;
-    }
-  }
-  for (const option of options.filter(({ required }) => required)) {
-    if (!option.flags.some((flag) => supplied.has(flag))) return `recovery command is missing required option ${option.flags.join("/")}`;
-  }
-  return undefined;
-}
-/** The argv form: a literal navigation array, checked token for token. */
-export function argvFailure(argv: readonly string[], grammar: CliGrammar): string | undefined {
-  // see scripts/lint-help-reachability.test.ts ("next argv"): a navigation array names its own command.
-  return commandFailure(argv[0] === "mstar" ? argv.slice(1) : argv, true, grammar);
 }
 export function recoveryFailure(recovery: string, grammar: CliGrammar): string | undefined {
   // see scripts/lint-refusal-quality.test.ts "does not end a candidate at the dot
@@ -648,6 +520,49 @@ export function hasNearerBinding(scope: Scope | undefined, name: string): boolea
   }
   return false;
 }
+export const REFUSAL_SCAN_ROOTS = [
+  "packages/engine/src",
+  "packages/commands/src",
+  "packages/cli/src",
+  "packages/dsh/src",
+  "packages/omp/src",
+  "packages/opencode-v2/src",
+] as const;
+
+/**
+ * Retired CLI commands still advertised in any runtime string literal are
+ * unreachable recovery instructions even when they sit outside a recognised
+ * refusal wrapper (host gate `fix`/`reason` fields, status helpers, etc.).
+ */
+export function scanRetiredCliCommands(source: string, file: string): RefusalFinding[] {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const findings: RefusalFinding[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isStringLiteralLike(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      ts.isTemplateHead(node) ||
+      ts.isTemplateMiddle(node) ||
+      ts.isTemplateTail(node)
+    ) {
+      for (const match of node.text.matchAll(RETIRED_CLI_COMMAND)) {
+        const { line, character } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+        findings.push({
+          file,
+          line: line + 1,
+          column: character + 1,
+          classification: "unreachable-recovery",
+          reason: `retired CLI command "${match[0]}" is not in the live CLI grammar.`,
+          snippet: match[0],
+        });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return findings;
+}
+
 export function scanSource(source: string, file: string): RefusalFinding[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const scopeByNode = new WeakMap<ts.Node, Scope>();
@@ -788,6 +703,138 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
   // see scripts/lint-refusal-quality.test.ts ("rejects a malformed empty-suffix concatenation arm"): the empty string is a real operand, so `("--run" + (f ? "" : " run-1"))` keeps the suffix-less arm.
   const RECOVERY_EMPTY: RecoveryText = { outcomes: new Set<RecoveryOutcome>(["empty"]), text: "", texts: [""] };
   const RECOVERY_NULLISH: RecoveryText = { outcomes: new Set<RecoveryOutcome>(["nullish"]), texts: [] };
+  const RECOVERY_PLACEHOLDER_TEXT = "<dynamic>";
+  const recoveryPlaceholder = (): RecoveryText => ({
+    outcomes: new Set<RecoveryOutcome>(["text"]),
+    text: RECOVERY_PLACEHOLDER_TEXT,
+    texts: [RECOVERY_PLACEHOLDER_TEXT],
+  });
+  const unwrapRecoveryExpression = (node: ts.Expression): ts.Expression => {
+    let current = node;
+    while (ts.isParenthesizedExpression(current) || ts.isAsExpression(current)
+      || ts.isTypeAssertionExpression(current) || ts.isSatisfiesExpression(current)) {
+      current = current.expression;
+    }
+    return current;
+  };
+  const isConstBindingIdentifier = (identifier: ts.Identifier): boolean => {
+    const binding = nearestBinding(identifier, identifier.text);
+    return binding?.kind === "variable" && (binding.declaration.parent.flags & ts.NodeFlags.Const) !== 0;
+  };
+  const templateSpanPlaceholder = (node: ts.Expression): string[] | undefined => {
+    const expression = unwrapRecoveryExpression(node);
+    if (ts.isIdentifier(expression)) {
+      if (DECLARED_SAFE_INTERPOLATIONS[expression.text] === true) return [expression.text];
+      if (isConstBindingIdentifier(expression)) return [RECOVERY_PLACEHOLDER_TEXT];
+      return undefined;
+    }
+    if (ts.isPropertyAccessExpression(expression)) {
+      const root = bindingRoot(expression);
+      if (root && nearestBinding(root, root.text) !== undefined) return [RECOVERY_PLACEHOLDER_TEXT];
+      return undefined;
+    }
+    if (ts.isCallExpression(expression)) {
+      if (ts.isPropertyAccessExpression(expression.expression) && expression.expression.name.text === "join") {
+        const receiver = unwrapRecoveryExpression(expression.expression.expression);
+        if (ts.isIdentifier(receiver) && isConstBindingIdentifier(receiver)) return [RECOVERY_PLACEHOLDER_TEXT];
+        if (ts.isPropertyAccessExpression(receiver)) {
+          const root = bindingRoot(receiver);
+          if (root && nearestBinding(root, root.text) !== undefined) return [RECOVERY_PLACEHOLDER_TEXT];
+        }
+        return undefined;
+      }
+      if (ts.isPropertyAccessExpression(expression.expression)
+        && ts.isIdentifier(expression.expression.expression)
+        && expression.expression.expression.text === "JSON"
+        && expression.expression.name.text === "stringify"
+        && expression.arguments.length === 1
+        && templateSpanPlaceholder(expression.arguments[0]!) !== undefined) {
+        return [RECOVERY_PLACEHOLDER_TEXT];
+      }
+      return undefined;
+    }
+    if (ts.isConditionalExpression(expression)) {
+      const isEmptyString = (arm: ts.Expression): boolean => {
+        const value = unwrapRecoveryExpression(arm);
+        return (ts.isStringLiteralLike(value) || ts.isNoSubstitutionTemplateLiteral(value)) && value.text === "";
+      };
+      const emptyIndex = [expression.whenTrue, expression.whenFalse].findIndex(isEmptyString);
+      if (emptyIndex < 0) return undefined;
+      const other = unwrapRecoveryExpression(emptyIndex === 0 ? expression.whenFalse : expression.whenTrue);
+      const safeOther = (ts.isStringLiteralLike(other) || ts.isNoSubstitutionTemplateLiteral(other))
+        || (ts.isTemplateExpression(other) && other.templateSpans.every((span) => {
+          const spanExpression = unwrapRecoveryExpression(span.expression);
+          return (ts.isIdentifier(spanExpression) && DECLARED_SAFE_INTERPOLATIONS[spanExpression.text] === true)
+            || templateSpanPlaceholder(spanExpression) !== undefined;
+        }));
+      return safeOther ? ["", RECOVERY_PLACEHOLDER_TEXT] : undefined;
+    }
+    return undefined;
+  };
+  const joinRecoveryArray = (
+    array: ts.ArrayLiteralExpression,
+    context: RecoveryContext,
+    filtered: boolean,
+    separator: string,
+  ): RecoveryText | undefined => {
+    const texts: string[] = [];
+    const add = (expression: ts.Expression): boolean => {
+      const value = recoveryTextOf(expression, { ...context, seen: new Set(context.seen) });
+      if (!value) return false;
+      if (value.outcomes.has("text")) {
+        texts.push(...value.texts);
+        return true;
+      }
+      if (filtered && (value.outcomes.has("empty") || value.outcomes.has("nullish"))) return true;
+      if (!filtered && value.outcomes.has("empty")) {
+        texts.push("");
+        return true;
+      }
+      return false;
+    };
+    const addArray = (literal: ts.ArrayLiteralExpression): boolean => {
+      for (const element of literal.elements) {
+        if (ts.isOmittedExpression(element)) return false;
+        if (ts.isSpreadElement(element)) {
+          const spread = unwrapRecoveryExpression(element.expression);
+          if (ts.isConditionalExpression(spread)) {
+            for (const arm of [spread.whenTrue, spread.whenFalse]) {
+              const branch = unwrapRecoveryExpression(arm);
+              if (!ts.isArrayLiteralExpression(branch) || !addArray(branch)) return false;
+            }
+          } else if (ts.isArrayLiteralExpression(spread)) {
+            if (!addArray(spread)) return false;
+          } else return false;
+          continue;
+        }
+        if (!add(element)) return false;
+      }
+      return true;
+    };
+    if (!addArray(array)) return undefined;
+    if (texts.length === 0) return undefined;
+    const joined = texts.join(separator);
+    return { outcomes: new Set<RecoveryOutcome>(["text"]), text: joined, texts: [joined] };
+  };
+  const isTypeofStringGuard = (condition: ts.Expression, value: ts.Expression): boolean => {
+    const op = unwrapRecoveryExpression(condition);
+    if (!ts.isBinaryExpression(op)) return false;
+    if (![ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.EqualsEqualsToken].includes(op.operatorToken.kind)) return false;
+    const stringLiteral = (expression: ts.Expression): boolean => {
+      const leaf = unwrapRecoveryExpression(expression);
+      return ts.isStringLiteralLike(leaf) && leaf.text === "string";
+    };
+    const guarded = ts.isTypeOfExpression(op.left) && stringLiteral(op.right)
+      ? op.left.expression
+      : ts.isTypeOfExpression(op.right) && stringLiteral(op.left)
+        ? op.right.expression
+        : undefined;
+    return guarded !== undefined && guarded.getText(sf) === unwrapRecoveryExpression(value).getText(sf);
+  };
+  const isNullishExpression = (expression: ts.Expression): boolean => {
+    const leaf = unwrapRecoveryExpression(expression);
+    return leaf.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(leaf) && leaf.text === "undefined");
+  };
   const hasOnlyText = (recovery: RecoveryText): boolean => recovery.outcomes.size === 1 && recovery.outcomes.has("text");
   const recoveryContext = (
     bindings: ReadonlyMap<string, ts.Expression> = new Map(),
@@ -900,6 +947,7 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
             values = actual.texts;
           }
         }
+        if (values === undefined) values = templateSpanPlaceholder(span.expression);
         if (values === undefined) return undefined;
         texts = texts.flatMap((prefix) => values.map((value) => `${prefix}${value}${span.literal.text}`));
         if (texts.length > ALTERNATIVE_LIMIT) return undefined;
@@ -909,6 +957,9 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     // Every arm of a conditional chain is analysed: the value can be any arm's outcome, and
     // an arm that cannot be proven fails the whole chain.
     if (ts.isConditionalExpression(node)) {
+      if (isNullishExpression(node.whenFalse) && isTypeofStringGuard(node.condition, node.whenTrue)) {
+        return recoveryTextOf(node.whenTrue, { ...context, seen: new Set(context.seen) }) ?? recoveryPlaceholder();
+      }
       const whenTrue = recoveryTextOf(node.whenTrue, { ...context, seen: new Set(context.seen) });
       const whenFalse = recoveryTextOf(node.whenFalse, { ...context, seen: new Set(context.seen) });
       if (!whenTrue || !whenFalse) return undefined;
@@ -960,6 +1011,17 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
       if (texts.length === 0 && text !== undefined) texts.push(text);
       return { outcomes, texts, ...(text !== undefined ? { text } : {}) };
     }
+    if (ts.isPropertyAccessExpression(node)) {
+      const root = bindingRoot(node);
+      if (!root) return undefined;
+      const binding = nearestBinding(root, root.text);
+      if (binding?.kind !== "variable" || (binding.declaration.parent.flags & ts.NodeFlags.Const) === 0) return undefined;
+      const initializer = binding.declaration.initializer && unwrapRecoveryExpression(binding.declaration.initializer);
+      const returnsObject = initializer !== undefined && (ts.isCallExpression(initializer)
+        || (ts.isConditionalExpression(initializer) && (ts.isCallExpression(unwrapRecoveryExpression(initializer.whenTrue))
+          || ts.isCallExpression(unwrapRecoveryExpression(initializer.whenFalse)))));
+      return returnsObject ? recoveryPlaceholder() : undefined;
+    }
     if (ts.isIdentifier(node)) {
       const scope = context.scope ?? scopeByNode.get(node);
       if (node.text === "undefined") return hasNearerBinding(scope, node.text) ? undefined : RECOVERY_NULLISH;
@@ -993,6 +1055,33 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     }
     if (node.kind === ts.SyntaxKind.NullKeyword) return RECOVERY_NULLISH;
     if (ts.isCallExpression(node)) {
+      if (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "join") {
+        const receiver = unwrapRecoveryExpression(node.expression.expression);
+        let array: ts.ArrayLiteralExpression | undefined;
+        let filtered = false;
+        if (ts.isArrayLiteralExpression(receiver)) {
+          array = receiver;
+        } else if (ts.isCallExpression(receiver)
+          && ts.isPropertyAccessExpression(receiver.expression)
+          && receiver.expression.name.text === "filter"
+          && receiver.arguments.length === 1
+          && ts.isIdentifier(receiver.arguments[0]!)
+          && receiver.arguments[0]!.text === "Boolean") {
+          const inner = unwrapRecoveryExpression(receiver.expression.expression);
+          if (ts.isArrayLiteralExpression(inner)) {
+            array = inner;
+            filtered = true;
+          }
+        }
+        if (array !== undefined) {
+          const separatorArgument = node.arguments[0];
+          const separator = separatorArgument && (ts.isStringLiteralLike(separatorArgument) || ts.isNoSubstitutionTemplateLiteral(separatorArgument))
+            ? separatorArgument.text
+            : "; ";
+          const joined = joinRecoveryArray(array, context, filtered, separator);
+          if (joined) return joined;
+        }
+      }
       if (!ts.isIdentifier(node.expression)) return undefined;
       const name = node.expression.text;
       const declaration = resolveFunction(scopeByNode.get(node.expression), name);
@@ -1168,6 +1257,17 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
     }
     return expression;
   };
+  const resolveConstObject = (identifier: ts.Identifier): ts.Expression | undefined => {
+    if (!ts.isIdentifier(identifier)) return undefined;
+    const binding = nearestBinding(identifier, identifier.text);
+    if (binding?.kind !== "variable") return undefined;
+    const { declaration, owner } = binding;
+    if (!declaration.initializer || (declaration.parent.flags & ts.NodeFlags.Const) === 0) return undefined;
+    if ((writesByScope.get(owner)?.get(identifier.text) ?? []).some((position) => position > declaration.getStart() && position <= identifier.getStart())) {
+      return undefined;
+    }
+    return declaration.initializer;
+  };
   const envelopeInput = (
     input: ts.Expression | undefined,
     bindings: Map<string, ts.Expression>,
@@ -1175,7 +1275,7 @@ export function scanSource(source: string, file: string): RefusalFinding[] {
   ): ObjectAlternative[] => {
     if (!input) return [];
     const resolved = resolveBound(input, bindings, new Set(), unprovenParameters);
-    return objectAlternatives(resolved).map((alternative) => ({
+    return objectAlternatives(resolved, { resolveObjectIdentifier: resolveConstObject }).map((alternative) => ({
       ...alternative,
       fields: new Map([...alternative.fields].map(([key, value]) => [key, resolveBound(value, bindings, new Set(), unprovenParameters)])),
     }));
@@ -2263,9 +2363,15 @@ function run(): number {
   if (input.some((arg) => arg !== "--json")) { console.error("Usage: bun scripts/lint-refusal-quality.ts [--json]"); return 2; }
   try {
     const all: RefusalFinding[] = [];
-    for (const dir of ["packages/engine/src", "packages/commands/src"]) for (const file of walkFiles(resolve(root, dir))) {
+    for (const dir of REFUSAL_SCAN_ROOTS) for (const file of walkFiles(resolve(root, dir))) {
       const rel = relative(root, file).split("\\").join("/");
-      all.push(...scanSource(readFileSync(file, "utf8"), rel));
+      const source = readFileSync(file, "utf8");
+      const found = scanSource(source, rel);
+      const retired = scanRetiredCliCommands(source, rel).filter(
+        (candidate) =>
+          !found.some((finding) => finding.line === candidate.line && finding.classification === "unreachable-recovery"),
+      );
+      all.push(...found, ...retired);
     }
     const result = applyAllowlist(all, loadAllowlist(resolve(root, "scripts/lint-refusal-quality.allowlist.json")), root);
     if (input.includes("--json")) console.log(JSON.stringify({ findings: result.findings, staleAllowlist: result.stale, allowlist: result.used }, null, 2));

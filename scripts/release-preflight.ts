@@ -28,7 +28,17 @@
  * When `GITHUB_OUTPUT` is set, `skip=` and `publish=` (space-separated names)
  * are appended for the workflow steps to consume.
  */
-import { appendFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  extractFrontmatterAndBody,
+  parseDocumentFrontmatter,
+} from "../packages/engine/src/kernel/document-frontmatter.ts";
+import {
+  extractSyncCommit,
+  resolveSyncCommitDrift,
+} from "../packages/engine/src/kernel/sync-commit.ts";
 import {
   publishedPackageNames,
   type RegistryFetch,
@@ -135,6 +145,101 @@ export async function decidePublishSet(
   };
 }
 
+/** One stale `sync_commit` pin found in the repository's pinned corpora. */
+export type StaleSyncCommitPin = {
+  path: string;
+  syncCommit: string;
+  driftedFiles: string[];
+  detail: string;
+};
+
+const PINNED_DOC_PATTERNS: readonly RegExp[] = [
+  /^docs\/decisions\/(?:principles|goals|autonomy)\.md$/,
+  /^docs\/decisions\/precedents\/(?!README\.md$)[^/]+\.md$/,
+  /^\.agents\/skills\/[^/]+\/SKILL\.md$/,
+  /^\.agents\/skills\/verify-[^/]+\/features\/README\.md$/,
+  /^docs\/knowledge\/(?:[^/]+\/)*[^/]+\.md$/,
+];
+
+function isPinnedDocPath(path: string): boolean {
+  if (path.startsWith("docs/knowledge/") && /(?:^|\/)README\.md$/.test(path)) return false;
+  return PINNED_DOC_PATTERNS.some((pattern) => pattern.test(path));
+}
+
+function readPathList(parsed: Record<string, unknown>, key: string): string[] {
+  const raw = parsed[key];
+  return Array.isArray(raw) ? raw.filter((entry): entry is string => typeof entry === "string" && entry.trim() !== "") : [];
+}
+
+function coveredPathsFor(root: string, relPath: string, parsed: Record<string, unknown>): string[] {
+  const own = [...readPathList(parsed, "covered_paths"), ...readPathList(parsed, "affected_paths")];
+  if (own.length > 0) return own;
+  const verifyDir = /^(\.agents\/skills\/verify-[^/]+)\/features\/README\.md$/.exec(relPath)?.[1];
+  if (verifyDir === undefined) return [];
+  try {
+    const skillPath = `${verifyDir}/SKILL.md`;
+    const { frontmatter } = extractFrontmatterAndBody(readFileSync(join(root, skillPath), "utf8"));
+    if (frontmatter.trim() === "") return [];
+    return readPathList(parseDocumentFrontmatter(frontmatter, skillPath), "covered_paths");
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Stale `sync_commit` pins across the decisions, repo-skills, verify and
+ * knowledge corpora. Advisory only: squash-merged pins can go stale without a
+ * content regression, so the summary surfaces them for the release boundary
+ * instead of refusing to publish.
+ */
+export function collectStaleSyncCommits(root: string = process.cwd()): StaleSyncCommitPin[] {
+  let tracked: string;
+  try {
+    tracked = execFileSync("git", ["ls-files", "docs/decisions", "docs/knowledge", ".agents/skills"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  } catch {
+    return [];
+  }
+  const stale: StaleSyncCommitPin[] = [];
+  for (const relPath of tracked.split(/\r?\n/).filter((entry) => entry !== "" && isPinnedDocPath(entry))) {
+    let content: string;
+    try {
+      content = readFileSync(join(root, relPath), "utf8");
+    } catch {
+      continue;
+    }
+    const syncCommit = extractSyncCommit(content, relPath);
+    if (syncCommit === null || syncCommit === "unpinned") continue;
+    let parsed: Record<string, unknown> = {};
+    try {
+      const { frontmatter } = extractFrontmatterAndBody(content);
+      if (frontmatter.trim() !== "") parsed = parseDocumentFrontmatter(frontmatter, relPath);
+    } catch {
+      continue;
+    }
+    const drift = resolveSyncCommitDrift(root, syncCommit, coveredPathsFor(root, relPath, parsed));
+    if (drift.status !== "stale") continue;
+    stale.push({ path: relPath, syncCommit: drift.syncCommit, driftedFiles: drift.driftedFiles, detail: drift.detail });
+  }
+  return stale;
+}
+
+/** Human-readable pre-release summary; an empty corpus is reported, never silent. */
+export function formatStaleSyncCommitSummary(pins: readonly StaleSyncCommitPin[]): string {
+  if (pins.length === 0) return "Stale sync_commit pre-release check: none.";
+  const lines = [
+    `Stale sync_commit pre-release check: ${pins.length} pin(s) stale (non-blocking; re-pin to a merged main ancestor before release):`,
+  ];
+  for (const pin of pins) {
+    const shown = pin.driftedFiles.slice(0, 5).join(", ");
+    const more = pin.driftedFiles.length > 5 ? ` (+${pin.driftedFiles.length - 5} more)` : "";
+    lines.push(`  - ${pin.path} (sync_commit ${pin.syncCommit.slice(0, 12)}): ${pin.detail}: ${shown}${more}`);
+  }
+  return lines.join("\n");
+}
+
 async function main(): Promise<void> {
   const version = process.argv.slice(2).find((a) => a !== "--");
   if (!version || !RELEASE_VERSION_RE.test(version)) {
@@ -150,6 +255,7 @@ async function main(): Promise<void> {
   }
 
   for (const line of decision.lines) console.log(line);
+  console.log(`\n${formatStaleSyncCommitSummary(collectStaleSyncCommits())}`);
   console.log(
     `\nPreflight OK for ${version}: ${decision.publish.length} to publish, ${decision.skip.length} already published.`,
   );

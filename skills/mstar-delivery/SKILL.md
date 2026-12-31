@@ -5,11 +5,11 @@ description: "PR delivery: publish a PR, write/refresh its description, enforce 
 
 # Morning Star Delivery (Layer 2 · PR delivery)
 
-Owns external forge/PR interaction only. In-repo plans, ledgers, review artifacts and close → `mstar-artifacts` (§ Run Close Out); worktrees → `mstar-branch-worktree`; review loops → `mstar-pr-loop`.
+Owns forge/PR interaction. In-repo plans, ledgers, review and close → `mstar-artifacts` (§ Run Close Out); worktrees → `mstar-branch-worktree`; loops → `mstar-pr-loop`.
 
 ## Load order
 
-Read `mstar-harness-core` first for lifecycle/authorization; `mstar-branch-worktree` for branches/worktrees, `mstar-host` for dispatch, `mstar-iteration/references/pr-stack.md` for stacking.
+Read `mstar-harness-core` for lifecycle/authorization; `mstar-branch-worktree`, `mstar-host`, and `mstar-iteration/references/pr-stack.md` for worktrees, dispatch and stacking.
 
 ## Workflow
 
@@ -18,7 +18,7 @@ Read `mstar-harness-core` first for lifecycle/authorization; `mstar-branch-workt
 1. Resolve the route and authorization source (`references/pr-delivery.md`, **Authorization source**); missing policy or approval is STOP.
 2. Publish the PR on its head/base (`references/pr-delivery.md` § Publish the PR) with body from `references/pr-description.md`.
 3. Observe CI/bot waves, batch fixes, push when idle, repeat merge-ready. No local re-review of bot-fix deltas.
-4. Drive merge-ready, auth, thread gate (`mstar pr merge-gate --pr <n> [--run <id>]`; `coordination.steering-unresolved`/`pr.merge-gate.run-unreadable` block), and head reconciliation; close via `mstar-artifacts` § Run Close Out and `mstar run archive`. At PR close, check OD-4 (`ask-first`; opt-in `skill_promotion_delegated` → `mstar-knowledge` regression-promotion-loop).
+4. Drive merge-ready, auth, thread gate (`mstar pr merge-gate --pr <n> [--run <id>]`) and head reconciliation; close via `mstar-artifacts` § Run Close Out. `mstar run archive` applies only to active run-ledger work; ledger-free Direct Contract records Knowledge disposition + `mstar verify doctor --app <app>`. Check OD-4 at PR close (`ask-first`; opt-in `skill_promotion_delegated` → `mstar-knowledge` regression-promotion-loop).
 
 ## Decision Rules
 

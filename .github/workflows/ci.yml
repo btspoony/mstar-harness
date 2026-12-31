@@ -868,6 +868,19 @@ jobs:
           bun test $hook_tests hooks/src
           for hook in hooks/*.mjs; do node --check "$hook"; done
 
+      # Routing-eval fixtures live outside `scripts/`, so `find scripts -name
+      # '*.test.ts'` above never discovered them. The test-hygiene script drives
+      # the repo-built CLI's test-hygiene, locked-paths and arch-boundary
+      # ratchets against a resolved base.
+      - name: Test skills routing eval fixtures
+        run: bun test .agents/skills/skills-routing-eval/assets/routing-evals.test.ts
+      - name: Lint test hygiene
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          bun run lint:test-hygiene -- --diff-base "${PR_BASE:-HEAD~1}"
+
       # spec §7.4: src code literals must stay pure ASCII — bun 1.2.17
       # misdecodes raw multi-byte UTF-8 in literals of the 366KB CLI bundle.
       # Scans packages/{engine,commands,cli}/src + hooks/src only (no build needed).
@@ -984,26 +997,115 @@ jobs:
       - name: Build CLI
         run: bun run cli:build
 
+      # The four JSON captures below are re-read by the advisory surfacing step;
+      # pipefail (GitHub's default shell) keeps each command's own exit status.
       - name: Lint project decisions
-        run: node packages/cli/dist/mstar-harness.js lint --type decisions --profile mstar
+        run: |
+          set -euo pipefail
+          node packages/cli/dist/mstar-harness.js lint --type decisions --profile mstar | tee "$RUNNER_TEMP/decisions.json"
 
       - name: Lint project skills
-        run: node packages/cli/dist/mstar-harness.js lint --type repo-skills --profile mstar
+        run: |
+          set -euo pipefail
+          node packages/cli/dist/mstar-harness.js lint --type repo-skills --profile mstar | tee "$RUNNER_TEMP/repo-skills.json"
+
+      # `--diff-base` turns the change's own knowledge/design increment into
+      # gating violations: PRs compare against the PR base SHA, pushes against
+      # HEAD~1. Without it, knowledge reference drift downgrades to exit-0
+      # markers and the design consumer ratchet is skipped.
+      - name: Resolve lint diff base
+        id: lint-base
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          base="${PR_BASE:-HEAD~1}"
+          if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
+            echo "::error::no diff base resolves for change-scoped lint (${base})"
+            exit 1
+          fi
+          echo "base=${base}" >> "$GITHUB_OUTPUT"
 
       - name: Lint DESIGN.md
-        run: node packages/cli/dist/mstar-harness.js lint --type design-md DESIGN.md --profile mstar
+        run: node packages/cli/dist/mstar-harness.js lint --type design-md DESIGN.md --profile mstar --diff-base "${{ steps.lint-base.outputs.base }}"
 
       - name: Lint knowledge
-        run: node packages/cli/dist/mstar-harness.js lint --type knowledge --profile mstar
+        run: node packages/cli/dist/mstar-harness.js lint --type knowledge --profile mstar --diff-base "${{ steps.lint-base.outputs.base }}"
 
       - name: Create local harness directory
         run: mkdir -p .mstar
 
       - name: Verify project harness doctor
-        run: node packages/cli/dist/mstar-harness.js verify doctor --app mstar
+        run: |
+          set -euo pipefail
+          node packages/cli/dist/mstar-harness.js verify doctor --app mstar | tee "$RUNNER_TEMP/verify-doctor.json"
 
       - name: Audit project health
-        run: node packages/cli/dist/mstar-harness.js audit health
+        run: |
+          set -euo pipefail
+          node packages/cli/dist/mstar-harness.js audit health | tee "$RUNNER_TEMP/audit-health.json"
+
+      # Stale `sync_commit` pins stay non-blocking (#1531) and exit 0, so they
+      # used to vanish inside green logs. Surface them as warning annotations
+      # and a step-summary table instead of failing unrelated PRs.
+      - name: Surface stale sync_commit advisories
+        if: always()
+        run: |
+          set -euo pipefail
+          root="$PWD"
+          pins="$RUNNER_TEMP/stale-sync-commits.tsv"
+          : > "$pins"
+          if [ -s "$RUNNER_TEMP/decisions.json" ]; then
+            jq -r --arg root "$root" '
+              (.data.results // .details.results // [])[]?
+              | (.file | ltrimstr($root + "/")) as $file
+              | .markers[]?
+              | select(contains("sync-commit-stale"))
+              | "decisions\t\($file)\t\(.)"
+            ' "$RUNNER_TEMP/decisions.json" >> "$pins" 2>/dev/null || true
+          fi
+          if [ -s "$RUNNER_TEMP/repo-skills.json" ]; then
+            jq -r --arg root "$root" '
+              (.data.results // .details.results // [])[]?
+              | (.file | ltrimstr($root + "/")) as $file
+              | .markers[]?
+              | select(contains("sync-commit-stale"))
+              | "repo-skills\t\($file)\t\(.)"
+            ' "$RUNNER_TEMP/repo-skills.json" >> "$pins" 2>/dev/null || true
+          fi
+          if [ -s "$RUNNER_TEMP/verify-doctor.json" ]; then
+            jq -r --arg root "$root" '
+              (.data // .details) as $d
+              | select((($d.drifted_files // []) | length) > 0)
+              | "verify-doctor\t\(($d.target_dir // ".") | ltrimstr($root + "/"))\t\(($d.warnings // []) | join("; "))"
+            ' "$RUNNER_TEMP/verify-doctor.json" >> "$pins" 2>/dev/null || true
+          fi
+          if [ -s "$RUNNER_TEMP/audit-health.json" ]; then
+            jq -r '
+              (.data?.findings // .details?.findings // [])[]?
+              | select(.code | endswith("sync-commit-stale"))
+              | "audit-health\t\(.path)\t\(.code): \(.message)"
+            ' "$RUNNER_TEMP/audit-health.json" >> "$pins" 2>/dev/null || true
+          fi
+          summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
+          if [ ! -s "$pins" ]; then
+            echo "No stale \`sync_commit\` advisories." >> "$summary"
+            exit 0
+          fi
+          {
+            echo "### Stale \`sync_commit\` advisories"
+            echo
+            echo "Non-blocking advisory (#1531): refresh pins at a release boundary."
+            echo
+            echo "| Source | Path | Detail |"
+            echo "| --- | --- | --- |"
+            while IFS=$'\t' read -r source path detail; do
+              printf '| %s | `%s` | %s |\n' "$source" "$path" "$detail"
+            done < "$pins"
+          } >> "$summary"
+          while IFS=$'\t' read -r source path detail; do
+            echo "::warning title=Stale sync_commit (${source})::${path}: ${detail}"
+          done < "$pins"
 
       - name: Build OpenCode V2
         run: bun run opencode-v2:build
@@ -1111,21 +1213,46 @@ jobs:
       # migrated-then-reintroduced claim cannot ride the set; rows for files outside
       # a given target are not judged, so the three markdown targets stay independent.
       #
-      # Exactly these five targets are gated. The `markdown` arm takes ONE directory,
-      # so it runs once per governed tree: `docs`, `skills`, `packages`. Root-level
-      # Markdown (`README.md`, `INSTALL.md`, `AGENTS.md`, `DESIGN.md`, `CONCEPTS.md`,
-      # `ATTRIBUTION.md`, `assets/`, `scripts/`, `.agents/`, `.qoder-plugin/`) is NOT
-      # gated — the arm cannot name a file, and naming the repository root would also
-      # judge the two pre-existing released-changelog link defects this plan must not
-      # rewrite. Those rows are a documented audit snapshot (see
-      # docs/specs/architecture/document-corpus.md), not a gate.
+      # The five named targets are gated whole-corpus. Root Markdown
+      # (`CONCEPTS.md`, `DESIGN.md`, `README.md`, `AGENTS.md`) cannot be named by
+      # the single-directory `markdown` arm, so a repository-root walk is
+      # projected down to those four files. `--diff-base` keeps the root check on
+      # the change's increment: the two pre-existing released-changelog link
+      # defects and README.md's pre-existing version-pin claim stay recorded
+      # snapshots instead of failing every PR (README.md line 258 still reports
+      # whenever a PR changes it).
       - name: Docs-only corpus lint (adr, specs, markdown)
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
+          set -euo pipefail
           bun packages/cli/src/index.ts lint --type adr --profile mstar
           bun packages/cli/src/index.ts lint --type specs --profile mstar
           bun packages/cli/src/index.ts lint docs --type markdown
           bun packages/cli/src/index.ts lint skills --type markdown
           bun packages/cli/src/index.ts lint packages --type markdown
+          base="${PR_BASE:-HEAD~1}"
+          out="$RUNNER_TEMP/root-markdown.json"
+          set +e
+          bun packages/cli/src/index.ts lint . --type markdown --diff-base "$base" > "$out"
+          status=$?
+          set -e
+          if [ "$status" -gt 1 ]; then
+            cat "$out"
+            exit "$status"
+          fi
+          root_violations="$(jq -r --arg root "$PWD" '
+            ["CONCEPTS.md", "DESIGN.md", "README.md", "AGENTS.md"] as $rootdocs
+            | (.details.results // .data.results // [])[]?
+            | (.file | ltrimstr($root + "/")) as $rel
+            | select(($rootdocs | index($rel)) != null)
+            | .violations[]?
+            | "\($rel):\(.line // 0): \(.code): \(.message)"
+          ' "$out" 2>/dev/null || true)"
+          if [ -n "$root_violations" ]; then
+            printf '%s\n' "$root_violations"
+            exit 1
+          fi
 
   # End-to-end proof that the reusable lint workflow loads and its selected
   # check runs. The CLI version comes from npm's `latest` dist-tag, so the

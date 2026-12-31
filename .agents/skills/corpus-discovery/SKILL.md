@@ -31,6 +31,7 @@ Without a declaration, take the first existing non-empty directory:
 
 - Before editing a non-trivial module, run at most 2 targeted `rg`/file-read lookups across `knowledge_dir`, `specs_dir`, and `adr_dir` (for architecture/contract changes) for pitfalls, constraints, prior decisions, or failures.
 - For UI edits, read `DESIGN.md` and `.agents/skills/design-system/SKILL.md` when present.
+- When covered verification paths change, read `.agents/skills/verify-<app>/SKILL.md` and its `features/README.md`; run `mstar verify doctor --app <app>` at close-out, refresh affected `sync_commit` pins, and record the ADR/Spec/Knowledge disposition.
 - Q&A: "how does X work?" -> specs; "why X over Y?" -> ADR; "known pitfall or pattern?" -> knowledge; "<term>?" -> `CONCEPTS.md`.
 - Search names first: `rg -l --glob '*.md' '<topic>' <root>`, then read only matching files (`rg -n '^#+ ' <file>` for long docs).
 - For history: `git log --oneline -- <root>` or `git grep <pattern> -- <root>`.
