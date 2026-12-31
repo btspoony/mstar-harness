@@ -431,7 +431,7 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     const harness = makeTempDir("waiver-no-proto");
     const planPath = writeText(
       join(harness, "plans", "p-noproto.md"),
-      "---\nplan_id: p-noproto\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r2\n---\n\n## Goal Contract\n- G1: No proto\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
+      "---\nplan_id: p-noproto\nverification_surface: api\nverification_cadence: sync-checkpoint\ngoal_contract_revision: r2+hotfix\n---\n\n## Goal Contract\n- G1: No proto\n\n## Verification Checkpoints\n- CP1: probe=ok\n",
     );
     initVerification({ harnessRoot: harness, runId: "run-noproto", planId: "p-noproto", planFilePath: planPath, cwd: harness });
     const manifestPath = join(harness, "evidence", "run-noproto", "p-noproto", "manifest.json");
@@ -458,7 +458,7 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     ];
     writeText(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
     const decisionsPath = join(harness, "evidence", "run-noproto", "p-noproto", "owner-decisions.md");
-    for (const target of ["r1", "r2+p9"]) {
+    for (const target of ["r1", "r2+hotfix+p9"]) {
       writeText(
         decisionsPath,
         `# Owner Decisions\n\n## Owner decision\n\n\`\`\`yaml\ndecision_id: "dec-1"\nreceipt_id: "OD-001"\naction: "owner-waive"\ndecision_key: "steering:memo-001"\ntarget_revision: "${target}"\nbundle_id: "evidence:run-noproto/p-noproto"\ndecided_at: "2026-01-01T00:00:00.000Z"\n\`\`\`\n\n`,
@@ -481,7 +481,7 @@ describe("ad-hoc verification fixes (I-001582)", () => {
     }
     writeText(
       decisionsPath,
-      "# Owner Decisions\n\n## Owner decision\n\n```yaml\ndecision_id: \"dec-1\"\nreceipt_id: \"OD-001\"\naction: \"owner-waive\"\ndecision_key: \"steering:memo-001\"\ntarget_revision: \"r2+N/A\"\nbundle_id: \"evidence:run-noproto/p-noproto\"\ndecided_at: \"2026-01-01T00:00:00.000Z\"\n```\n\n",
+      "# Owner Decisions\n\n## Owner decision\n\n```yaml\ndecision_id: \"dec-1\"\nreceipt_id: \"OD-001\"\naction: \"owner-waive\"\ndecision_key: \"steering:memo-001\"\ntarget_revision: \"r2+hotfix\"\nbundle_id: \"evidence:run-noproto/p-noproto\"\ndecided_at: \"2026-01-01T00:00:00.000Z\"\n```\n\n",
     );
     const resolved = resolveSteeringMemo({
       harnessRoot: harness,

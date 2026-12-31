@@ -1013,7 +1013,7 @@ function activeOwnerWaiverReceiptForMemo(args: {
         if (goalKnown && protoKnown) {
           if (target !== `${args.goalContractRevision}+${args.prototypeRevision}`) continue;
         } else if (goalKnown) {
-          if (target !== `${args.goalContractRevision}+N/A`) continue;
+          if (target !== args.goalContractRevision && target !== `${args.goalContractRevision}+N/A`) continue;
         } else if (protoKnown) {
           if (!target.endsWith(`+${args.prototypeRevision}`)) continue;
         }
