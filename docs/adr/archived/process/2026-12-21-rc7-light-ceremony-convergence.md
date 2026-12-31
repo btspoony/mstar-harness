@@ -2,7 +2,7 @@
 
 Status: implemented — passive workflow advisories, standalone `mstar verify`, collaboration-only dashboard views, and two-seat PR-bot-aware QC are the standing RC7 contract; the former `2026-12-11` proposed ADR is rejected as superseded.
 Archived: 2026-12-31 — superseded by the single-UI clean cut, Strict Review-Once, and file-native run retirement decisions
-Superseded-by: 2026-12-27-single-ui-clean-cut.md, 2026-12-28-contract-verify-review-once.md, 2026-12-29-retire-execution-store-for-file-native-runs.md
+Superseded-by: docs/adr/implemented/architecture/2026-12-27-single-ui-clean-cut.md, docs/adr/implemented/process/2026-12-28-contract-verify-review-once.md, docs/adr/implemented/architecture/2026-12-29-retire-execution-store-for-file-native-runs.md
 Date: 2026-12-21
 Supersedes: ../../rejected/process/2026-12-11-goal-driven-delivery.md
 Scope: `mstar verify`, passive workflow lifecycle (`plan.run`, `plan.done`, `plan.prepare`, `workflow.close`, `milestone.*`), dashboard/UI/DSH collaboration-only views, hooks/host/agent alignment, and two-seat PR-bot-aware review selection (`mstar review seats`).

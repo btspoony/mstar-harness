@@ -2,7 +2,7 @@
 
 Status: implemented — direct single-track delivery, threshold-activated coordination ledgers, and PR-bot-aware review-once are the standing delivery contract; the two-seat QC model is retired with no compatibility aliases.
 Date: 2026-12-28
-Supersedes: 2026-12-21-rc7-light-ceremony-convergence.md (section 4, the two-seat QC seat model; archived in full as a historical record)
+Supersedes: docs/adr/archived/process/2026-12-21-rc7-light-ceremony-convergence.md (section 4, the two-seat QC seat model; archived in full as a historical record)
 Scope: `mstar` CLI command surface, `@mstar-harness/engine` review-qc and workflow exports, host retired-agent shells, `agents/` and `codex/agents/` role shells, `packages/dsh/workflows/`, and the shipped skill corpus.
 
 ## Problem

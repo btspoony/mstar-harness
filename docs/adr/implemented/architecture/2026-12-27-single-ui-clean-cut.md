@@ -2,7 +2,7 @@
 
 Status: implemented — one offline workbench (`mstar view`) and one repository-level design-system source replace the duplicate dashboard/React UI and the DSH panel's own renderer.
 Date: 2026-12-27
-Supersedes: 2026-12-08-dashboard-destination-and-read-authority.md, 2026-12-21-rc7-light-ceremony-convergence.md (dashboard/UI surface)
+Supersedes: docs/adr/archived/architecture/2026-12-08-dashboard-destination-and-read-authority.md, docs/adr/archived/process/2026-12-21-rc7-light-ceremony-convergence.md (dashboard/UI surface)
 Scope: design-system source location, `@mstar-harness/ui` and `mstar dashboard` retirement, `mstar view` as the single UI, and the DSH right-sidebar panel mount
 
 ## Problem

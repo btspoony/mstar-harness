@@ -2,7 +2,7 @@
 
 Status: implemented — execution state is now file-native under `{RUNS_DIR}` and the collaboration lane stays the only runtime SQLite authority.
 Date: 2026-12-29
-Supersedes: 2026-09-17-standalone-development-completion.md, 2026-11-11-acceptance-carrier-rename.md, 2026-12-21-rc7-light-ceremony-convergence.md (execution-store lifecycle surfaces)
+Supersedes: docs/adr/archived/architecture/2026-09-17-standalone-development-completion.md, docs/adr/archived/process/2026-11-11-acceptance-carrier-rename.md, docs/adr/archived/process/2026-12-21-rc7-light-ceremony-convergence.md (execution-store lifecycle surfaces)
 
 ## Problem
 
@@ -50,4 +50,4 @@ The execution command families (`plan`, `workflow`, `session`, `iteration` inclu
 ## Addendum (2026-12-31)
 
 - **Collaboration schema upgrade from the 6-series is explicit.** The Consequences bullet saying "Collaboration data needs no migration step" is true only for data values on an already-current schema. `DECLARED_COLLABORATION_SCHEMA_VERSION` in `packages/engine/src/kernel/collaboration-identity.ts` is `14`; an existing 6-series local or mirror `collaboration.db` on schema `v13` fails closed on ordinary reads with `collaboration.upgrade-required` until the operator runs `mstar store upgrade --operator <name>` once (`v13` → `v14`, after taking a verified `mstar store backup --out <abs-manifest>`). Remote observation caches are replaced through a reviewed `mstar store collaboration remote bind --harness <abs> --input <file|->` followed by a fresh observation. `docs/migration-7.0.md` owns the operator runbook.
-- **Supersession scope.** The `Supersedes:` header links the archived execution-store completion record (`2026-09-17-standalone-development-completion.md`), the archived acceptance-carrier record (`2026-11-11-acceptance-carrier-rename.md`, whose store `acceptance`/`qa` columns died with `store.db`), and the execution-lifecycle surfaces of `2026-12-21-rc7-light-ceremony-convergence.md` (archived in full alongside the single-UI and Strict Review-Once replacements).
+- **Supersession scope.** The `Supersedes:` header links the archived execution-store completion record (`docs/adr/archived/architecture/2026-09-17-standalone-development-completion.md`), the archived acceptance-carrier record (`docs/adr/archived/process/2026-11-11-acceptance-carrier-rename.md`, whose store `acceptance`/`qa` columns died with `store.db`), and the execution-lifecycle surfaces of `docs/adr/archived/process/2026-12-21-rc7-light-ceremony-convergence.md` (archived in full alongside the single-UI and Strict Review-Once replacements).

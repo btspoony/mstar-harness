@@ -2,7 +2,7 @@
 
 Status: implemented — native plugin installs expose all bundled skills by default; the `core` tier is an explicit opt-in native setting instead of an init-time directory split.
 Date: 2026-12-30
-Supersedes: default skill-tier policy of 2026-12-29-core-pure-method-and-cli-first.md (its CLI-First 0-MCP default and pure-method core boundary otherwise stand)
+Supersedes: docs/adr/implemented/architecture/2026-12-29-core-pure-method-and-cli-first.md (default skill-tier policy only; its CLI-First 0-MCP default and pure-method core boundary stand)
 Scope: `packages/omp/**`, `packages/opencode-v2/**`, `packages/engine/src/kernel/host.ts`, `packages/commands/src/host-health/omp.ts`, `packages/cli/src/{index.ts,setup/skill-tiers.ts,setup/index.ts,adapters/*.ts}`, host skill packaging and `mstar init`/`mstar setup` skill-level surfaces.
 
 ## Problem

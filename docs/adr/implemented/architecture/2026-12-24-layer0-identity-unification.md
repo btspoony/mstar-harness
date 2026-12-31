@@ -1,8 +1,8 @@
 # ADR: Layer 0 identity unification and project-manager role retirement
 
-Status: implemented — one engine source of truth separates Layer 0 session identities from the 12 leaf roles, and every wire actor and skill entry uses the `pm | mgr | orche` vocabulary with no compatibility aliases
+Status: implemented — one engine source of truth separates Layer 0 session identities from the 10 leaf roles, and every wire actor and skill entry uses the `pm | mgr | orche` vocabulary with no compatibility aliases
 Date: 2026-12-24
-Supersedes: 2026-11-30-entry-work-modes.md
+Supersedes: docs/adr/archived/architecture/2026-11-30-entry-work-modes.md
 Scope: engine role inventory and capability declarations, issue and workflow wire actors, CLI and host runtime callers, shipped skill corpus, plan-management relocation, ADR and script references
 
 ## Problem
@@ -45,5 +45,5 @@ The shipped skills repeated the same mismatch. Five `project-manager` reference 
 
 ## Addendum (2026-12-31)
 
-- **Leaf role count is 10 (was twelve).** `qc-specialist` and `qc-specialist-2` were retired with the QC seat stack by [Retire the QC seat stack and enforce Direct Contract, Coordination Ledger, and Strict Review-Once](../process/2026-12-28-contract-verify-review-once.md). `ROLE_MAPPING` and `CANONICAL_ROLE_IDS` in `packages/engine/src/kernel/contracts.ts` now list 10 leaf roles: `prototyper`, `verifier`, `architect`, `code-reviewer`, `fullstack-dev`, `fullstack-dev-2`, `frontend-dev`, `ops-engineer`, `writing-specialist` and `prompt-engineer`. The "12 leaf roles" statements in the Status, Decision and Consequences describe the 2026-12-24 cut.
+- **Leaf role count is 10 (was twelve).** `qc-specialist` and `qc-specialist-2` were retired with the QC seat stack by [Retire the QC seat stack and enforce Direct Contract, Coordination Ledger, and Strict Review-Once](../process/2026-12-28-contract-verify-review-once.md). `ROLE_MAPPING` and `CANONICAL_ROLE_IDS` in `packages/engine/src/kernel/contracts.ts` now list 10 leaf roles: `prototyper`, `verifier`, `architect`, `code-reviewer`, `fullstack-dev`, `fullstack-dev-2`, `frontend-dev`, `ops-engineer`, `writing-specialist` and `prompt-engineer`. The remaining "12 leaf roles" counts in the Decision and Consequences body describe the 2026-12-24 cut (the Status line above states the current 10).
 - **Plan-management reference paths moved or retired.** `skills/mstar-artifacts/references/plan-management.md` and `plan-workflow-lifecycle-contract.md` no longer exist. Plan-file and review-summary contracts live in `skills/mstar-artifacts/references/plan-files-and-reports.md`; the store-backed `plan.*` / `workflow.*` lifecycle they described is retired in favor of file-native `mstar run` and PR delivery (see [Retire the execution-state store for file-native runs](2026-12-29-retire-execution-store-for-file-native-runs.md)). Layer 0 identities (`orche`, `mgr`, `pm`, `pm-iteration`) and wire actors `pm | mgr | orche` are unchanged.
