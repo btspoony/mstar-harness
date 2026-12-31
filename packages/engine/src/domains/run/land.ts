@@ -1,7 +1,9 @@
 import { existsSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { gitIsAncestor, gitObjectExists, gitRead } from "../../kernel/git-probe.js";
+import { gitIsAncestor, gitObjectExists, gitOutput, gitRead } from "../../kernel/git-probe.js";
+import { matchRepoGlob } from "../lint/arch-boundary.js";
 import { RunError } from "./errors.js";
+import { normalizePath } from "./ownership.js";
 import { acquireMergeLock, releaseMergeLock } from "./lock.js";
 import {
   deliveryRef,
@@ -215,13 +217,14 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
           );
         }
         if (track.ownedPaths.length > 0) {
-          const changedPaths = gitRead(checkout, ["diff", "--name-only", baseCommit, landingCommit]);
-          const touchedOwned = (changedPaths ?? "")
-            .split("\n")
+          const changedPaths = gitOutput(checkout, ["diff", "--name-only", "-z", baseCommit, landingCommit]);
+          const touchedOwned = (changedPaths?.toString("utf8") ?? "")
+            .split("\0")
             .filter((entry) => entry !== "")
             .some((entry) => track.ownedPaths.some((owned) => {
-              const normalized = owned.trim().replace(/\\/g, "/").replace(/\/+$/, "");
-              return normalized !== "" && (entry === normalized || entry.startsWith(`${normalized}/`));
+              const normalized = normalizePath(owned);
+              return normalized !== ""
+                && (matchRepoGlob(entry, normalized) || matchRepoGlob(entry, `${normalized}/**`));
             }));
           if (!touchedOwned) {
             throw new RunError(

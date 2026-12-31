@@ -1,11 +1,12 @@
-import { posix, resolve } from "node:path";
+import { resolve } from "node:path";
+import { normalizeRepoPath } from "../lint/arch-boundary.js";
 import { RunError } from "./errors.js";
 import type { RunLedger, RunTrack } from "./types.js";
 
-function normalizePath(value: string): string {
-  const cleaned = value.trim().replace(/\\/g, "/").replace(/\/+$/, "");
-  const normalized = posix.normalize(cleaned === "" ? "." : cleaned).replace(/^\.\//, "").replace(/\/+$/, "");
-  return normalized === "." ? "" : normalized;
+/** Repo-relative path normalization shared by ownership and land guards. */
+export function normalizePath(value: string): string {
+  const normalized = normalizeRepoPath(value.trim());
+  return normalized === "/" ? "" : normalized;
 }
 
 function pathsOverlap(left: string, right: string): boolean {
