@@ -281,8 +281,8 @@ function doctorEnvelope(id: string, result: DoctorVerificationResult, advisory: 
       exitCode: 1,
       message: `Verification doctor found structural failure(s): ${failedIds}`,
       details: result,
-      next: [["mstar", "verify", "bootstrap", "--project-dir", result.root, ...(result.app === null ? [] : ["--app", result.app])]],
-      recovery: "Run mstar verify bootstrap --project-dir <abs-path>. Repeat with --app <name> when the verify skill is not auto-discovered, fix the reported structural check(s), then rerun mstar verify doctor --project-dir <abs-path>. Pass --advisory to report without refusing.",
+      next: [["mstar", "verify", "bootstrap", "--project-dir", result.root, ...(result.app === null ? [] : ["--app", result.app]), "--force"]],
+      recovery: "Run mstar verify bootstrap --project-dir <abs-path> --force. Repeat with --app <name> when the verify skill is not auto-discovered, then rerun mstar verify doctor --project-dir <abs-path>. Pass --advisory to report without refusing.",
     });
   }
   return refusalEnvelope({

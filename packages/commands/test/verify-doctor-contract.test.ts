@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { executeCommand } from "../src/index.js";
@@ -78,7 +78,8 @@ describe("verify doctor/bootstrap without .mstar", () => {
     expect((missingDetails.checks as Array<{ id: string; ok: boolean }>).some((check) => check.id === "skill-dir" && !check.ok)).toBe(true);
     expect(Array.isArray(missingDetails.warnings)).toBe(true);
     expect(missing.next?.[0]).toContain("bootstrap");
-    expect(recoveryOf(missing)).toContain("mstar verify bootstrap --project-dir");
+    expect(missing.next?.[0]).toContain("--force");
+    expect(recoveryOf(missing)).toContain("mstar verify bootstrap --project-dir <abs-path> --force");
     expect(recoveryOf(missing)).toContain("--advisory");
 
     const missingAdvisory = await executeCommand("verify.doctor", { projectDir: root, app: "demo", advisory: true }, ctx);
@@ -103,7 +104,22 @@ describe("verify doctor/bootstrap without .mstar", () => {
     expect(broken.code).toBe("verify.doctor-failed");
     expect(broken.exitCode).toBe(1);
     expect((detailsOf(broken).checks as Array<{ id: string; ok: boolean }>).some((check) => check.id === "features-dir" && !check.ok)).toBe(true);
-    expect(recoveryOf(broken)).toContain("mstar verify bootstrap");
+    expect(recoveryOf(broken)).toContain("mstar verify bootstrap --project-dir <abs-path> --force");
+    expect(broken.next?.[0]).toContain("--force");
+
+    expect((await executeCommand("verify.bootstrap", { projectDir: root, app: "demo", force: true }, ctx)).status).toBe("ok");
+    expect(dataOf(await executeCommand("verify.doctor", { projectDir: root, app: "demo" }, ctx)).ok).toBe(true);
+
+    const skillPath = path.join(root, ".agents", "skills", "verify-demo", "SKILL.md");
+    writeFileSync(skillPath, readFileSync(skillPath, "utf8").replace(/sync_commit:.*$/m, "sync_commit: not-a-sha"), "utf8");
+    const badSync = await executeCommand("verify.doctor", { projectDir: root, app: "demo" }, ctx);
+    expect(badSync.status).toBe("refused");
+    expect(badSync.code).toBe("verify.doctor-failed");
+    expect((detailsOf(badSync).checks as Array<{ id: string; ok: boolean }>).some((check) => check.id === "sync-commit" && !check.ok)).toBe(true);
+    expect(recoveryOf(badSync)).toContain("mstar verify bootstrap --project-dir <abs-path> --force");
+    expect(badSync.next?.[0]).toContain("--force");
+    expect((await executeCommand("verify.bootstrap", { projectDir: root, app: "demo", force: true }, ctx)).status).toBe("ok");
+    expect(dataOf(await executeCommand("verify.doctor", { projectDir: root, app: "demo" }, ctx)).ok).toBe(true);
 
     const brokenAdvisory = await executeCommand("verify.doctor", { projectDir: root, app: "demo", advisory: true }, ctx);
     expect(brokenAdvisory.status).toBe("ok");
