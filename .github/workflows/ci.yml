@@ -873,7 +873,7 @@ jobs:
       # the repo-built CLI's test-hygiene, locked-paths and arch-boundary
       # ratchets against a resolved base.
       - name: Test skills routing eval fixtures
-        run: bun test .agents/skills/skills-routing-eval/assets/routing-evals.test.ts
+        run: bun test ./.agents/skills/skills-routing-eval/assets/routing-evals.test.ts
       - name: Lint test hygiene
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}

@@ -106,8 +106,8 @@ export function commandFailure(tokens: readonly string[], literal: boolean, gram
   }
   if (!verb) return "recovery command path is absent from the help grammar";
   const positionals = grammar.positionalsByVerb?.get(verb) ?? [];
-  // see packages/commands/src/families/session.ts (`session run` declares a required
-  // variadic argv): every required positional counts, so omitting it is not executable.
+  // see scripts/lint-refusal-quality.test.ts ("counts a required variadic positional as a required argument"):
+  // every required positional counts, so omitting it is not executable.
   const requiredPositionals = positionals.filter(({ required }) => required).length;
   const maxArgs = positionals.at(-1)?.variadic ? Number.POSITIVE_INFINITY : positionals.length;
   const options = grammar.optionsByVerb?.get(verb) ?? [];

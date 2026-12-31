@@ -1431,7 +1431,7 @@ function cliGrammarSpans(rel: string, text: string): Array<{ text: string; line:
       };
       walk(JSON.parse(text));
     } catch {
-      // Malformed JSON is outside this guard's contract; the caller still scans backticked spans.
+      // see scripts/drift-lint.ts (Guard 1) — malformed JSON is outside this guard's contract; the caller still scans backticked spans.
     }
   }
   if (rel.endsWith(".toml")) {
@@ -4621,7 +4621,7 @@ if (import.meta.main) {
   cliCitationsChecked += useCliScan.cliCitationsChecked;
   for (const row of useCliScan.failures) fail(row);
 
-  // Guard 1 grammar half — shared extractCliGrammar() over all doc/skill/agent/hook surfaces.
+  // see scripts/cli-grammar.ts — Guard 1 grammar half: shared extractCliGrammar() over all doc/skill/agent/hook surfaces.
   const cliGrammar = extractCliGrammar();
   const cliGrammarCorpus = readCliGrammarCorpus(root);
   for (const row of cliGrammarCorpus.failures) fail(row);
