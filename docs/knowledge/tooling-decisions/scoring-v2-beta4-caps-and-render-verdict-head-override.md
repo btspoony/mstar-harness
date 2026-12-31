@@ -91,7 +91,7 @@ Two non-negotiable properties:
 
 ### 4. Extending or bumping Scoring V2 without breaking invariants
 
-- **Bump procedure for `score_version`:** change `SCORING_V2_SCORE_VERSION` (and `DELIVERY_CAPPED_SCORE_VERSIONS` append — never replace) in `packages/engine/src/domains/review-qc/prreview-scoring.ts`, update any schema max-length expectations (`SCORE_VERSION_MAX_LENGTH = 32` — verify new version strings fit), update `skills/mstar-audit/references/pr-review.md` scoring reference and `docs/adr/implemented/architecture/2026-12-28-pr-review-scoring-v2.md` (that ADR explicitly requires recording version bumps in the ADR), and validate against calibration replays before claiming fewer false caps.
+- **Bump procedure for `score_version`:** change `SCORING_V2_SCORE_VERSION` (and `DELIVERY_CAPPED_SCORE_VERSIONS` append — never replace) in `packages/engine/src/domains/review-qc/prreview-scoring.ts`, update any schema max-length expectations (`SCORE_VERSION_MAX_LENGTH = 32` — verify new version strings fit), update `skills/mstar-audit/references/pr-review.md` scoring reference and [2026-12-28-pr-review-scoring-v2.md](../../adr/implemented/architecture/2026-12-28-pr-review-scoring-v2.md) (that ADR explicitly requires recording version bumps in the ADR), and validate against calibration replays before claiming fewer false caps.
 - **Changing cap codes or ceilings:** update `ScoringV2CapCode`/`SCORING_V2_CAP_CODES`, both ceiling tables, `activeSufficiencyCaps` and `CAP_LABELS` together so every emitted code has a label and both ceilings. Derive `ceiling` via min-reduce over canonical `SCORING_V2_CAP_CODES` filtering so `caps` order stays canonical regardless of insertion order in the `Set`.
 - **Never render `Gate N passed` from a separate caller string template** bypassing `renderVerdictHead` — thread lifecycle candidate sets parse `## <emoji> Verdict: \`<token>\`` from `renderVerdictHead` (comment above the function documents this), so an ad-hoc heading format can also break thread-lifecycle recognition.
 
@@ -107,4 +107,4 @@ Changing `packages/engine/src/domains/review-qc/prreview-scoring.ts` scoring/cap
 
 - Constants and cap logic: `SCORING_V2_SCORE_VERSION`, `CAP_CEILINGS`, `DELIVERY_SUFFICIENCY_CAP_CEILINGS`, `DELIVERY_CAPPED_SCORE_VERSIONS`, `activeSufficiencyCaps`, `filterTruncatedScopes`, `resolveSensitiveSurface` in `packages/engine/src/domains/review-qc/prreview-scoring.ts`.
 - Renderer: `renderVerdictHead` in `packages/engine/src/domains/review-qc/prreview.ts` (tests in `packages/engine/src/domains/review-qc/prreview.test.ts` for `renderVerdictHead` Override Invariant and optional `gatePassed`).
-- Display reference: `skills/mstar-audit/references/pr-review.md` and ADR `docs/adr/implemented/architecture/2026-12-28-pr-review-scoring-v2.md`.
+- Display reference: `skills/mstar-audit/references/pr-review.md` and ADR [2026-12-28-pr-review-scoring-v2.md](../../adr/implemented/architecture/2026-12-28-pr-review-scoring-v2.md).

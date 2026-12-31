@@ -56,7 +56,7 @@ A command-form lead entry silently disappears on hosts that do not load `command
 - Choosing whether a new surface belongs in `skills/` or `commands/`.
 - Sweeping for a retired entry name after a migration or path move.
 
-Related: `docs/adr/implemented/architecture/2026-12-15-pm-iteration-skill-entry.md` — the decision, alternatives and consequences for `pm` and `pm-iteration`; `skills/mstar-harness-core/references/entry-contract.md` and `skills/mstar-harness-core/references/entry-inventory.md` — the live naming rule and entry registry.
+Related: [2026-12-15-pm-iteration-skill-entry.md](../../adr/implemented/architecture/2026-12-15-pm-iteration-skill-entry.md) — the decision, alternatives and consequences for `pm` and `pm-iteration`; `skills/mstar-harness-core/references/entry-contract.md` and `skills/mstar-harness-core/references/entry-inventory.md` — the live naming rule and entry registry.
 
 ## Examples
 

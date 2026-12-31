@@ -31,7 +31,7 @@ affected_paths:
 
 ## Context
 
-The dsh sidebar used to compose a store-backed multi-view dashboard snapshot over its own RPC panel surface. That panel-era RPC surface, its per-view readers and the execution projection layer are retired. Today the DSH right sidebar is a **thin iframe shell**: the host service answers one mstar/viewMount request with a workbench URL, and `packages/dsh/src/client/panel/PanelView.tsx` renders `mstar view serve --embed=sidebar` inside an iframe (see `packages/dsh/README.md` and the single-UI clean-cut ADR `docs/adr/implemented/architecture/2026-12-27-single-ui-clean-cut.md`).
+The dsh sidebar used to compose a store-backed multi-view dashboard snapshot over its own RPC panel surface. That panel-era RPC surface, its per-view readers and the execution projection layer are retired. Today the DSH right sidebar is a **thin iframe shell**: the host service answers one mstar/viewMount request with a workbench URL, and `packages/dsh/src/client/panel/PanelView.tsx` renders `mstar view serve --embed=sidebar` inside an iframe (see `packages/dsh/README.md` and the single-UI clean-cut ADR [2026-12-27-single-ui-clean-cut.md](../../adr/implemented/architecture/2026-12-27-single-ui-clean-cut.md)).
 
 The panel-specific snapshot machinery is gone, but the reusable transport-composition lessons survived and are visible in the current mount endpoint (`packages/dsh/src/panel/view-mount-endpoint.ts`).
 
@@ -96,4 +96,4 @@ A host sidebar that mounts a shared workbench should be a narrow, auditable adap
 
 ## When To Apply
 
-Adding a method to an existing dsh typert package face, extending `packages/dsh/src/panel/view-mount-endpoint.ts` or `packages/dsh/src/client/panel/PanelView.tsx`, or designing any host-to-iframe mount handshake. Related reading: `docs/adr/implemented/architecture/2026-12-27-single-ui-clean-cut.md`, `packages/dsh/README.md`, and `design-system/` (summarized by root `DESIGN.md`).
+Adding a method to an existing dsh typert package face, extending `packages/dsh/src/panel/view-mount-endpoint.ts` or `packages/dsh/src/client/panel/PanelView.tsx`, or designing any host-to-iframe mount handshake. Related reading: [2026-12-27-single-ui-clean-cut.md](../../adr/implemented/architecture/2026-12-27-single-ui-clean-cut.md), `packages/dsh/README.md`, and `design-system/` (summarized by root `DESIGN.md`).
