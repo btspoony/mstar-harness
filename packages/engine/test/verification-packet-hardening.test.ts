@@ -330,6 +330,45 @@ describe("recordVerification canonical packet observation scope", () => {
     expect(res.attempt.verdict).toBe("on-track");
   });
 
+  test("accepts a clean packet whose observation body embeds a fenced Producer Observation example", () => {
+    const harness = freshHarness("observations-fenced-body-example");
+    initVerification({ harnessRoot: harness, runId: "test-run", goal: "Synthetic goal." });
+    const observationText = [
+      "12 pass",
+      "0 fail",
+      "exit code 0",
+      "```md",
+      "## Observations",
+      "",
+      "### Producer Observation",
+      "",
+      "- example output line",
+      "```",
+    ].join("\n");
+    const packet = buildVerificationPacket({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      observationText,
+      liveFeatureInvariants: [
+        "```md",
+        "## Observations",
+        "",
+        "- example line",
+        "```",
+      ].join("\n"),
+    });
+    const res = recordVerification({
+      harnessRoot: harness,
+      runId: "test-run",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "on-track",
+      packetPath: packet.packet_path,
+    });
+    expect(res.attempt.verdict).toBe("on-track");
+  });
+
   test("refuses a packet whose Observations section carries diff or prior-verdict markers", () => {
     const markers = ["@@ -1,3 +1,3 @@", "diff --git a/x b/x", "QC Verdict: PASS"];
     for (const [index, marker] of markers.entries()) {

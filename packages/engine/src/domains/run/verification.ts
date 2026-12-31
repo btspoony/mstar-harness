@@ -1764,16 +1764,12 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   const headings: Array<{ index: number; title: string; inFence: boolean }> = [];
   const bundleHeadings: Array<{ index: number; inFence: boolean }> = [];
   const inFence = fencedCodeTracker();
-  let fencedObservationsSeen = false;
-  let fencedObservationBundle = false;
   for (let index = invariantsLine + 1; index < lines.length; index += 1) {
     const line = lines[index]!;
     const fenced = inFence(line);
     const match = /^ {0,3}##\s+(.*?)\s*#*\s*$/.exec(line);
     if (match !== null) {
-      const title = match[1]!.trim();
-      headings.push({ index, title, inFence: fenced });
-      if (fenced && title === "Observations") fencedObservationsSeen = true;
+      headings.push({ index, title: match[1]!.trim(), inFence: fenced });
       continue;
     }
     const bundleMatch = /^ {0,3}###\s+(.*?)\s*#*\s*$/.exec(line);
@@ -1787,9 +1783,7 @@ function extractCanonicalObservationsSlice(content: string): string | null {
       continue;
     }
     bundleHeadings.push({ index, inFence: fenced });
-    if (fenced && fencedObservationsSeen) fencedObservationBundle = true;
   }
-  if (fencedObservationBundle) return null;
   let prototypeIndex = -1;
   for (let index = 0; index < headings.length; index += 1) {
     if (headings[index]!.title === "Prototype Baseline" && !headings[index]!.inFence) {
@@ -1799,6 +1793,20 @@ function extractCanonicalObservationsSlice(content: string): string | null {
   }
   if (prototypeIndex === -1) return null;
   const prototype = headings[prototypeIndex]!;
+  const fencedObservationsHeading = headings.find(
+    (heading) => heading.title === "Observations" && heading.inFence && heading.index < prototype.index,
+  );
+  if (
+    fencedObservationsHeading !== undefined &&
+    bundleHeadings.some(
+      (bundle) =>
+        bundle.inFence &&
+        bundle.index > fencedObservationsHeading.index &&
+        bundle.index < prototype.index,
+    )
+  ) {
+    return null;
+  }
   const hasUnfencedObservationsBeforePrototype = headings.some(
     (heading) => heading.title === "Observations" && !heading.inFence && heading.index < prototype.index,
   );
