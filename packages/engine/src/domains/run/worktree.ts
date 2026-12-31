@@ -516,8 +516,8 @@ export function l1PreDispatchCheck(input: L1PreDispatchInput, opts: BranchProbeO
         violation(
           "high",
           "worktree.main.expected-branch-missing",
-          `plan "${planId}" has no recorded \`main_worktree_branch\` plan-header declaration, no L1-only \`--main-branch\` override, and no explicit \`branch.base\` fallback \u2014 the expectation is never the branch observed at check time`,
-          `Declare \`main_worktree_branch: <branch>\` in the plan header, pass the L1-only \`mstar worktree verify <plan-id> --run <run-id> --main-branch <branch>\` override, or provide explicit \`branch.base\` for SDD/dsh callers`,
+          `plan "${planId}" has no recorded \`main_worktree_branch\` plan-header declaration, no \`--main-branch\` override (L1 or entry mode), and no explicit \`branch.base\` fallback \u2014 the expectation is never the branch observed at check time`,
+          `Declare \`main_worktree_branch: <branch>\` in the plan header, pass the \`mstar worktree verify <plan-id> --run <run-id> --main-branch <branch>\` override (L1) or \`mstar worktree verify --run <run-id> --entry --main-branch <branch>\` override (entry), or provide explicit \`branch.base\` for SDD/dsh callers`,
         ),
       );
     } else {

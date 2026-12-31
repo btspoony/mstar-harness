@@ -214,6 +214,31 @@ export function landRunTrack(input: LandRunTrackInput): { ledger: RunLedger; tra
             },
           );
         }
+        if (track.ownedPaths.length > 0) {
+          const changedPaths = gitRead(checkout, ["diff", "--name-only", baseCommit, landingCommit]);
+          const touchedOwned = (changedPaths ?? "")
+            .split("\n")
+            .filter((entry) => entry !== "")
+            .some((entry) => track.ownedPaths.some((owned) => {
+              const normalized = owned.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+              return normalized !== "" && (entry === normalized || entry.startsWith(`${normalized}/`));
+            }));
+          if (!touchedOwned) {
+            throw new RunError(
+              "run.merge-commit-not-on-target",
+              `Merge commit ${mergeCommit} does not touch any owned path of track '${track.id}' (${track.ownedPaths.join(", ")}). Nothing was written.`,
+              {
+                run: ledger.id,
+                track: track.id,
+                target: targetBranch,
+                merge_commit: mergeCommit,
+                base: ledger.base,
+                owned_paths: track.ownedPaths,
+                recovery: `Retry \`mstar run land --run ${ledger.id} --track ${track.id} --merge-commit <landing-sha>\` with the commit that carries the track's owned paths.`,
+              },
+            );
+          }
+        }
         accepted = targetSha;
         deliveryTipOverride = targetSha;
       }

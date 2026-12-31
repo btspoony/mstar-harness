@@ -52,7 +52,7 @@ function gitInit(root: string): void {
 const MSTAR_FENCE_ENTRIES = [".mstar/"];
 
 describe("mstar harness init — one-shot harness bootstrap", () => {
-  test("a linked checkout scaffolds the main worktree's ignore and guidance", () => {
+  test("a linked checkout scaffolds tracked workspace files into the linked worktree while .mstar stays at the main worktree", () => {
     withRoot((root) => {
       execFileSync("git", ["init", "-q", "-b", "main"], { cwd: root });
       execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: root });
@@ -61,9 +61,10 @@ describe("mstar harness init — one-shot harness bootstrap", () => {
       const result = runCli(["harness", "init", "."], { cwd: linked });
       expect(result.exitCode, result.stdout + result.stderr).toBe(0);
       expect(existsSync(join(root, ".mstar"))).toBe(true);
-      expect(readFileSync(join(root, ".gitignore"), "utf8")).toContain(".mstar");
-      expect(existsSync(join(root, ".agents", "AGENTS.md"))).toBe(true);
       expect(existsSync(join(linked, ".mstar"))).toBe(false);
+      expect(readFileSync(join(linked, ".gitignore"), "utf8")).toContain(".mstar");
+      expect(existsSync(join(root, ".gitignore"))).toBe(false);
+      expect(existsSync(join(linked, ".agents", "AGENTS.md"))).toBe(true);
     });
   });
 

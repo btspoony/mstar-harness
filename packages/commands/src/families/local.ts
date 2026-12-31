@@ -424,7 +424,7 @@ async function scaffoldHarnessAt(commandId: string, input: { path?: string; deci
   // worktree scaffolds its own tree, never the primary checkout's.
   const workspaceRootForDecisions = probeCheckoutRoot(root) ?? path.dirname(resolvedHarness);
   const decisionsDir = decisions
-    ? resolveDecisionsDir(resolvedHarness, { create: false, repoRoot: workspaceRootForDecisions })
+    ? resolveDecisionsDir(resolvedHarness, { create: false, repoRoot: workspaceRootForDecisions, configRoot: workspaceRootForDecisions })
     : null;
   const readRegularDecisionsFile = (abs: string): string | null => {
     try {

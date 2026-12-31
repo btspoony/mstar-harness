@@ -1298,8 +1298,8 @@ export function readPackageScripts(repoRoot: string): Readonly<Record<string, un
   let raw: string;
   try {
     raw = readFileSync(path.join(repoRoot, "package.json"), "utf8");
-  } catch {
-    return undefined;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : undefined;
   }
   try {
     const parsed: unknown = JSON.parse(raw);

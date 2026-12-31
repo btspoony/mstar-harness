@@ -69,8 +69,13 @@ function stageHarnessRepoCopy(): string {
       else if (stat.isFile()) fs.copyFileSync(from, to);
     }
   };
-  copyTree(HARNESS_REPO_PATH, stageRoot);
-  return stageRoot;
+  try {
+    copyTree(HARNESS_REPO_PATH, stageRoot);
+    return stageRoot;
+  } catch (error) {
+    fs.rmSync(stageRoot, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 function agyAgentTargetDir(scope: Scope): string {
@@ -143,8 +148,7 @@ async function runInit(scope: Scope, dryRun: boolean, initFlags?: InstallInitFla
     } else {
       notes.push(GLOBAL_COMMAND_SKILLS_NOTE);
     }
-    const agentSourceRoot = stagedRepo ?? HARNESS_REPO_PATH;
-    notes.push(...ensureAgyAgentFiles(path.join(agentSourceRoot, "agy", "agents"), agyAgentTargetDir(scope), dryRun, scope));
+    notes.push(...ensureAgyAgentFiles(path.join(HARNESS_REPO_PATH, "agy", "agents"), agyAgentTargetDir(scope), dryRun, scope));
     notes.push(...retireAgyQaAgent(path.join(agyAgentTargetDir(scope), "qa-engineer.md"), dryRun));
     notes.push(...retireAgyProductAgent(path.join(agyAgentTargetDir(scope), "product-manager.md"), dryRun));
     notes.push(...retireAgyQc3Agent(path.join(agyAgentTargetDir(scope), "qc-specialist-3.md"), dryRun));

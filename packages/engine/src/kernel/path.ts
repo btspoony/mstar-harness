@@ -158,9 +158,11 @@ export function resolveProcessHarnessDir(cwd: string = process.cwd(), harnessDir
 /**
  * `.mstarc` sub-directory override for `{X}_DIR` resolvers.
  */
-export function mstarcDirOverride(harnessDir: string, key: MstarcStringKey): string | null {
+export function mstarcDirOverride(harnessDir: string, key: MstarcStringKey, configRoot?: string): string | null {
   const dir = resolve(harnessDir);
-  const rc = loadMstarc(dir, dirname(dir), { ignoreLanguage: true });
+  const rc = configRoot === undefined
+    ? loadMstarc(dir, dirname(dir), { ignoreLanguage: true })
+    : loadMstarc(join(resolve(configRoot), ".mstar"), resolve(configRoot), { ignoreLanguage: true });
   const declared = rc?.config[key];
   return declared ? resolve(rc.dir, declared) : null;
 }
@@ -175,6 +177,7 @@ export type TrackedDirFact = { declared: string | null; candidates: readonly str
 export type ResolveSpecsDirOptions = {
   create?: boolean;
   repoRoot?: string;
+  configRoot?: string;
   /**
    * see packages/engine/src/kernel/path.ts `trackedDirCandidates` — the fact the
    * caller already read, so one resolution opens `.mstarc` once; omitted means
@@ -190,8 +193,9 @@ export function trackedDirCandidates(
   harnessDir: string,
   key: TrackedDirKey,
   repoRoot?: string,
+  configRoot?: string,
 ): TrackedDirFact {
-  const declared = mstarcDirOverride(harnessDir, key);
+  const declared = mstarcDirOverride(harnessDir, key, configRoot);
   if (declared !== null) return { declared, candidates: [declared] };
   const root = repoRoot === undefined ? dirname(resolve(harnessDir)) : resolve(repoRoot);
   const chain =
@@ -380,7 +384,7 @@ function resolveTrackedDir(
   key: TrackedDirKey,
 ): string {
   const repoRoot = opts.repoRoot === undefined ? dirname(resolve(harnessDir)) : resolve(opts.repoRoot);
-  const fact = opts.fact ?? trackedDirCandidates(harnessDir, key, repoRoot);
+  const fact = opts.fact ?? trackedDirCandidates(harnessDir, key, repoRoot, opts.configRoot);
   return resolveTrackedDirFact(fact, repoRoot, key, opts.create !== false);
 }
 

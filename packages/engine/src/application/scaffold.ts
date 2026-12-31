@@ -39,12 +39,12 @@ export async function scaffoldHarness(
   // see packages/engine/src/kernel/path.ts - tracked workspace files belong to the invoking checkout; only the
   // gitignored harness dir (resolved above) stays anchored at the main worktree.
   const repoRoot = checkout.root ?? resolve(root);
-  const knowledgeDir = mstarcDirOverride(harness, "knowledgeDir") ?? join(repoRoot, ".agents", "knowledge");
-  const specsDir = mstarcDirOverride(harness, "specsDir") ?? join(repoRoot, ".agents", "specs");
-  const adrDir = mstarcDirOverride(harness, "adrDir") ?? join(repoRoot, ".agents", "adr");
+  const knowledgeDir = mstarcDirOverride(harness, "knowledgeDir", repoRoot) ?? join(repoRoot, ".agents", "knowledge");
+  const specsDir = mstarcDirOverride(harness, "specsDir", repoRoot) ?? join(repoRoot, ".agents", "specs");
+  const adrDir = mstarcDirOverride(harness, "adrDir", repoRoot) ?? join(repoRoot, ".agents", "adr");
   const decisions = options.decisions === true;
   const refreshSkills = options.refreshSkills === true;
-  const decisionsDir = decisions ? resolveDecisionsDir(harness, { create: false, repoRoot }) : null;
+  const decisionsDir = decisions ? resolveDecisionsDir(harness, { create: false, repoRoot, configRoot: repoRoot }) : null;
   const corpusSymlinkCode = decisions
     ? "decisions.init.symlink-refused"
     : "harness.init-skill.symlink-refused";
@@ -69,7 +69,7 @@ export async function scaffoldHarness(
     seedProjectDecisionSkill(repoRoot, { force: refreshSkills });
     seedDecisionsCorpus(decisionsDir, resolveSyncCommit(repoRoot));
   } else if (refreshSkills) {
-    const existingDecisionsDir = resolveDecisionsDir(harness, { create: false, repoRoot });
+    const existingDecisionsDir = resolveDecisionsDir(harness, { create: false, repoRoot, configRoot: repoRoot });
     if (existsSync(join(repoRoot, ".agents", "skills", "project-decision")) || existsSync(existingDecisionsDir)) {
       seedProjectDecisionSkill(repoRoot, { force: true });
     }

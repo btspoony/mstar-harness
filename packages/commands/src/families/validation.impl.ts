@@ -57,7 +57,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const RECORDED_MAIN_BRANCH_RECOVERY = "Declare `main_worktree_branch: <branch>` in the plan header, then rerun `mstar worktree verify <plan-id> --main-branch <branch>`.";
+const RECORDED_MAIN_BRANCH_RECOVERY = "Declare `main_worktree_branch: <branch>` in the plan header, then rerun `mstar worktree verify <plan-id> --main-branch <branch>` (L1) or `mstar worktree verify --run <id> --entry --main-branch <branch>` (entry).";
 
 type RecordedMainBranchResolution =
   | { ok: true; branch: string }
@@ -2461,7 +2461,8 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           });
         const needsCode = targets.some((file) => (forced ?? lintType(file)) === "code");
         const needsKnowledgeRoot = forced === "knowledge";
-        const repoRoot = changed?.root ?? (needsCode ? await gitTop(context) : undefined) ?? (needsKnowledgeRoot ? probeCheckoutRoot(abs) : undefined) ?? (forced === "plan" ? probeCheckoutRoot(isDir ? abs : path.dirname(abs)) ?? probeCheckoutRoot(context.cwd) ?? undefined : undefined) ?? context.cwd;
+        const needsPlan = targets.some((file) => (forced ?? lintType(file)) === "plan");
+        const repoRoot = changed?.root ?? (needsCode ? await gitTop(context) : undefined) ?? (needsKnowledgeRoot ? probeCheckoutRoot(abs) : undefined) ?? (needsPlan ? probeCheckoutRoot(isDir ? abs : path.dirname(abs)) ?? probeCheckoutRoot(context.cwd) ?? undefined : undefined) ?? context.cwd;
         const pointerCache = new Map<string, boolean>();
         const results = targets.map((file) => {
           const fileType = forced ?? lintType(file);
