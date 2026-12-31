@@ -2,7 +2,11 @@ import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync 
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { collectLocalRepoSkillEntries, syncAgentsRepoSkillsIndex } from "@mstar-harness/engine/application";
+import {
+  collectLocalRepoSkillEntries,
+  syncAgentsRepoSkillsIndex,
+  type SyncAgentsIndexResult,
+} from "@mstar-harness/engine/application";
 import {
   resolveAdrDir,
   resolveCollaborationLocationNoProbe,
@@ -10,6 +14,7 @@ import {
   resolveKnowledgeDir,
   resolveScaffoldDirs,
   resolveSpecsDir,
+  trackedDirCandidates,
 } from "@mstar-harness/engine/kernel";
 import { HOST_PRESENCE_BINARIES } from "../adapters/host-presence";
 import { checkGitHooks, installGitHooks, resolveGitRoot, uninstallGitHooks, type GitHooksCheck } from "../git-hooks";
@@ -295,11 +300,20 @@ function repoArtifactChecks(repoRoot: string): SetupCheck[] {
   const checks: SetupCheck[] = [];
   const { harnessDir } = resolveScaffoldDirs(repoRoot);
   const relDisplay = (dir: string): string => path.relative(repoRoot, dir).split(path.sep).join("/") || ".";
+  const decisionsFact = trackedDirCandidates(harnessDir, "decisionsDir", repoRoot);
+  const decisionsExists = decisionsFact.candidates.some((candidate) => {
+    try {
+      return existsSync(candidate) && statSync(candidate).isDirectory();
+    } catch {
+      return false;
+    }
+  });
+  const decisionsRequired = decisionsFact.declared !== null || decisionsExists;
   const corpora = [
     { key: "knowledge", dir: resolveKnowledgeDir(harnessDir, { create: false, repoRoot }) },
     { key: "specs", dir: resolveSpecsDir(harnessDir, { create: false, repoRoot }) },
     { key: "adr", dir: resolveAdrDir(harnessDir, { create: false, repoRoot }) },
-    { key: "decisions", dir: resolveDecisionsDir(harnessDir, { create: false, repoRoot }) },
+    ...(decisionsRequired ? [{ key: "decisions", dir: resolveDecisionsDir(harnessDir, { create: false, repoRoot }) }] : []),
   ];
   const missingCorpora = corpora
     .filter(({ dir }) => {
@@ -310,9 +324,12 @@ function repoArtifactChecks(repoRoot: string): SetupCheck[] {
       }
     })
     .map(({ key, dir }) => `${key} (${relDisplay(dir)})`);
+  const missingCorporaRecovery = missingCorpora.some((entry) => entry.startsWith("decisions "))
+    ? "Run `mstar harness init --decisions` to create `{DECISIONS_DIR}` and the required tracked corpora (knowledge, specs, adr)."
+    : "Run `mstar harness init` to create the required tracked corpora (knowledge, specs, adr).";
   checks.push(missingCorpora.length === 0
     ? check("tracked-corpora", "Tracked corpora", "pass", `Tracked corpora present: ${corpora.map(({ key, dir }) => `${key}=${relDisplay(dir)}`).join(", ")}.`, null)
-    : check("tracked-corpora", "Tracked corpora", "missing", `Missing tracked corpora: ${missingCorpora.join(", ")}.`, "Run `mstar harness init` (add `--decisions` to seed `{DECISIONS_DIR}`) to create the tracked corpora."));
+    : check("tracked-corpora", "Tracked corpora", "missing", `Missing tracked corpora: ${missingCorpora.join(", ")}.`, missingCorporaRecovery));
 
   const skills = collectLocalRepoSkillEntries(repoRoot);
   if (skills.symlinkRefused) {
@@ -324,8 +341,16 @@ function repoArtifactChecks(repoRoot: string): SetupCheck[] {
   }
 
   const agentsPath = path.join(repoRoot, "AGENTS.md");
-  const agentsSync = syncAgentsRepoSkillsIndex(repoRoot);
-  if (agentsSync.reason === "symlink-refused") {
+  let agentsSync: SyncAgentsIndexResult | null = null;
+  let agentsSyncError: string | null = null;
+  try {
+    agentsSync = syncAgentsRepoSkillsIndex(repoRoot);
+  } catch (error) {
+    agentsSyncError = error instanceof Error ? error.message : String(error);
+  }
+  if (agentsSync === null) {
+    checks.push(check("agents-index", "Root AGENTS.md repo-skills index", "fail", `Root AGENTS.md repo-skills index could not be read: ${agentsSyncError ?? "unknown error"}.`, "Fix the unreadable root `AGENTS.md` or `.agents/skills` path, then run `mstar harness sync-agents --apply`."));
+  } else if (agentsSync.reason === "symlink-refused") {
     checks.push(check("agents-index", "Root AGENTS.md repo-skills index", "fail", `Refusing symlinked path: ${agentsSync.targetPath}.`, "Replace the symlinked root `AGENTS.md` or `.agents/skills` with a regular file or directory, then run `mstar harness sync-agents --apply`."));
   } else if (agentsSync.reason === "markers-invalid") {
     checks.push(check("agents-index", "Root AGENTS.md repo-skills index", "fail", "Root AGENTS.md has invalid mstar:repo-skills markers.", "Fix the `<!-- mstar:repo-skills:start -->` / `<!-- mstar:repo-skills:end -->` marker pair in root AGENTS.md, then run `mstar harness sync-agents --apply`."));
@@ -339,7 +364,7 @@ function repoArtifactChecks(repoRoot: string): SetupCheck[] {
 
   const verifySkills = skills.entries
     .map((entry) => entry.slug)
-    .filter((slug) => /^verify-[a-z0-9][a-z0-9-]*$/.test(slug));
+    .filter((slug) => /^verify-[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(slug));
   checks.push(verifySkills.length > 0
     ? check("verify-skill", "Project-local verify-<app> cockpit", "pass", `Verification skills: ${verifySkills.join(", ")}.`, null)
     : check("verify-skill", "Project-local verify-<app> cockpit", "missing", "No .agents/skills/verify-<app>/ harness found.", `Run \`mstar verify bootstrap --project-dir ${repoRoot}\` to scaffold the verification cockpit.`));

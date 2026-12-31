@@ -814,6 +814,25 @@ describe("cold-start closure (harness init index refresh, project-decision refre
     expect(fs.existsSync(path.join(repo, ".agents/decisions/principles.md"))).toBe(false);
   });
 
+  test("harness init warns without failing when the root AGENTS.md index cannot be read", async () => {
+    const repo = makeTempRepo("mstar-init-agents-unreadable-");
+    writeFile(repo, "README.md", "# Unreadable\n");
+    writeFile(repo, "AGENTS.md", "<!-- mstar:repo-skills:start -->\n<!-- mstar:repo-skills:end -->\n");
+    commitAll(repo, "init");
+    const agentsPath = path.join(repo, "AGENTS.md");
+    fs.chmodSync(agentsPath, 0o000);
+    try {
+      const res = await executeCommand("harness.init", { path: repo }, makeContext(repo));
+      expect(res.exitCode).toBe(0);
+      const warnings = res.data !== null && typeof res.data === "object" && "warnings" in res.data && Array.isArray(res.data.warnings)
+        ? res.data.warnings.filter((entry): entry is string => typeof entry === "string")
+        : [];
+      expect(warnings.some((warning) => warning.includes("repo-skills index was not refreshed") && warning.includes("mstar harness sync-agents --apply"))).toBe(true);
+    } finally {
+      fs.chmodSync(agentsPath, 0o644);
+    }
+  });
+
   test("harness init warns without failing when the root AGENTS.md index cannot be refreshed", async () => {
     const repo = makeTempRepo("mstar-init-agents-invalid-");
     writeFile(repo, "README.md", "# Invalid Markers\n");

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -131,6 +131,69 @@ describe("setup --check harness artifact readiness", () => {
       expect(collaboration.nextStep).toContain("mstar store upgrade --operator");
     } finally {
       fixture.cleanup();
+    }
+  });
+
+  test("accepts underscore verify cockpits such as verify-app_v2", () => {
+    const fixture = createFixture();
+    try {
+      seedReadyArtifacts(fixture);
+      mkdirSync(join(fixture.repo, ".agents", "skills", "verify-app_v2"), { recursive: true });
+      writeFileSync(
+        join(fixture.repo, ".agents", "skills", "verify-app_v2", "SKILL.md"),
+        "---\nname: verify-app_v2\ndescription: fixture\n---\n\n# verify-app_v2\n",
+      );
+      const report = runCli(fixture, ["setup", "--check"]);
+      const verify = checkById(report, "verify-skill");
+      expect(verify.status).toBe("pass");
+      expect(verify.detail).toContain("verify-app_v2");
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  test("reports an unreadable root AGENTS.md as a failed index check without aborting the report", () => {
+    const fixture = createFixture();
+    try {
+      seedReadyArtifacts(fixture);
+      const agentsPath = join(fixture.repo, "AGENTS.md");
+      chmodSync(agentsPath, 0o000);
+      try {
+        const report = runCli(fixture, ["setup", "--check"]);
+        const index = checkById(report, "agents-index");
+        expect(index.status).toBe("fail");
+        expect(index.nextStep).toContain("mstar harness sync-agents --apply");
+        expect(checkById(report, "collaboration-db").status).toBe("pass");
+      } finally {
+        chmodSync(agentsPath, 0o644);
+      }
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  test("treats the opt-in decisions corpus as optional unless declared or existing", () => {
+    const plain = createFixture();
+    try {
+      const init = spawnSync("node", [CLI_DIST, "harness", "init", "."], { cwd: plain.repo, env: plain.env, encoding: "utf8" });
+      expect(init.status).toBe(0);
+      const tracked = checkById(runCli(plain, ["setup", "--check"]), "tracked-corpora");
+      expect(tracked.status).toBe("pass");
+      expect(tracked.detail).toContain("knowledge=");
+      expect(tracked.detail).not.toContain("decisions=");
+    } finally {
+      plain.cleanup();
+    }
+
+    const withDecisions = createFixture();
+    try {
+      const init = spawnSync("node", [CLI_DIST, "harness", "init", "--decisions", "."], { cwd: withDecisions.repo, env: withDecisions.env, encoding: "utf8" });
+      expect(init.status).toBe(0);
+      const tracked = checkById(runCli(withDecisions, ["setup", "--check"]), "tracked-corpora");
+      expect(tracked.status).toBe("pass");
+      expect(tracked.detail).toContain("decisions=");
+    } finally {
+      withDecisions.cleanup();
     }
   });
 

@@ -72,10 +72,15 @@ export async function scaffoldHarness(
       seedProjectDecisionSkill(repoRoot, { force: true });
     }
   }
-  const agentsIndexRefresh = refreshAgentsRepoSkillsIndex(repoRoot);
-  if (agentsIndexRefresh.reason === "markers-invalid") {
+  let agentsIndexRefresh: RefreshAgentsIndexResult | null = null;
+  try {
+    agentsIndexRefresh = refreshAgentsRepoSkillsIndex(repoRoot);
+  } catch (error) {
+    options.warnings?.push(`Root AGENTS.md repo-skills index was not refreshed: ${error instanceof Error ? error.message : String(error)}. Fix the reported filesystem error, then run mstar harness sync-agents --apply.`);
+  }
+  if (agentsIndexRefresh?.reason === "markers-invalid") {
     options.warnings?.push("Root AGENTS.md repo-skills index was not refreshed: the mstar:repo-skills markers are duplicated, unbalanced, or reversed. Fix the markers, then run mstar harness sync-agents --apply.");
-  } else if (agentsIndexRefresh.reason === "symlink-refused") {
+  } else if (agentsIndexRefresh?.reason === "symlink-refused") {
     options.warnings?.push("Root AGENTS.md repo-skills index was not refreshed: refusing to write through a symlink. Replace the symlinked root AGENTS.md or .agents/skills entry with a regular file or directory, then run mstar harness sync-agents --apply.");
   }
   return harnessDir;
