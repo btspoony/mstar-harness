@@ -269,7 +269,7 @@ function doctorEnvelope(id: string, result: DoctorVerificationResult, advisory: 
       message: `Verification doctor found structural failure(s): ${failedIds}`,
       details: result,
       next: [["mstar", "verify", "bootstrap", "--project-dir", result.root, ...(result.app === null ? [] : ["--app", result.app])]],
-      recovery: "Run mstar verify bootstrap --project-dir <abs-path> [--app <name>] to scaffold or repair the verification skill, fix the reported structural check(s), then rerun mstar verify doctor --project-dir <abs-path> [--app <name>] (or pass --advisory to report without refusing).",
+      recovery: "Run mstar verify bootstrap --project-dir <abs-path>. Repeat with --app <name> when the verify skill is not auto-discovered, fix the reported structural check(s), then rerun mstar verify doctor --project-dir <abs-path>. Pass --advisory to report without refusing.",
     });
   }
   return refusalEnvelope({
@@ -279,7 +279,7 @@ function doctorEnvelope(id: string, result: DoctorVerificationResult, advisory: 
     exitCode: 1,
     message: `${result.drifted_files.length} covered file(s) changed since sync_commit ${result.sync_commit ?? ""}`.trimEnd(),
     details: result,
-    recovery: "Review the covered file(s) changed since sync_commit, update SKILL.md and features/README.md, then rerun mstar verify doctor --project-dir <abs-path> [--app <name>] (or omit --fail-on-drift to keep drift advisory).",
+    recovery: "Review the covered file(s) changed since sync_commit and update SKILL.md and features/README.md, then rerun mstar verify doctor --project-dir <abs-path>. Omit --fail-on-drift to keep drift advisory.",
   });
 }
 
