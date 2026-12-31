@@ -72,5 +72,8 @@ Any change in `packages/engine/src/domains/run/host-write-gate.ts`, `packages/en
 
 ## Examples
 
-- `evaluateHostWriteGate` tests (`packages/engine/src/domains/run/host-write-gate.test.ts`) cover `store.direct-write-refused`, case-folded basenames, verification-state protection, enforcement modes, and tamper locks against the real engine entry point.
+- `evaluateHostWriteGate` unit tests (`packages/engine/src/domains/run/host-write-gate.test.ts`) contain three tests: direct `store.db` write refusal (`store.direct-write-refused`), invalid status.json content blocked under hard enforcement vs. warning logs (`blocked: false`) under soft enforcement, and unrelated-path/valid-document allow cases.
+- Case-folded DB basenames (`STORE.DB-WAL` and `COLLABORATION.DB-WAL`, plus mixed-case Store.db / Collaboration.db), `landedPathOf` symlink resolution/loop refusal and `caseFoldedDocKind` classification are tested directly in `packages/engine/src/domains/run/host-gate-paths.test.ts` (path helpers, not via `evaluateHostWriteGate`).
+- Verification-state protection (`write.verification-state-protected` on run ledger and evidence targets) is tested in `packages/dsh/tests/write-intent-protection.spec.ts` through the dsh fs/write-intent waterfall.
+- Tamper locks (`write.tamper-lock` block with unlock recovery, and non-locked allow) are tested in `packages/opencode-v2/test/tamper-lock-gate.test.ts` (via OpenCode `writeBefore` calling `evaluateHostWriteGate`) and `packages/dsh/tests/tamper-lock-gate.spec.ts`.
 - OpenCode refusal mapping (`packages/opencode-v2/src/gates/write.ts`): `refusalFor` maps `STORE_DIRECT_WRITE_CODE` and other block codes onto Tool.Error messages carrying `[code]` and recovery text, while `writeBefore` wraps unexpected evaluator failures as `write.gate-failed` so an evaluator error never authorizes a write.

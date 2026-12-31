@@ -206,7 +206,7 @@ mstar store collaboration remote status --harness <absolute-control-root>
 
 ## Related
 
-- `docs/adr/implemented/architecture/2026-12-17-repository-is-the-project.md` — why the project tier
+- [2026-12-17-repository-is-the-project.md](../../adr/implemented/architecture/2026-12-17-repository-is-the-project.md) — why the project tier
   was removed and how collisions and binding cardinality were chosen.
 - `docs/specs/architecture/collaboration-authority.md` — current commands, schema and refusals.
 - architecture-patterns/store-authority-staged-lifecycle.md (archived) — apply, activate and retire are

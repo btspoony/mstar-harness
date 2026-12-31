@@ -42,7 +42,7 @@ affected_paths:
 
 ## Context
 
-`mstar view` (`docs/adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md`) is a local HTTP workbench over packet bundles (roots `notes`, `iterations`, `evidence`) that serves Owner decisions and renders prototypes/reports in iframes. Two subtle bug classes recur when extending it:
+`mstar view` ([2026-12-23-mstar-view-review-workbench.md](../../adr/implemented/architecture/2026-12-23-mstar-view-review-workbench.md)) is a local HTTP workbench over packet bundles (roots `notes`, `iterations`, `evidence`) that serves Owner decisions and renders prototypes/reports in iframes. Two subtle bug classes recur when extending it:
 1. Confusing the three different IDs on a decision and mishandling cross-round supersession (`supersedesDecisionId`), or serving cached decision lists after receipts change on disk or the file watcher degrades.
 2. Rendering prototype HTML or visual-compare/index.html (report path relative to a packet bundle, not repo root) reports in an iframe that shares the workbench origin/session or lacks server-side path/capability containment.
 
@@ -61,7 +61,7 @@ Ground-truth receipt parsing (`parseRecord` in `packages/engine/src/domains/view
 ### 2. Append-only log + active projection — cross-round supersession rules
 
 Owner decisions are an **append-only** receipt log (the bundle owner-decisions.md receipt log file in the bundle directory). Never rewrite or delete a prior receipt when the owner revises a decision:
-- `readOwnerDecisions` collects `supersedes` from every record into a `superseded` set and computes `active = records.filter(record => !superseded.has(record.decisionId))`. Because supersession is computed by projection over the full log, a receipt that was superseded once stays inactive even if a later receipt is deleted from disk (`removeOwnerDecisionReceipt` exists for targeted receipt removal — its removal affects active status through the remaining `supersedes` graph, so recompute `active` from disk rather than caching it).
+- `readOwnerDecisions` (`packages/engine/src/domains/view/decisions.ts`) parses the receipt file fresh and collects `supersedes` values only from the records currently present into a `superseded` set, then computes `active = records.filter(record => !superseded.has(record.decisionId))`. There is no separate tombstone or sticky supersession table: if receipt B supersedes receipt A (`B.supersedes === A.decisionId`) and B's block is later removed from disk — for example via `removeOwnerDecisionReceipt(bundleDir, decisionId)`, the rollback helper that deletes a matching `## Owner decision` block by `decision_id` when a post-append resolution step fails — B's `supersedes` pointer disappears with it and A becomes active again unless another remaining record also supersedes A. Because `active` is a live projection of the remaining log, always recompute it from disk instead of caching, and never assume a superseded receipt stays inactive across receipt removal or rollback.
 
 When building the workbench decision catalog (`buildPacketCatalog` in `packages/commands/src/view/decisions.ts`), cross-round linkage is decorated onto pending cards automatically:
 - A card is already matched only when an active receipt has BOTH the same `decisionKey` AND the same `targetRevision` (matched loop keeps the last matching active record).
