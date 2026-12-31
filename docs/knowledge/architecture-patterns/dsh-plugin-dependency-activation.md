@@ -25,11 +25,11 @@ applies_when:
 
 ## Context
 
-dsh (DeepSeek Harness) plugins are plain npm packages; "a plugin depends on another plugin" has no dedicated field — but **installing** a dependency and **activating** it as a profile bundle layer are two different mechanisms with different visibility rules. Falsified approaches cost real debugging time (a boot-crashing composition and a silently-inert `link:` dep were both discovered empirically). Complements `conventions/dsh-plugin-authoring.md` (single-plugin shape); this doc covers the composition layer.
+dsh (DeepSeek Harness) plugins are plain npm packages; "a plugin depends on another plugin" has no dedicated field — but **installing** a dependency and **activating** it as a profile bundle layer are two different mechanisms with different visibility rules. Falsified approaches cost real debugging time (a boot-crashing composition and a silently-inert `link:` dep were both discovered empirically). Complements `docs/knowledge/conventions/dsh-plugin-authoring.md` (single-plugin shape); this doc covers the composition layer.
 
 ## Guidance
 
-**1. Dependency ≠ activation.** `dsh plugin --profile <p> add <pkg>` forwards to pnpm, then reconciles `dsh.profile.bundles` against **direct profile dependencies only** (`apps/cli/src/plugin.ts` `reconcilePlugins` — that file is in the dsh-private `apps/cli` tree, not this repo: no vendored copy or local probe replaces it; iterates `Object.keys(manifest.dependencies)`; a dep whose package declares `dsh.bundle.patch` joins the layer list, appended in dependency order). A **transitive** dependency — even a bundle-declaring plugin — is never reconciled and never activates.
+**1. Dependency ≠ activation.** `dsh plugin --profile <p> add <pkg>` forwards to pnpm, then reconciles `dsh.profile.bundles` against **direct profile dependencies only** (apps/cli/src/plugin.ts `reconcilePlugins` — that file is in the dsh-private apps/cli tree, not this repo: no vendored copy or local probe replaces it; iterates `Object.keys(manifest.dependencies)`; a dep whose package declares `dsh.bundle.patch` joins the layer list, appended in dependency order). A **transitive** dependency — even a bundle-declaring plugin — is never reconciled and never activates.
 
 **2. Transitive-install reality (pnpm 11, `nodeLinker: hoisted`, profile layout).**
 
@@ -40,9 +40,9 @@ dsh (DeepSeek Harness) plugins are plain npm packages; "a plugin depends on anot
 
 ⇒ Declaring `"dsh-llm-fallbacks": "^x.y.z"` in `packages/dsh` `dependencies` gives **library availability** (runtime import resolves via the hoisted install) but the user still runs a second `dsh plugin add dsh-llm-fallbacks` for activation. `link:` specs inside a depended-on package are inert for profile installs AND publish-hostile — never ship one.
 
-**3. NEVER fold another plugin's row into your `cordis.patch.yml`.** Layer composition concatenates patch lists without dedup; `insert` is an unconditional push (`vendor/include/src/index.ts` `applyEntryPatches` — no insert-if-absent exists). With the folded plugin also installed independently:
+**3. NEVER fold another plugin's row into your cordis.patch.yml.** Layer composition concatenates patch lists without dedup; `insert` is an unconditional push (vendor/include/src/index.ts `applyEntryPatches` — no insert-if-absent exists). With the folded plugin also installed independently:
 
-- Same entry `id` → `EntryGroup.update()` throws `duplicate loader entry id` → **whole dsh session fails to boot** (recovery only via `dsh plugin remove`, which skips the loader tree). `applyEntryPatches` lives in dsh-private `vendor/include/src/index.ts` — outside this repo, so the rule is stated from observed behaviour, not from a local file to re-read.
+- Same entry `id` → `EntryGroup.update()` throws `duplicate loader entry id` → **whole dsh session fails to boot** (recovery only via `dsh plugin remove`, which skips the loader tree). `applyEntryPatches` lives in dsh-private vendor/include/src/index.ts — outside this repo, so the rule is stated from observed behaviour, not from a local file to re-read.
 - Different `id`, same package `name` → the plugin module's `apply()` runs twice (separate fibers/contexts): duplicated listeners, per-context state split (WeakMap-keyed stores become independent state machines), doubled events; user-layer id-targeted config overrides hit whichever row indexed first.
 
 Single-command multi-activation is an upstream feature gap (reconcile dedup or insert-if-absent semantics) — record as an upstream suggestion; do not patch around it locally.

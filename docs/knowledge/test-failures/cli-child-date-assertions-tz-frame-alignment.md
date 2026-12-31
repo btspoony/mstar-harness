@@ -27,7 +27,7 @@ tags:
 # Problem
 
 
-`slice4-cli` backlog date assertions failed in the full suite during PR #243 CI-adjacent runs and locally near the +8 midnight boundary, while passing in isolation — first misdiagnosed as test order dependence. `sdd-evidence.test.ts` carried four more cases of the same class (register residual R5 of plan <plan-id>). Both files are gone today (`mstar sdd evidence capture|verify` was deleted; the CLI suites consolidated onto `packages/cli/test/harness.ts`), so read this as the mechanism, not a live file list.
+`slice4-cli` backlog date assertions failed in the full suite during PR #243 CI-adjacent runs and locally near the +8 midnight boundary, while passing in isolation — first misdiagnosed as test order dependence. sdd-evidence.test.ts carried four more cases of the same class (register residual R5 of plan <plan-id>). Both files are gone today (`mstar sdd evidence capture|verify` was deleted; the CLI suites consolidated onto `packages/cli/test/harness.ts`), so read this as the mechanism, not a live file list.
 
 # What Didn't Work
 
@@ -48,4 +48,4 @@ Two frames derived from one expression cannot diverge; removing the runner's loc
 - When a flake's red stops reproducing after an environment change, keep the residual open and record the mechanism boundary, rather than declaring the fix proven by a green run.
 - Sweep sibling suites for the same pattern when one instance is found (`sdd-evidence` was found exactly this way).
 
-Related: `tooling-decisions/worktree-cleanup-ignored-artifact-gate.md` (archived) (same iteration's other environment-honesty lesson).
+Related: tooling-decisions/worktree-cleanup-ignored-artifact-gate.md (archived) (same iteration's other environment-honesty lesson).

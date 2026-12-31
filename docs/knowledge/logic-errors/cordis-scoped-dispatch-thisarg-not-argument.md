@@ -34,7 +34,7 @@ plan_id: "<plan-id>"
 
 ## Problem
 
-The team-settle listener for `subagent/end` was written as `function (info, parent)` — assuming the
+The team-settle listener for subagent/end was written as `function (info, parent)` — assuming the
 upstream emitter passes the child's direct parent as a second argument. In the installed runtime it
 never arrives: `parent` was always `undefined`, a roster gate keyed on it always failed, and an
 entire end-buffer feature shipped as dead code while its suite stayed green.
@@ -48,20 +48,20 @@ entire end-buffer feature shipped as dead code while its suite stayed green.
 
 ## What Didn't Work
 
-- Reading the emitter's call site only: `createActivationObserver.settle` really does pass the
+- Reading the emitter's call site only: createActivationObserver.settle really does pass the
   parent to the emitter — the loss happens one layer down.
 - Trusting the local `emit` helper: standard `ctx.emit(event, ...args)` forwards every argument to
   the callback, which is not how the upstream lifecycle emitter dispatches.
 
 ## Solution
 
-`@deepseek-ai/dsh-subagent`'s `createLifecycleEmitter` converts the parent into a
+@deepseek-ai/dsh-subagent's `createLifecycleEmitter` converts the parent into a
 `scopeTarget(this, parent)` carrier placed at `dispatchArgs[0]`; cordis `dispatch` then **shifts**
 that carrier as the `thisArg`, binds the listeners to it, and invokes each callback with the
 remaining arguments only — `(info)`. The parent travels as the **receiver**, not as a parameter:
 
 - Resolve the parent from `this` through the carrier registry (`carrierKeyOf(this)` via the
-  `@deepseek-ai/dsh-scope` module-level WeakMap — the same live agent object the roster reads).
+  @deepseek-ai/dsh-scope module-level WeakMap — the same live agent object the roster reads).
 - Keep a forwarded second argument as a guarded fast path so a future upstream change cannot break
   the handler; degrade conservatively when the receiver is not a carrier.
 - Import the carrier registry from the `dsh-scope` package and keep it a **build external**:
@@ -76,7 +76,7 @@ Binding means the receiver IS the delivered context; nothing else survives into 
 ## Prevention
 
 - Test helpers must drive the REAL dispatch shape: construct the `[carrier, eventName, info]`
-  argument list and invoke listeners single-argument, bound to the carrier — not `ctx.emit`.
+  argument list and invoke listeners single-argument, bound to the carrier — not ctx.emit.
 - Add a revert-detection assertion: temporarily reading the parent from the second argument must
   turn the suite red (it did: 18 pass / 6 fail → restored 24 pass / 0 fail).
 - When an upstream emitter's shape is the contract, verify it against the INSTALLED dist (the

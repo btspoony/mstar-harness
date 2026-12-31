@@ -23,7 +23,7 @@ tags:
 
 The anti-recursion red line (`mstar-dispatch-gates` § 承接方反递归红线) forbids a leaf executor from re-invoking its own role. The engine enforces it via `composeDispatchGate` → `antiRecursionPrecheck(subagentType, executeAs)`, which compares the **host-reported calling role** against the Assignment's `Execute as`.
 
-Hosts report a binding through different fields, and the CURRENT contract distinguishes two kinds (issue #156): a **caller** binding names the DISPATCHING agent (`composeDispatchGate`'s `caller` + `callerRequired`), while a **spawn-target** field names the role being spawned (`args.subagent`, `entry.agent`, `input.agent`). dsh carries a caller binding (`Config.dispatchBinding`, `callerRequired: true`, derived by `dispatchCallerOf`), OpenCode v2 carries the host-reported `event.agent` (`packages/opencode-v2/src/gates/dispatch.ts`, `callerRequired: true`), and omp derives its caller from `ctx.agent` (`callerOf` in `packages/omp/src/hooks/pre/mstar-gates.ts`, `callerRequired: true`); only target-only hosts (e.g. Cursor) skip the leg because target == `execute_as` is the compliant pattern there, so comparing it would self-flag every correct dispatch. Any binding can be **absent**. HEAD (before `684266a`) treated an empty binding as "no self-recursion" and, worse, `composeDispatchGate` had an `if (agent !== "")` skip so the precheck never ran on an empty/omitted binding. Result: a dispatch with no role binding silently passed the anti-recursion gate — fail **open**.
+Hosts report a binding through different fields, and the CURRENT contract distinguishes two kinds (issue #156): a **caller** binding names the DISPATCHING agent (`composeDispatchGate`'s `caller` + `callerRequired`), while a **spawn-target** field names the role being spawned (args.subagent, `entry.agent`, input.agent). dsh carries a caller binding (Config.dispatchBinding, `callerRequired: true`, derived by `dispatchCallerOf`), OpenCode v2 carries the host-reported event.agent (`packages/opencode-v2/src/gates/dispatch.ts`, `callerRequired: true`), and omp derives its caller from ctx.agent (`callerOf` in `packages/omp/src/hooks/pre/mstar-gates.ts`, `callerRequired: true`); only target-only hosts (e.g. Cursor) skip the leg because target == `execute_as` is the compliant pattern there, so comparing it would self-flag every correct dispatch. Any binding can be **absent**. HEAD (before `684266a`) treated an empty binding as "no self-recursion" and, worse, `composeDispatchGate` had an `if (agent !== "")` skip so the precheck never ran on an empty/omitted binding. Result: a dispatch with no role binding silently passed the anti-recursion gate — fail **open**.
 
 ## Guidance
 
@@ -49,7 +49,7 @@ if (caller.trim() !== "" || opts.callerRequired === true) {
 // callerRequired (dsh/omp/opencode-v2) + empty caller → terminal critical dispatch.anti-recursion.empty-binding
 ```
 
-3. **omp enforces in-engine anti-recursion from `ctx.agent`; only target-only hosts lack the leg.** omp's blocking `task` gate (`packages/omp/src/hooks/pre/mstar-gates.ts`) resolves the caller from `ctx.agent` (`callerOf`): a `sub` agent uses its normalized name without inheriting `MSTAR_SESSION_IDENTITY` (blank, clone, root-alias or root-only names become `""`), a `main` agent resolves `ctx.agent.name` (default `"main"`) against `MSTAR_SESSION_IDENTITY` (`main` defaults to `MSTAR_SESSION_IDENTITY` or `pm`), and absent or unrecognized agent context yields `""`. On omp, dsh and OpenCode v2 the prompt-level NEVER red line is backed by this in-engine gate. Do not "fix" a target-only host (e.g. Cursor) by feeding its spawn-target field into `caller`: that self-flags every compliant dispatch (issue #156).
+3. **omp enforces in-engine anti-recursion from ctx.agent; only target-only hosts lack the leg.** omp's blocking `task` gate (`packages/omp/src/hooks/pre/mstar-gates.ts`) resolves the caller from ctx.agent (`callerOf`): a `sub` agent uses its normalized name without inheriting `MSTAR_SESSION_IDENTITY` (blank, clone, root-alias or root-only names become `""`), a `main` agent resolves `ctx.agent.name` (default `"main"`) against `MSTAR_SESSION_IDENTITY` (`main` defaults to `MSTAR_SESSION_IDENTITY` or `pm`), and absent or unrecognized agent context yields `""`. On omp, dsh and OpenCode v2 the prompt-level NEVER red line is backed by this in-engine gate. Do not "fix" a target-only host (e.g. Cursor) by feeding its spawn-target field into `caller`: that self-flags every compliant dispatch (issue #156).
 
 A **set** binding + **empty `Execute as`** stays `ok` on the anti-recursion leg — missing Execute-as is a field-presence problem (`validateAssignmentFields`), not a host-introspection failure.
 
@@ -67,7 +67,7 @@ Consequence that is **intended, not a bug**: `dispatch.anti-recursion.empty-bind
 
 ## Examples
 
-### Engine (`packages/engine/src/domains/workflow/dispatch.ts`)
+### Engine (`packages/engine/src/domains/run/dispatch.ts`)
 
 ```ts
 export function antiRecursionPrecheck(
@@ -107,8 +107,8 @@ export function antiRecursionPrecheck(
 
 ### OpenCode v2 (`packages/opencode-v2/src/gates/dispatch.ts`)
 
-`execute.before` receives `event.agent` as the caller; `dispatch.ts` passes `caller: typeof event.agent === "string" ? event.agent : ""` with `callerRequired: true` into `composeDispatchGate`, while `input.agent` stays the spawn TARGET. The field/branch gates and `applyEnforcement` still apply; the gate tests live in `packages/opencode-v2/src/gates/dispatch-gate.test.ts`.
+execute.before receives event.agent as the caller; `packages/engine/src/domains/run/dispatch.ts` passes `caller: typeof event.agent === "string" ? event.agent : ""` with `callerRequired: true` into `composeDispatchGate`, while input.agent stays the spawn TARGET. The field/branch gates and `applyEnforcement` still apply; the gate tests live in packages/opencode-v2/src/gates/dispatch-gate.test.ts.
 
 ## Related
 
-- `architecture-patterns/dsh-workflow-gate-implementation.md` — per-edge fail-open/fail-closed discipline on dsh workflow gates (same theme, different surface: workflow-gate edges vs dispatch anti-recursion binding).
+- `docs/knowledge/architecture-patterns/dsh-workflow-gate-implementation.md` — per-edge fail-open/fail-closed discipline on dsh workflow gates (same theme, different surface: workflow-gate edges vs dispatch anti-recursion binding).

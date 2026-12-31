@@ -24,7 +24,7 @@ tags:
 
 ## Context
 
-The v2.0.0 iteration ported four bash scripts (`sdd-workspace`, `task-brief`, `review-package`, `tech-debt-rollup.sh`) into `@mstar-harness/engine` TypeScript modules. The contract was **byte parity**: the TS output had to match the bash output exactly on the same inputs. The scripts were deleted only in the closing slice, after parity was proven and the TS surface became the documented default. Two classes of traps dominated the work: **shell semantics that look obvious but aren't** (jq, awk), and **ordering decisions** (fail-closed before override; parity before deletion).
+The v2.0.0 iteration ported four bash scripts (`sdd-workspace`, `task-brief`, `review-package`, tech-debt-rollup.sh) into @mstar-harness/engine TypeScript modules. The contract was **byte parity**: the TS output had to match the bash output exactly on the same inputs. The scripts were deleted only in the closing slice, after parity was proven and the TS surface became the documented default. Two classes of traps dominated the work: **shell semantics that look obvious but aren't** (jq, awk), and **ordering decisions** (fail-closed before override; parity before deletion).
 
 ## Guidance
 
@@ -32,7 +32,7 @@ The v2.0.0 iteration ported four bash scripts (`sdd-workspace`, `task-brief`, `r
 
 Read the shell source line by line and port the *behavior*, including the quirks. Verified traps from the port:
 
-- **jq `//` (alternative operator) treats `false` as falsy.** `lifecycle // "open"` defaults `undefined`, `null`, AND `false` to `"open"`; `0` stays `0` (truthy in jq). A TS port using `??` diverges on `false` and `0`.
+- **jq `//` (alternative operator) treats `false` as falsy.** lifecycle // "open" defaults `undefined`, `null`, AND `false` to `"open"`; `0` stays `0` (truthy in jq). A TS port using `??` diverges on `false` and `0`.
 - **jq object `+` merge: the right operand wins per key.** `$canon + $legacy` keeps the legacy value for conflicting plan keys. Port the precedence exactly.
 - **jq `-c` output is key-order-sensitive.** Bash `compare_field` string-compares `jq -c` output, so a stored summary with scrambled key order DRIFTS even when deep-equal. A TS port that compares structurally will silently pass what bash flagged.
 - **awk fence toggling.** Heading extraction (e.g. `## Task N` briefs) must toggle an `in-fence` state on lines starting with ``` — fenced headings inside code blocks are *not* headings, and number boundaries (Task 2 ≠ Task 10 prefix) need explicit guards.
@@ -43,11 +43,11 @@ While the bash script still exists, run both implementations on the same fixture
 
 ### 3. Golden fixtures AFTER deletion
 
-Once the bash oracle is gone, keep a golden only when a test still loads it, and put a comment on that test attesting provenance ("captured from the former bash oracle, byte-proven in slice 2"). Cover the edge cases the oracle actually distinguished: multi-plan, conflict, drift, zero-results, false-lifecycle. A reviewer should be able to re-derive a kept golden from the deleted script's state machine — keep the fixture small and the provenance chain explicit (slice/commit reference), or the goldens become unverifiable artifacts. The former `task-1-brief.golden.md` and `rollup.{conflict,drift,false-lifecycle,multiplans,zero}.golden.txt` files were removed: no test or script read them. SDD brief extraction is asserted directly (fence toggling and task-number boundaries); the register-walking tech-debt rollup those rollup goldens described is itself deleted.
+Once the bash oracle is gone, keep a golden only when a test still loads it, and put a comment on that test attesting provenance ("captured from the former bash oracle, byte-proven in slice 2"). Cover the edge cases the oracle actually distinguished: multi-plan, conflict, drift, zero-results, false-lifecycle. A reviewer should be able to re-derive a kept golden from the deleted script's state machine — keep the fixture small and the provenance chain explicit (slice/commit reference), or the goldens become unverifiable artifacts. The former task-1-brief.golden.md and rollup.{conflict,drift,false-lifecycle,multiplans,zero}.golden.txt files were removed: no test or script read them. SDD brief extraction is asserted directly (fence toggling and task-number boundaries); the register-walking tech-debt rollup those rollup goldens described is itself deleted.
 
 ### 4. Intentional divergences must be pinned, not silent
 
-The port is allowed to *harden* behavior, but only when the divergence is deliberate and documented. Example from the port: the bash `sdd-workspace` probed `status.json` first, so a linked feature worktree with a stray `{HARNESS_DIR}/status.json` resolved and created a second SDD tree under the feature checkout. The TS port refuses that case (fail-closed) — a correct hardening, but a **divergence**. Pin it with a dedicated test ("stray status.json in a linked worktree") and a comment explaining the divergence and why bash's behavior was the hazard.
+The port is allowed to *harden* behavior, but only when the divergence is deliberate and documented. Example from the port: the bash `sdd-workspace` probed status.json first, so a linked feature worktree with a stray `{HARNESS_DIR}/status.json` resolved and created a second SDD tree under the feature checkout. The TS port refuses that case (fail-closed) — a correct hardening, but a **divergence**. Pin it with a dedicated test ("stray status.json in a linked worktree") and a comment explaining the divergence and why bash's behavior was the hazard.
 
 ### 5. Fail-closed-first ordering
 
@@ -109,4 +109,4 @@ if (line.startsWith("```")) inFence = !inFence;
 if (!inFence && /^#{2,6} Task (\d+)/.test(line) && Number(m[1]) === target) { ... }
 ```
 
-Plus: byte-parity test against bash while it lived; after the scripts were deleted, behavior asserted directly rather than against the removed `task-1-brief.golden.md` and `rollup.*.golden.txt` files; dedicated pinned tests for the intentional divergences (fail-closed on linked worktree, exit-2 usage contract); path-scoped zero-reference grep before the scripts were deleted.
+Plus: byte-parity test against bash while it lived; after the scripts were deleted, behavior asserted directly rather than against the removed task-1-brief.golden.md and `rollup.*.golden.txt` files; dedicated pinned tests for the intentional divergences (fail-closed on linked worktree, exit-2 usage contract); path-scoped zero-reference grep before the scripts were deleted.

@@ -20,7 +20,7 @@ tags:
 
 ## Context
 
-`packages/commands` type-checks its sources with `tsc`, and its imports of `@mstar-harness/engine` resolve through the workspace link to `packages/engine`'s published entry points — that is, to the **ignored** `packages/engine/dist` declarations, not to `packages/engine/src`.
+`packages/commands` type-checks its sources with `tsc`, and its imports of @mstar-harness/engine resolve through the workspace link to `packages/engine`'s published entry points — that is, to the **ignored** `packages/engine/dist` declarations, not to `packages/engine/src`.
 
 Before this pattern was applied, `packages/cli` ran the commands build as its first build step and never built the engine itself. So a checkout with current sources but an older `packages/engine/dist` failed inside `packages/cli`'s build with errors in files the CLI build does not own:
 

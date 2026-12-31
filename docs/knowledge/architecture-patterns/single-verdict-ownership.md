@@ -1,187 +1,95 @@
 ---
-module: packages/engine workflow phase gate + packages/commands iteration gate
+module: host write gate evaluator and host adapters
 date: 2026-12-10
+last_updated: 2026-12-31
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
 plan_id: <plan-id>
 applies_when:
-  - "an evaluator returns a structured verdict and a caller also computes that verdict"
-  - "a caller holds a fact the evaluator cannot derive, and that fact should change the outcome"
-  - "deciding whether a new finding belongs in the evaluator's input or in the caller's arithmetic"
+  - "an evaluator returns a structured decision/verdict and a caller also tries to compute that verdict"
+  - "a caller holds input facts the evaluator needs to decide the post-state"
+  - "multiple host adapters must enforce one decision without re-implementing policy"
 tags:
   - verdict-ownership
-  - phase-gate
+  - write-gate
   - caller-facts
   - single-source-of-truth
-  - report-only-window
+  - host-adapters
 related_components:
-  - packages/engine/src/domains/workflow/iteration.ts
-  - packages/commands/src/families/coordination-checks.impl.ts
-  - packages/engine/test/iteration.test.ts
-  - packages/commands/test/iteration-commands.test.ts
+  - packages/engine/src/domains/run/host-write-gate.ts
+  - packages/engine/src/domains/run/host-gate-paths.ts
+  - packages/opencode-v2/src/gates/write.ts
+  - packages/dsh/src/gates/status.ts
+  - packages/omp/src/hooks/pre/mstar-gates.ts
+  - hooks/src/mstar-write-gate.ts
+sync_commit: df2acb7716f286fb6ae131c306e695099d9d4c15
+affected_paths:
+  - packages/engine/src/domains/run/host-write-gate.ts
+  - packages/engine/src/domains/run/host-gate-paths.ts
+  - packages/engine/src/domains/run/gates.ts
+  - packages/engine/src/domains/run/harness-status.ts
+  - packages/opencode-v2/src/gates/write.ts
+  - packages/dsh/src/gates/status.ts
+  - packages/omp/src/hooks/pre/mstar-gates.ts
+  - hooks/src/mstar-write-gate.ts
 ---
 
-# One evaluator owns the verdict; callers supply facts, never arithmetic
+# One evaluator owns the verdict; callers supply facts and map the refusal envelope
 
 ## Context
 
-`evaluatePhaseGate` in `packages/engine/src/domains/workflow/iteration.ts` decides whether a workflow
-may cross a phase boundary. It returns `entry` and `exit` results, the triggered `transition`, and a
-single gate verdict — `ok` plus the `violations` that apply in that window. The `iteration gate`
-command in `packages/commands/src/families/coordination-checks.impl.ts` calls it and then used to
-rebuild the verdict from its result:
+An earlier version of this note anchored on a workflow phase-gate evaluator (`evaluatePhaseGate` and an `iteration gate` command) that was retired with the execution store. The principle it documented survived unchanged and has a clean live anchor in the host write gate.
 
-```ts
-const base = evaluatePhaseGate(snapshot, compassDoc, opts);
-const entryViolations = [...base.entry.violations, ...layerViolations];
-const entry = { ...base.entry, ok: entryViolations.length === 0, violations: entryViolations };
-const violations = base.allPlansDone || unverifiable ? [...entryViolations, ...base.exit.violations] : [];
-const gate = { ...base, entry, violations, ok: violations.length === 0 };
-```
-
-Two layers computed the same decision. The caller owned a fact the engine could not see — the
-iteration layer publication lint (`lintIterationCompass`), which reads the compass text and the
-store's `Done` rows and is not part of the engine's compass model — but it paid for that fact by
-re-implementing the engine's rule set, and the two copies drifted. An unreadable `## Plans` header
-(reported by the lint as `lint.iteration.plans-header-missing`) produced engine `ok: true` in the
-phase-2 window, because the engine had no layer findings at all, while the caller's rebuilt gate
-refused. The command already refused; only a later replacement of that rebuild with a passthrough
-made the discrepancy observable, and any third caller would have had to reproduce the arithmetic to
-stay consistent.
+`evaluateHostWriteGate` in `packages/engine/src/domains/run/host-write-gate.ts` decides whether a host write/edit request is allowed. It returns one discriminated union, `HostWriteGateDecision`: either blocked (with `code`, `message`, `violations`, `logs`) or not blocked (with `logs`). Multiple host adapters call it — OpenCode (`packages/opencode-v2/src/gates/write.ts`), dsh (`packages/dsh/src/gates/status.ts` and `packages/dsh/src/gates/adapter.ts`), omp (`packages/omp/src/hooks/pre/mstar-gates.ts`), and the PreToolUse hook (`hooks/src/mstar-write-gate.ts`) — and each maps the single decision onto its own refusal transport.
 
 ## Guidance
 
-### The evaluator owns the verdict; the caller owns one explicit input
+### The evaluator owns policy and verdict; the caller owns raw facts and presentation
 
-The caller hands its fact to the evaluator through a named option and reads the verdict back
-unchanged:
-
-```ts
-// engine
-export type PhaseGateOptions = {
-  deliveryHeadRef?: string;
-  prBaseBranch?: string;
-  /** Caller-owned entry findings the engine cannot derive. They join `entry`;
-   *  `unverifiable` marks a set that proves nothing, so it blocks in every window. */
-  entryFindings?: { violations: readonly ValidationResult[]; unverifiable?: boolean };
-};
-
-const entryViolations = [...entryPlansAllDone(snapshotDoc, registered), ...entryFrontmatterComplete(compassDoc)];
-if (opts.entryFindings?.violations?.length) entryViolations.push(...opts.entryFindings.violations);
-const gateBlocking = allPlansDone || opts.entryFindings?.unverifiable === true
-  ? [...entryViolations, ...exitViolations]
-  : [];
-```
+The caller hands the evaluator the facts of the write request (`tool`, `targets` with path and optional content, `edit` with `oldString` / `newString` / `replaceAll`, optional `harnessDir`) and reads the decision back unchanged:
 
 ```ts
-// command — build the fact, pass it once, return the verdict it receives
-const layerViolations = snapshot.type === "iteration"
-  ? lintIterationCompass(compassText, { storedDonePlanIds }).violations
-  : [];
-const unverifiable = layerViolations.some((item) => item.code === "lint.iteration.plans-header-missing");
-const gate = evaluatePhaseGate(snapshot, compassDoc, {
-  deliveryHeadRef: parsed.deliveryHead,
-  prBaseBranch: parsed.target,
-  entryFindings: { violations: layerViolations, unverifiable },
+// caller (shape illustrated from packages/opencode-v2/src/gates/write.ts)
+const decision = await api.evaluateHostWriteGate({
+  tool: event.tool,
+  targets: [{ path: requested, content: input.content }],
+  edit: event.tool === "edit"
+    ? { oldString: input.oldString, newString: input.newString, replaceAll: input.replaceAll }
+    : undefined,
 });
-return gate.ok
-  ? ok(id, { transition: gate.transition, entry: gate.entry, exit: gate.exit })
-  : refusalEnvelope({ /* code selection only */ details: { gate } });
+for (const log of decision.logs) {
+  logger(log.level, log.message);
+}
+if (decision.blocked) throw refusalFor(decision); // maps decision.code/message to Tool.Error; never recomputes blocked
 ```
 
-Three properties make this a single owner rather than a second one in disguise:
+Inside the evaluator, three seams keep all policy in one place:
 
-- **The fact is the caller's; the rule is the evaluator's.** The caller answers "which findings exist
-  and whether they can be stated at all". The evaluator answers "do they block, in which window, and
-  with which codes". Neither re-derives the other's half.
-- **`unverifiable` carries the window semantics the caller cannot express.** A reminder is an
-  obligation not yet met, so it reports while plans are unfinished and blocks at the close window. An
-  unreadable table is an obligation that cannot be stated, so it blocks in every window. That
-  distinction is a property of the finding set, not of the caller's branch, so it travels as an
-  attribute of the input.
-- **Presentation stays outside.** Refusal envelope shape, exit code, message, recovery text and the
-  choice of the most actionable code (`layerCode ?? gate.violations[0]?.code`) are the caller's.
-  Selection over the verdict is not recomputation of it: the chosen code must already appear in
-  `gate.violations`.
+- **Post-state synthesis belongs to the evaluator, not each host.** For an `edit` without precomputed post-edit `content`, `provisionalEdit` applies the edit to the current file bytes inside `evaluateHostWriteGate`, so every host validates the same post-edit document instead of re-implementing string replacement (and getting `replaceAll` wrong differently). If synthesis throws, the evaluator emits a `warn` log and validates pre-edit disk state — an explicit, logged degradation rather than silent divergence.
+- **Enforcement mode is applied once, inside the evaluator.** Document findings from `validateStatusWriteDoc` are passed through `applyEnforcement` with `resolveRepoEnforcement(validationTarget.harnessDir)`. Only the evaluator inspects result.hardBlocked to call `block(...)`; soft-mode findings become `logs` entries on a `blocked: false` decision. A caller that tried to recompute blocking from violations.length would wrongly block soft-mode writes.
+- **Refusal presentation is the caller's job — selection over the verdict, not recomputation of it.** OpenCode's `refusalFor` maps known decision codes (`STORE_DIRECT_WRITE_CODE`, `write.symlink-resolution-refused`, or the general case) to Tool.Error instances whose message embeds decision.code and recovery instructions. It never flips a `blocked: true` into an allow or a `blocked: false` into an error. Similarly, `writeBefore` wraps unexpected thrown exceptions (not domain refusals) into `write.gate-failed` — failing closed on infrastructure failure without inventing a second policy verdict.
 
-### Why patching the caller instead of moving the fact fails
+### Why caller-side recomputation fails even when the rule looks obvious
 
-Adding the finding to the caller's copy of the verdict keeps every other caller wrong. The gate has
-more than one consumer — `applyPhaseTransition` in
-`packages/engine/src/application/execution-workflow.ts` and the dsh read-only gate view in
-`packages/dsh/src/gates/catalog.ts` both call the same evaluator — so a rule fixed in one command is
-a rule the next command will silently lack, and the disagreement surfaces only when the shapes
-differ, never as an error. The post-merge close path does not call this evaluator at all, and
-`applyPhaseTransition` passes no `entryFindings`; both stay outside the layer rule. Rebuilding the verdict
-also duplicates details nobody wants two of: which window is active, whether entry or exit produced
-the blocking list, and whether an empty `violations` means "passes" or "nothing checked". A second
-owner can only ever produce a *different* answer; it cannot detect that it did.
+- **Soft/hard enforcement is invisible in raw violations.** Two callers that both inspect `violations` can disagree the moment one forgets `applyEnforcement` or `resolveRepoEnforcement`.
+- **Path canonicalization and symlink hops are easy to approximate badly.** `landedPathOf` follows dangling symlinks, bounds hops at `MAX_SYMLINK_HOPS` and throws `SymlinkResolutionError`; `evaluateHostWriteGate` catches exactly that error to emit `write.symlink-resolution-refused` and lets unexpected I/O errors propagate. A host that pre-classified only the lexical path would miss the landed target — which the evaluator explicitly checks alongside the requested path.
+- **Fixing one adapter leaves the others wrong.** A rule patched in `packages/opencode-v2/src/gates/write.ts` does nothing for dsh, omp or the PreToolUse hook. Moving the fact into `HostWriteGateInput` (as `edit` and `harnessDir` already are) fixes every caller at once without moving host-specific presentation into the engine.
 
-Equally, moving the layer lint *into* the engine is the wrong direction when the engine has no model
-for the artifact it would read: the caller already has the compass text and the store snapshot. The
-seam belongs at the input, not in a relocation of the caller's parsing.
+### Pin the contract with a green precondition and single-blocker assertions
 
-### Pin the contract with a green precondition and a single-flip assertion
+Test the evaluator directly with a minimal target set, assert the pass precondition first, then change exactly one input fact and assert the published decision code (not object identity):
 
-A regression that starts from an already-failing fixture cannot tell which finding blocked. The
-engine test assembles an otherwise-green close fixture, asserts it passes, then adds exactly the
-caller finding and asserts the published codes:
-
-```ts
-const doc = { ...snapshotDoc({ "plan-a": "Done", "plan-b": "Done" }), delivery: { head_ref: "iteration-stack/wf-1/s2" } };
-const closed = compass({ status: "completed", end_date: "2026-08-10" });
-const probes = { deliveryHeadRef: "iteration-stack/wf-1/s2", prBaseBranch: "main" };
-expect(evaluatePhaseGate(doc, closed, probes).ok).toBe(true);           // precondition: green
-const result = evaluatePhaseGate(doc, closed, { ...probes, entryFindings: { violations: [finding] } });
-expect(result.violations.map((v) => v.code)).toEqual([finding.code]);    // the finding is the only blocker
-expect(result.ok).toBe(false);
-```
-
-Assert published codes, not object identity: the engine is free to copy or append, and identity would
-constrain that. Two more cases complete the contract — an `unverifiable` set blocks in the
-`phase-2-execute` window too, and a standalone caller with no layer findings still passes while an
-unreadable table would have refused an iteration.
+- Store authority: a clean temp file is `{ blocked: false }`; a target named `store.db` at a harness root or collaboration.db refuses with `STORE_DIRECT_WRITE_CODE` (`store.direct-write-refused`). See `packages/engine/src/domains/run/host-write-gate.test.ts`.
+- Case and landed-path parity: case variants such as Store.db and symlinked targets refuse with the same code (covered alongside `packages/engine/src/domains/run/host-gate-paths.test.ts`).
+- Edit post-state: an edit that would produce an invalid coordination document refuses while a valid edit passes — proving `provisionalEdit` feeds `validateStatusWriteDoc` inside the one evaluator.
 
 ## Why This Matters
 
-A verdict has one author. When a caller recomputes it, the codebase gains a second source of truth
-whose divergence is invisible in review — both sides look reasonable in isolation, and neither throws.
-The failure mode is not a crash but a gate that says "go" for a document another part of the system
-already refuses, which is exactly the direction a gate must never fail.
-
-The `entryFindings` seam also keeps the rule where its semantics live. Window policy (report-only
-during execution, blocking at close, always blocking when unverifiable) is stated once, next to the
-transition logic it depends on; a caller that later gains a new fact passes it and inherits the policy
-instead of re-deriving it.
+A verdict has one author. When callers recompute it, the codebase gains parallel sources of truth whose divergence is invisible in review: each adapter looks reasonable in isolation, yet one blocks soft-mode writes or misses a symlinked target. Keeping policy inside the evaluator and presentation in the adapter makes "all hosts refuse this write" true by construction.
 
 ## When to Apply
 
-- An evaluator returns `ok`/`violations`-shaped results and a caller spreads that result into a new
-  object with its own `ok`.
-- A caller holds a fact the evaluator cannot derive (file-level lints, stored rows, external probes)
-  and that fact should influence the outcome.
-- A caller wants a finding to block in some windows and merely report in others — express it as an
-  attribute of the input, never as a caller-side branch over the verdict.
-- A new consumer of the same evaluator appears: pass facts through the same option and read the same
-  verdict, rather than copying the arithmetic.
-
-## Examples
-
-### Before
-
-```ts
-const base = evaluatePhaseGate(snapshot, compassDoc, opts);
-const entryViolations = [...base.entry.violations, ...layerViolations];
-const entry = { ...base.entry, ok: entryViolations.length === 0, violations: entryViolations };
-const violations = base.allPlansDone || unverifiable ? [...entryViolations, ...base.exit.violations] : [];
-const gate = { ...base, entry, violations, ok: violations.length === 0 };
-// engine ok: true in phase 2 for an unreadable `## Plans` header; this copy refuses
-```
-
-### After
-
-```ts
-const gate = evaluatePhaseGate(snapshot, compassDoc, { ...opts, entryFindings: { violations: layerViolations, unverifiable } });
-// one verdict; `gate.ok`, `gate.violations`, `gate.entry` and `gate.exit` agree by construction
-```
+- A module returns `ok`/`blocked` + `violations` results and a caller is tempted to spread that result into a new object with its own `ok`/`blocked`.
+- A caller owns raw input facts (edit hunks, target paths, caller session ids) that the evaluator needs to compute the authoritative outcome — pass them through the input type.
+- A new host adapter consumes an existing gate: map its decision codes to the host's error channel and forward its `logs`, rather than calling the validator underneath and re-deciding the gate.

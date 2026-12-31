@@ -19,7 +19,7 @@ last_updated: 2026-11-09
 
 ## Context
 
-mstar-harness v2.0.0 shipped `@mstar-harness/engine` (zero-dep ESM bundle, 15 modules) making deterministic workflow rules machine-checkable. Its compass deferred pi/dsh host adapters until "those host plugin APIs exist". dsh (DeepSeek Harness SDK, vendored-Cordis plugin harness) has a plugin API, so the deferral matured into an integration: a cordis plugin (`@mstar-harness/dsh`) adopting the engine, developed on the mstar-workflow private mirror (`dev-dsh`).
+mstar-harness v2.0.0 shipped @mstar-harness/engine (zero-dep ESM bundle, 15 modules) making deterministic workflow rules machine-checkable. Its compass deferred pi/dsh host adapters until "those host plugin APIs exist". dsh (DeepSeek Harness SDK, vendored-Cordis plugin harness) has a plugin API, so the deferral matured into an integration: a cordis plugin (@mstar-harness/dsh) adopting the engine, developed on the mstar-workflow private mirror (`dev-dsh`).
 
 ## Guidance
 
@@ -31,13 +31,13 @@ mstar-harness v2.0.0 shipped `@mstar-harness/engine` (zero-dep ESM bundle, 15 mo
 - `devDependencies`: engine (build-time, per v2.0.0 first-party convention: exact pin + bun bundle into dist; never a runtime dep) + copies of the peers for tests (workspace:^ inside dsh-private; `file:` links or committed peer-stubs from outside).
 
 **Enforcement model** — cordis has REAL refusal channels, unlike opencode's void `tool.execute.before`:
-- `fs/write-intent` + `fs/edit-intent` (single-slot waterfall): veto = **throw**; allow = `next()`.
-- `tools/pre-execute`: `PreToolDecision {kind:'deny', reason}` without `next()`.
-- `agent/pre-step`: advisory only — must call `next()`; never reject/enter.
-- `subagent/start` is `@mode emit` (observation), NOT a gate.
+- fs/write-intent + fs/edit-intent (single-slot waterfall): veto = **throw**; allow = `next()`.
+- tools/pre-execute: `PreToolDecision {kind:'deny', reason}` without `next()`.
+- agent/pre-step: advisory only — must call `next()`; never reject/enter.
+- subagent/start is `@mode emit` (observation), NOT a gate.
 - `Enforcement: hard` per compass/Assignment flag; default warn-only; repair-escape (invalid on-disk doc → allow-as-repair) prevents veto deadlocks on content-blind slots.
 
-**Module → seam mapping (delivered)**: path/status/lease → fs intents + subagent/start checks; dispatch (validateAssignmentFields/antiRecursion/branch gate) → tools/pre-execute with `assignmentHeaderRegion` scoping; worktree L1/L2 → dispatch gate; sdd/iteration/design-md/audit/compound/roles → defineTool wrappers + artifact-scoped fs gates; host → engine `host.ts` dsh row; skill-authoring → skill-root scoped SKILL.md lint; catalog → MessageSourceMap `mstar-engine` at pre-step (model-visible ⟺ logged; the pre-rename `plugin:mstar-engine-status` identity survives only in persisted V3 logs, which the panel anchor reader still accepts).
+**Module → seam mapping (delivered)**: path/status/lease → fs intents + subagent/start checks; dispatch (validateAssignmentFields/antiRecursion/branch gate) → tools/pre-execute with `assignmentHeaderRegion` scoping; worktree L1/L2 → dispatch gate; sdd/iteration/design-md/audit/compound/roles → defineTool wrappers + artifact-scoped fs gates; host → engine host.ts dsh row; skill-authoring → skill-root scoped SKILL.md lint; catalog → MessageSourceMap `mstar-engine` at pre-step (model-visible ⟺ logged; the pre-rename `plugin:mstar-engine-status` identity survives only in persisted V3 logs, which the panel anchor reader still accepts).
 
 **Model-context surfaces and emission cadence** — the plugin feeds the model through two surfaces with different jobs, and they must not be duplicated:
 - The **always-on system prompt** carries the small, stable facts: `mstar:harness-rules` (presence, enforcement, resolved `{HARNESS_DIR}`) and the `mstar:engine-status` digest (version, plus one `workflow … | plans: …` line only when the session's workspace has an ACTIVE workflow).
@@ -60,5 +60,5 @@ mstar-harness v2.0.0 shipped `@mstar-harness/engine` (zero-dep ESM bundle, 15 mo
 ## Examples
 
 - `detectHost` dsh signal: ToolSignal `subagent` (dsh's delegation tool name); detection row after omp.
-- `resolveSkillRoot('dsh', {skill})` → `$DSH_BUNDLED_SKILL_DIR/<name>[/<rel>]` (skill-local bundled root, frozen single canonical mount).
-- Profile bundle: `dsh.bundle.patch` nested manifest + `cordis.patch.yml` insert op; enforcement absent (OFF by default); `bundledSkillDir ./skills` is cwd-anchored → production form = absolute override in profile layer.
+- `resolveSkillRoot('dsh', {skill})` → $DSH_BUNDLED_SKILL_DIR/{name}[/{rel}] (skill-local bundled root, frozen single canonical mount).
+- Profile bundle: `dsh.bundle.patch` nested manifest + cordis.patch.yml insert op; enforcement absent (OFF by default); bundledSkillDir ./skills is cwd-anchored → production form = absolute override in profile layer.

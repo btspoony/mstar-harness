@@ -1,9 +1,8 @@
 ---
-module: packages/cli
+module: packages/commands + packages/cli MCP publication and seat derivation
 date: 2026-10-21
-last_updated: 2026-12-27
+last_updated: 2026-12-31
 severity: medium
-track: knowledge
 problem_type: architecture_pattern
 category: architecture-patterns
 tags:
@@ -11,29 +10,59 @@ tags:
   - tool-surface
   - context-budget
   - coordinator-seat
-  - published-peer
-related:
-  - dsh-delegation-channel-contract
+  - tool-profiles
+  - cli-only
+related_components:
+  - packages/commands/src/tool-profiles.ts
+  - packages/commands/src/cli-only.ts
+  - packages/commands/src/coordinator-seat.ts
+  - packages/cli/src/mcp/register.ts
+  - packages/cli/src/mcp/correction.ts
+sync_commit: df2acb7716f286fb6ae131c306e695099d9d4c15
+affected_paths:
+  - packages/commands/src/tool-profiles.ts
+  - packages/commands/src/cli-only.ts
+  - packages/commands/src/coordinator-seat.ts
+  - packages/cli/src/mcp/register.ts
+  - packages/cli/src/mcp/correction.ts
+  - packages/cli/src/adapters/opencode.ts
+  - packages/dsh/scripts/build-host.ts
 ---
-
 
 ## Context
 
-The mstar MCP server published one tool per command (113 tools, 189k chars of `tools/list` — 81% of a session's tool surface). Folding it to one tool per family cut that to 33 tools / 31k chars. A later profile cut kept only the five core control-plane families on the default runtime connection: 20 tools / 30,608 JSON bytes became 5 tools / 9,986 bytes (-67.4%), while `--profile full` kept the 23-tool catalogue at 33,812 bytes. The fold also removed 12 dsh-native duplicate tools. These cuts have repeatable rules worth reusing.
+Publishing one MCP tool per command bloated tools/list so far that folding to one tool per family (plus an `action` enum) became mandatory. Folding and explicit tool profiles now work together, and default host installs expose **zero MCP tools** — MCP is opt-in per host (`mstar mcp`). When an MCP server is started, its default tool profile is `runtime` (`DEFAULT_TOOL_PROFILE` in `packages/commands/src/tool-profiles.ts`), which folds **24 command ids across 6 runtime families** into 6 family tools: `status`, `run`, `planboard`, `verify`, `view`, `schema`. (`run.status` is one of those 24 ids.) `--profile full` adds the 58 maintenance ids in `MAINTENANCE_TOOL_PROFILE` (14 maintenance families, disjoint from the 6 runtime families — for example `design-md.init-skill` lives there alongside `issue.*`, `audit.*`, `lint` and `review.*`).
 
 ## Rules that held
 
-1. **Fold at the publication layer, never at the validation layer.** One tool per family (`mstar_<family>` + required `action` enum + union of member properties), but every call resolves `action` back to the real command definition and runs the *unchanged* admission path. The published shape shrinks; the validating shape does not move. Anything that makes the published union the validating shape silently loosens every action.
-2. **A union schema lies in two directions and both must be handled.** Advertised-but-ignored: refuse a supplied key the selected action does not accept (a dropped *filter* returns an unfiltered page that reads as filtered). Advertised-but-refused: withhold a shared field whose declarations disagree on type/enum instead of publishing the first declaration (`issue.disposition` published `open` while `close` refused it). `oneOf` per action is the faithful shape but costs budget — withholding plus a description pointer is the cheaper honest option.
-3. **Aggregate every refusal before admission.** A pre-admission guard that returns on the first bad key recreates the one-field-per-attempt loop the CLI contract forbids. Collect selectors, undeclared keys and the action's own admission diagnostics, drop the rejected keys, admit once, return one envelope. Sanitize caller-supplied keys on the way out (a key name is caller text).
-4. **A guard list is a defect; derive the set.** Two hand-maintained leaf-refusal lists drifted (three commands vs two) and the missing members were live escapes (`workflow.evidence`, `session.run`). The fix is one derivation over the command corpus consumed by both layers, plus a parity test that iterates every definition — and a mounted-connection test, because a host pre-execute guard and a server `--seat` filter fail independently.
-5. **A seat is not only "bind".** Anything that builds `{role: "coordinator"}` from a caller-supplied session mints or replaces a seat: `plan.run`, `plan.done`, `session.run` (it mints an identity for a child the caller chooses to launch), the whole `workflow` family (`resume`, `close`, `cleanup`, `evidence`, `config`, `note`, `delivery-snapshot`) except the declared leaf-readable `workflow.status`, `iteration.run`, and `worktree.register`. Operations that merely *exercise* an existing binding (`plan.prepare`, `plan.progress`, `plan.status`, `plan.issue-add`, `plan.issue-close`) stay leaf-reachable on purpose.
-6. **Never add a peer symbol to a package the release never publishes.** `@mstar-harness/commands` is `private: true` and excluded by `scripts/release-preflight.test.ts`; a dsh import of a new export from it fails at ESM instantiation in an installed deployment, before `apply` runs. Consumption must rely only on exports present in the supported published peer, or the derivation must live in a module the consumer bundles. `bun run build` alone does not catch this — check the built bundle's import set against the published tarball.
+1. **Fold at the publication layer, never at the validation layer.** One tool per family (`mstar_<family>` + `action` enum + folded member schema), resolved back to the real command definition and admitted through the unchanged command admission path (`admitCommandInput` in `packages/cli/src/mcp/register.ts`). The published shape shrinks; the validating contract does not move.
 
-7. **Profile selection belongs before descriptor construction, and membership follows the caller.** A transport profile filters the canonical command IDs before schemas or folded tools are built; admission and CLI-only refusals remain unchanged. The default runtime profile is the five core control-plane families (`status`, `plan`, `verify`, `view`, `schema` — 23 ids, 5 folded tools); every other MCP-published id, including `lint` and the maintenance actions, is full-profile only while the CLI stays complete. The profile lists are explicit per-command id lists, never a prefix, effect or family rule, and a coverage test over the canonical catalogue rejects unknown, duplicate, unclassified and CLI-only profile entries.
-8. **Discovery must explain every withholding shape.** An action hidden inside a still-published family tool (for example `plan.findings-cleanup` in `mstar_plan`) refuses by command ID as `<id>.profile-hidden` and names the `mstar mcp --profile full` recovery. A family whose every action is hidden publishes no tool at all, so calling its tool name (for example `mstar_workflow` or `mstar_lint`) reaches the transport's unknown-tool path; derive the hidden and CLI-only tool names from the profile selection and rewrite that correction to name `mstar mcp --profile full` for hidden families or the CLI route (`mstar schema --family store`) for the CLI-only store family (`mstar_store` is not published on either profile). `mstar_schema` stays on runtime and marks hidden members `profile: "full"` and CLI-only members `transport: "cli"`. Documentation that promises the named refusal for the wholly hidden shape sends callers to a nonexistent handler.
-9. **Managed launcher rewrites preserve user tails.** When a plugin refreshes only the CLI package version in an existing MCP launcher, keep every argument after `mcp`; otherwise an operator's `--profile full` disappears on restart. Test both `--profile full` and `--profile=full` on each managed writer.
+2. **A union schema lies in two directions — handle both.** Advertised-but-ignored fields cause silent unfiltered results, and conflicting shared declarations mislead callers. `packages/cli/src/mcp/register.ts` computes `undeclaredFields` / `undeclaredSelectors` per selected action, strips rejected keys from the input it admits, and reports them together with admission diagnostics in one refusal (`undeclaredInputRefusal`) rather than failing one key per round-trip. Caller-claimed identity selectors are similarly withheld unless the launcher explicitly opted into `--trust-caller-session-id` (`callerIdentity`).
+
+3. **Aggregate every pre-admission refusal, and include the missing root-selector gate in the same envelope.** `packages/cli/src/mcp/register.ts` joins unpublished selectors, refused selectors, undeclared keys, command admission errors and the unpinned root-input requirement (`entry.contract.unpinnedRootGate`) so the model learns every blocking problem in a single response. Note that `action` must be checked for the special CLI-only and hidden-action maps *before* `definitionForCall` returns a member — which `validate()` in `packages/cli/src/mcp/register.ts` already does.
+
+4. **Derive seat requirements from one table consumed by both guards.** Hand-maintained seat lists in the CLI and in dsh drifted apart. Today `packages/commands/src/coordinator-seat.ts` owns `SEAT_FAMILIES`, `SEAT_ACTIONS`, `BINDING_THROUGH_ACTIONS` and exports `isCoordinatorSeatCommandId` / `isSeatDefinition` plus `foldedFamilyToolName` (folding `.` and `-` to `_`, matching `familyToolName` in `packages/cli/src/mcp/fold.ts`).
+   - Live values at this revision: `SEAT_FAMILIES` is empty, and `SEAT_ACTIONS` names `verify` (`resolve-memo`, `unlock-tests`), `run` (`archive`) and `view` (`decide`). `BINDING_THROUGH_ACTIONS` is empty.
+   - Consumers: the CLI leaf-seat guard on a `--seat leaf` stdio connection and `packages/dsh/src/gates/coordinator-seat.ts` on the host's tool pre-execute boundary. Neither keeps its own list.
+   - To add a coordinator-only action, edit `SEAT_ACTIONS` once; a comment header alone in a guard file is not the authority (the prose comment at the top of `packages/commands/src/coordinator-seat.ts` still narrates retired workflow examples — trust the exported arrays and their tests).
+
+5. **Profile membership is explicit id lists with a throwing lookup, not prefix or family guessing.** `toolProfileOf` in `packages/commands/src/tool-profiles.ts` returns `cli-only` (via `isCliOnlyCommand`), `full` (in `MAINTENANCE_TOOL_PROFILE`), or `runtime` (in `RUNTIME_TOOL_PROFILE`), and throws `RangeError` for an unclassified command id. A new command must make a profile decision; there is no implicit default bucket. `selectToolProfile` returns `{ published, hidden }` for the connection; tests iterate the canonical catalogue so no command falls through.
+
+6. **Distinguish the three withholding shapes and how they actually refuse on the wire.** Today runtime and maintenance families are disjoint, which changes what the caller sees:
+   - **CLI-only inside a published family tool:** `CLI_ONLY_COMMANDS` in `packages/commands/src/cli-only.ts` covers `store.*`, `view.decide` and `skill-draft.*`. `registerMcpCommands` excludes all `isCliOnlyCommand` definitions from `members` before folding (`mstar_store`, `mstar_skill-draft` never become tools), but populates `cliOnlyActions` from `definitions` (the profile's published set, which includes CLI-only ids under `selectToolProfile`). Calling `mstar_view` with `action: "decide"` on either profile therefore hits the `cliOnly` branch in `validate()` and returns the named `<id>.cli-only` refusal envelope from `cliOnlyRefusalFor` with the exact CLI command string and recovery text. Calling an unpublishable family tool name like `mstar_store` hits the transport's unknown-tool path (handled by hint 8 below).
+   - **Full-profile action hidden inside a published family tool (`<id>.profile-hidden`):** `hiddenActions` is built from `selectToolProfile(...).hidden` and consulted in `validate()` when `definitionForCall` finds no member; `hiddenActionRefusal` returns `<id>.profile-hidden` naming `mstar mcp --profile full`. Because runtime and maintenance families currently have zero family-name overlap, maintenance-only families fold into no tool on `runtime` at all — so today `<id>.profile-hidden` is armed for mixed-family configurations/tests rather than for `mstar_lint` (which is an unpublished family tool on `runtime`).
+   - **Unknown or unpublished family tool names:** handled by the transport error and rewritten by `withToolCorrection` in `packages/cli/src/mcp/correction.ts` (see rule 8).
+
+7. **Private build-time packages can be inlined, never published as unshipped runtime peers.** @mstar-harness/commands is `private: true`. dsh consumes it by **inlining from generated `dist` output** at build time (`packages/dsh/scripts/build-host.ts` keeps it out of `EXTERNALS` and explicitly documents this inlining). What remains unsafe is a bare runtime import of a private/unpublished package left in a shipped bundle's external import set — `bun run build` succeeding locally does not prove the installed plugin can resolve its externals. Keep the dsh build's `EXTERNALS` limited to declared peer dependencies and verify built bundle imports against `packages/dsh/package.json`.
+
+8. **Discovery must explain every withholding shape — including unpublished tool names.** `correctiveMessage` in `packages/cli/src/mcp/correction.ts` (wired by `withToolCorrection` on transport `-32602` `Tool <name> not found` errors) takes `ToolRecoveryHints` `{ hidden, cliOnly }`:
+   - a name matching hints.hidden gets the recovery to reconnect with `mstar mcp --profile full` (and `mstar schema --family <family>`);
+   - a name matching hints.cliOnly gets the CLI-only explanation (`mstar schema --family store` for store);
+   - otherwise it falls back to normalized exact match, edit distance ≤ 2, or near-prefix suggestions over the published `catalog`.
+   Separately, `hiddenActionRefusal` (action-level `<id>.profile-hidden`) already names `mstar mcp --profile full` as recovery; keep both layers in mind — a test of one does not cover the other.
+
+9. **Managed launcher rewrites must preserve unrelated user arguments.** When an adapter refreshes the CLI package spec or changes profile in an existing MCP command array, strip only old `--profile` / `--profile=<v>` flags and keep everything else after `mcp`. See `packages/cli/src/adapters/opencode.ts` (`unrelated.push(arg)` then rebuilding `tail` with `--profile full` when requested) and `packages/cli/src/adapters/mcp-config.ts` (appending `--profile full` only when `profile === "full"`). Test both `--profile full` and `--profile=full` spellings so an operator's flags or seat flags survive restart.
 
 ## Cost of getting these wrong
 
-Each of the six was found by a reviewer, not by the test suite: the local suites were green through two of the escapes. The cheap insurance is a product-behavior test per guard (mounted connection + real stdio) rather than wiring assertions, and an explicit peer-surface check in the build. Profile membership has the same failure mode: a locally complete registry can still hide a command that an executing procedure calls. Derive coverage from the catalogue and exercise the real default and full inventories; static byte counts do not prove model-visible token savings.
+Each of these rules came from a reviewer finding, not from a green local unit suite. Static tool-count or byte-count comparisons do not prove model-visible savings or correct refusal behavior; exercise a mounted MCP connection over stdio for default (`runtime`) and `full` profiles, call a CLI-only action inside a published family tool, call a hidden family tool name to verify the correction hint, and run a leaf-seat check on a `SEAT_ACTIONS` command.

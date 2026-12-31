@@ -41,8 +41,8 @@ Any task whose diff touches `skills/**` with content sourced from outside this r
 
 ## Examples
 
-- Language/style: `deep-review-lenses.md` zh body — plan corrected in Phase 1 chain, not by QC.
-- Self-referential leak: `compound-workflow.md` §3.5 trailing meta removed in fix wave.
+- Language/style: `skills/mstar-audit/references/deep-review-lenses.md` zh body — plan corrected in Phase 1 chain, not by QC.
+- Self-referential leak: `skills/mstar-knowledge/references/compound-workflow.md` §3.5 trailing meta removed in fix wave.
 - Ephemeral citation: an early `compound-refresh` calibration line was repointed from a task report to a durable plan gate summary (that skill is now `mstar-knowledge` `## Workflow — Maintain`).
 - One-home: complete-proposition rule exists exactly twice in `skills/` (SSOT + pointer) — grep-verified by two QC seats.
 - Consumer handoff: Ponytail distillation initially updated the canonical investigation/template owners but missed non-inheriting full-audit seats and generated Stage-2 PR seats; direct handoffs and actual generated-output/read-following proof repaired the gap.
