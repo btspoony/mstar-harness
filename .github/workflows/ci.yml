@@ -1032,9 +1032,6 @@ jobs:
       - name: Lint knowledge
         run: node packages/cli/dist/mstar-harness.js lint --type knowledge --profile mstar --diff-base "${{ steps.lint-base.outputs.base }}"
 
-      - name: Create local harness directory
-        run: mkdir -p .mstar
-
       - name: Verify project harness doctor
         run: |
           set -euo pipefail
