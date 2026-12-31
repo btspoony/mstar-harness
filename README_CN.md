@@ -196,7 +196,7 @@ mstar-harness harness config --scope global --process-lang zh
 
 ### Decision OS 与项目技能
 
-四个 Git 跟踪语料承载长期项目文档：知识（`{KNOWLEDGE_DIR}`）、规格（`{SPECS_DIR}`）、ADR（`{ADR_DIR}`）与决策（`{DECISIONS_DIR}`——原则、目标、自治层级与先例，按 `.mstarc` `decisions_dir` 或 `.agents/decisions/` → `docs/decisions/` 候选链解析）。用 `mstar harness init --decisions` 播种静态 `project-decision` 路由技能与 `{DECISIONS_DIR}` 初始文档，用 `mstar lint --type decisions` 校验（`decisions.sync-commit-stale` 与 `repo-skills.sync-commit-stale` 为非阻塞 exit-`0` 提示；`sync_commit` 缺失或无效仍以 exit `1` 失败），并用 `mstar audit health` 与 `mstar audit decision-eval` 执行只读语料健康与近似决策校准检查。`mstar harness sync-agents --apply` 刷新根目录 `AGENTS.md` 的 `mstar:repo-skills` 索引块；`mstar design-md init-skill` 播种只读的 `design-system` 项目技能（`.agents/skills/design-system/SKILL.md`）并刷新已存在的标记块。
+四个 Git 跟踪语料承载长期项目文档：知识（`{KNOWLEDGE_DIR}`）、规格（`{SPECS_DIR}`）、ADR（`{ADR_DIR}`）与决策（`{DECISIONS_DIR}`——原则、目标、自治层级与先例，按 `.mstarc` `decisions_dir` 或 `.agents/decisions/` → `docs/decisions/` 候选链解析）。用 `mstar harness init --decisions` 播种静态 `project-decision` 路由技能与 `{DECISIONS_DIR}` 初始文档（`--refresh-skills` 同时覆盖内置静态 `.agents/skills` 模板），用 `mstar lint --type decisions` 校验（`decisions.sync-commit-stale` 与 `repo-skills.sync-commit-stale` 为非阻塞 exit-`0` 提示；`sync_commit` 缺失或无效仍以 exit `1` 失败），并用 `mstar audit health` 与 `mstar audit decision-eval` 执行只读语料健康与近似决策校准检查。`mstar harness sync-agents --apply` 刷新根目录 `AGENTS.md` 的 `mstar:repo-skills` 索引块；`mstar design-md init-skill` 播种只读的 `design-system` 项目技能（`.agents/skills/design-system/SKILL.md`）并刷新已存在的标记块。
 
 ```bash
 mstar-harness harness init --decisions     # 播种 project-decision 路由 + {DECISIONS_DIR}

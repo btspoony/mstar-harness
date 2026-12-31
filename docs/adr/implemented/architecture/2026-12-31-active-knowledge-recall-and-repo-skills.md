@@ -45,3 +45,8 @@ Separately, repository owners needed an explicit template-refresh path: static b
 - Pinning `sync_commit` requires discipline: after squash-merge or history rewrite, `sync_commit` must name a commit reachable on the target branch, otherwise `sync-commit-invalid` fails closed. Narrow `covered_paths` reduce false staleness advisories from unrelated edits.
 - `--refresh-skills` deliberately overwrites only the static built-in templates; any local customization to those templates must be carried in a separate project skill or reapplied after an explicit refresh.
 - Host discovery differences are documented rather than papered over: `omp` and `dsh` and `opencode-v2` have isolated, tested workspace loaders, while hosts without a verified `.agents/skills` loader fall back to reading `AGENTS.md` and `SKILL.md` paths directly.
+
+## Addendum (2026-12-31)
+
+- **`verify doctor` validates glob and brace-glob `covered_paths`.** `mstar verify doctor` resolves exact paths plus `*`, `?`, `[...]`, and brace alternatives in declared `covered_paths`, reporting `covered-paths` or `covered-paths-missing` (`mstar verify bootstrap --force` recovery) rather than treating a glob declaration as a missing literal path.
+- **Coordinated contract changes.** See [Verification closed loop and cross-host write gate](2026-12-31-verification-closed-loop-and-cross-host-write-gate.md).

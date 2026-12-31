@@ -40,5 +40,5 @@ Background: P0 issue `I-000198` (GitHub #284). An agent capturing three findings
 
 - Do not modify user secrets or credential files.
 - For config writes, only touch the target-specific install/config file chosen by user input
-  (`opencode.json`, Cursor plugin paths, Codex marketplace configuration in `~/.codex/config.toml`, or Kimi plugin install notes).
+  (`opencode.json`, Cursor plugin paths, Codex marketplace configuration in `~/.codex/config.toml`, or Kimi plugin install notes), or the selected `dsh`, `omp`, `zcode`, and `agy` installer targets.
 - **Cursor plugin paths must be real git checkouts** — not symlinks. Cursor does not load symlinked plugin roots; see `INSTALL.md` § Install path layout.

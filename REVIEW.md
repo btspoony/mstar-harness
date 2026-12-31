@@ -4,7 +4,7 @@
 
 Block a PR only for real regressions or contract violations:
 
-- Silent bypass or weakening of safety, authority, merge, tamper-lock, or execution-store gates.
+- Silent bypass or weakening of safety, authority, merge, tamper-lock, collaboration-store, or verification/ledger gates.
 - Hard blocks or refusals without a documented, tested recovery path or escape hatch.
 - Broken cross-host packaging, hook runtime, or CLI/MCP contract parity, or compatibility shims left behind after a clean-cut change.
 - Weakened tests (byte-snapshot/hash/pinned-version assertions, loosened failure assertions, or uncleaned temp state).
