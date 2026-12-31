@@ -1761,11 +1761,28 @@ function extractCanonicalObservationsSlice(content: string): string | null {
     }
   }
   if (invariantsLine === -1) return null;
-  const headings: Array<{ index: number; title: string }> = [];
+  const headings: Array<{ index: number; title: string; inFence: boolean }> = [];
+  const inFence = fencedCodeTracker();
   for (let index = invariantsLine + 1; index < lines.length; index += 1) {
-    const match = /^ {0,3}##\s+(.*?)\s*#*\s*$/.exec(lines[index]!);
-    if (match !== null) headings.push({ index, title: match[1]!.trim() });
+    const line = lines[index]!;
+    const fenced = inFence(line);
+    const match = /^ {0,3}##\s+(.*?)\s*#*\s*$/.exec(line);
+    if (match !== null) headings.push({ index, title: match[1]!.trim(), inFence: fenced });
   }
+  const observationsHeadingIndex = headings.findIndex((heading) => heading.title === "Observations");
+  if (observationsHeadingIndex === -1) return null;
+  const prototypeHeadingIndices: number[] = [];
+  for (let index = 0; index < observationsHeadingIndex; index += 1) {
+    if (headings[index]!.title === "Prototype Baseline") prototypeHeadingIndices.push(index);
+  }
+  if (prototypeHeadingIndices.length === 0) return null;
+  for (let index = 0; index < prototypeHeadingIndices.length - 1; index += 1) {
+    if (!headings[prototypeHeadingIndices[index]!]!.inFence) return null;
+  }
+  const prototypeIndex = prototypeHeadingIndices[prototypeHeadingIndices.length - 1]!;
+  const prototype = headings[prototypeIndex]!;
+  const prototypeNext = headings[prototypeIndex + 1] ?? null;
+  if (prototypeNext === null) return null;
   const isCanonicalBulletBlock = (startLine: number, endLine: number, firstBulletPrefix: string): boolean => {
     let firstContentSeen = false;
     for (let line = startLine; line < endLine; line += 1) {
@@ -1779,25 +1796,15 @@ function extractCanonicalObservationsSlice(content: string): string | null {
     }
     return firstContentSeen;
   };
-  for (let headingIndex = 0; headingIndex < headings.length; headingIndex += 1) {
-    const prototype = headings[headingIndex]!;
-    if (prototype.title !== "Prototype Baseline") continue;
-    const prototypeNext = headings[headingIndex + 1] ?? null;
-    const prototypeEnd = prototypeNext === null ? lines.length : prototypeNext.index;
-    if (!isCanonicalBulletBlock(prototype.index + 1, prototypeEnd, "- prototype_revision:")) continue;
-    if (prototypeNext === null) return null;
-    let observations = prototypeNext;
-    if (observations.title === "Visual Captures") {
-      const capturesNext = headings[headingIndex + 2] ?? null;
-      if (capturesNext === null || capturesNext.title !== "Observations") return null;
-      if (!isCanonicalBulletBlock(observations.index + 1, capturesNext.index, "- prototype:")) return null;
-      observations = capturesNext;
-    } else if (observations.title !== "Observations") {
-      return null;
-    }
-    return lines.slice(observations.index + 1).join("\n");
+  if (!isCanonicalBulletBlock(prototype.index + 1, prototypeNext.index, "- prototype_revision:")) return null;
+  if (prototypeNext.title === "Observations") {
+    return lines.slice(prototypeNext.index + 1).join("\n");
   }
-  return null;
+  if (prototypeNext.title !== "Visual Captures") return null;
+  const capturesNext = headings[prototypeIndex + 2] ?? null;
+  if (capturesNext === null || capturesNext.title !== "Observations") return null;
+  if (!isCanonicalBulletBlock(prototypeNext.index + 1, capturesNext.index, "- prototype:")) return null;
+  return lines.slice(capturesNext.index + 1).join("\n");
 }
 
 type PacketHeaderMetadata = {
