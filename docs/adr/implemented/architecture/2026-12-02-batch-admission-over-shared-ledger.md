@@ -68,3 +68,10 @@ Stretching the single-item protocol would have made either problem worse: an `ou
 - **Remote `issue batch` is not delivered.** Under `remote` the verb refuses by name; the tracked follow-up is the second consumer of batch admission.
 - **Retired public helpers.** The hand-written issue validation helpers no longer exist; an out-of-tree consumer validates through `parseIssuePayload` / `issuePayloadSchema`.
 - **Admission refusals name their recovery.** A FIFO refusal names the intent to settle, a collision names the `issueRef` and its owner, a content conflict names the recorded operation and the new-id route, and a batch item refusal names its index.
+
+## Addendum (2026-12-31)
+
+The remote migration half of this record is superseded and retained only as historical rationale; the local batch half remains current.
+
+- **Superseded (historical):** the **Remote: batch admission, dispatch and settlement over the shared per-item outbox ledger** portion of Decision (the `migrate-export`, `migrate-admit`, `migrate-dispatch` and `migrate-receipt` rows and all window/permit/outbox bullets), the outbox-specific alternatives, and the migration-cost/recovery/pipelining Consequences bullets. `remote_outbox` and the migration ceremony were removed by [Lightweight native GitHub and Linear remote collaboration](2026-12-27-lightweight-remote-collaboration.md) (which lists this record's remote-outbox portion in its `Supersedes:` header), and `issue batch` does not run under `remote`.
+- **Still live:** the local **`mstar issue batch`** single-transaction composition rule (one collaboration `BEGIN IMMEDIATE`, one revision advance and one receipt, all-or-none rollback, positional `$<index>` references to earlier `add` results, CAS-pinned manifest replay identity, and no `delete` operation), and **engine-owned issue payload schemas** (`packages/engine/src/domains/issue/issue-payload-schema.ts` with `parseIssuePayload` / `issuePayloadSchema`, shared by single-item and batch entries and published by `@mstar-harness/commands` rather than re-implemented).

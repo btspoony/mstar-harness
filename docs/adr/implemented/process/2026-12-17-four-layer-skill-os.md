@@ -2,7 +2,7 @@
 
 Status: implemented — the runtime contract is organized into four orthogonal layers and four execution identities with one permission matrix, one cross-session channel contract and one verification declaration.
 Date: 2026-12-17
-Supersedes: docs/adr/archived/architecture/2026-12-09-orche-communication-entry.md, docs/adr/archived/process/2026-12-16-async-shadow-worktree-verification-sidecar.md, docs/adr/archived/process/2026-12-06-frontend-verification-mode.md, docs/adr/archived/process/2026-12-16-in-flight-goal-checkpoints.md
+Supersedes: docs/adr/archived/architecture/2026-12-09-orche-communication-entry.md, docs/adr/archived/process/2026-12-16-async-shadow-worktree-verification-sidecar.md, docs/adr/archived/process/2026-12-06-frontend-verification-mode.md, docs/adr/archived/process/2026-12-16-in-flight-goal-checkpoints.md, docs/adr/archived/architecture/2026-11-30-entry-work-modes.md
 Scope: `skills/` runtime contract, entry contract and inventory, dispatch gates, orchestrator/middle-lead/delivery/leaf entries, cross-session channel references, verification declarations and PM/method references.
 
 ## Problem

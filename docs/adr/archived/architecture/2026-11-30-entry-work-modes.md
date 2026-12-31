@@ -1,6 +1,8 @@
 # ADR: Every entry declares one of two work modes, lead or direct
 
 Status: implemented — the ten commands, both skill entries and the host seat loaders follow the split, and the entry contract has a single owner (#893)
+Archived: 2026-12-31 — superseded by the four-layer skill OS and Layer 0 identity unification
+Superseded-by: 2026-12-17-four-layer-skill-os.md, 2026-12-24-layer0-identity-unification.md
 Date: 2026-11-30
 
 ## Problem

@@ -20,7 +20,7 @@ The failure taxonomy is a pure engine leaf exported through the engine entry poi
 
 Idempotent replay is per operation: issue and milestone writes replay under the same operation id with the same request hash, and `mstar issue batch` returns the recorded batch receipt with `replayed: true` when re-run with the same manifest and operation id; a changed request under a recorded id refuses instead of replaying. Other writes retain their own idempotency and refusal contracts, and stale revision tokens still refuse.
 
-For every live command, an `ok` or `refused` envelope carries executable top-level `next[]`, or a terminal rejection reason when no lawful argv step exists. Producer-owned navigation is preserved. A refused outcome without producer navigation derives `next[]` from its actual code and details through the shared recovery registry; when no recovery applies, the per-command classification publishes a terminal reason. A refusal caused by an already-held state names the continuation rather than another bind. Recovery commands are checked against the CLI grammar and executed against fixture stores; prose-only recovery is not sufficient evidence.
+For every live command, an `ok` or `refused` envelope carries executable top-level `next[]`, or a terminal rejection reason when no lawful argv step exists. Producer-owned navigation is preserved. A refused outcome without producer navigation derives `next[]` from its actual code and details through the shared recovery registry; when no recovery applies, the per-command classification publishes a terminal reason. A refusal caused by an already-held state names the continuation rather than another bind. Published recovery commands are checked against the live CLI grammar by `scripts/lint-refusal-recovery.ts` and `scripts/lint-gate-registry.ts`, and family tests assert envelope navigation shape; prose-only recovery is not sufficient evidence.
 
 ### Full-surface outcome classification
 
@@ -32,12 +32,12 @@ The execution families (`plan`, `workflow`, `session`, `iteration`, `sdd`, `pers
 
 ### Decision boundary
 
-The four self-navigation rules and the rejection of prose-derived recovery are recorded in [the navigation ADR](../../adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md). The refusal recovery registry, producing contexts, typed actions and generated matrix are specified in [refusal-recovery.md](refusal-recovery.md). Operational risk tiers, gate metadata and the gate-registry checker are specified in [command-risk-tiers.md](command-risk-tiers.md). The broader zero-ceremony direction is recorded in the [implemented zero-ceremony intent kernel ADR](../../adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md); this spec describes only the delivered contract.
+The four self-navigation rules and the rejection of prose-derived recovery are recorded in [the navigation ADR](../../adr/implemented/architecture/2026-12-01-engine-output-as-agent-navigation.md). The refusal recovery registry, producing contexts, typed actions and static coverage gates are specified in [refusal-recovery.md](refusal-recovery.md). Operational risk tiers, gate metadata and the gate-registry checker are specified in [command-risk-tiers.md](command-risk-tiers.md). The broader zero-ceremony direction is recorded in the [implemented zero-ceremony intent kernel ADR](../../adr/implemented/architecture/2026-12-06-zero-ceremony-intent-kernel.md); this spec describes only the delivered contract.
 
 ## Invariants
 
 - CLI and MCP preserve one envelope contract; neither introduces a second navigation field.
-- `next[]` is top-level only, derived from state-machine facts or the recovery registry, grammar-valid, and fixture-executable. Terminal reasons are reserved for outcomes with no state-derived local argv.
+- `next[]` is top-level only, derived from state-machine facts or the recovery registry, with recovery-registry argv validated against the live CLI grammar. Terminal reasons are reserved for outcomes with no state-derived local argv.
 - Omitted navigation and empty navigation have different meanings; producers never emit an empty array.
 - Unexpected no-code failures retain category, cause, commit state, retryability, and diagnostic identity.
 - Typed domain refusals keep their established mappings.
@@ -60,14 +60,14 @@ The four self-navigation rules and the rejection of prose-derived recovery are r
 | CLI/MCP projections | `packages/cli/src/command-adapter.ts`, `packages/cli/src/mcp/outcome.ts` |
 | Run/planboard/verify navigation producers | `packages/commands/src/families/run.ts`, `packages/commands/src/families/planboard.ts`, `packages/commands/src/families/verify.ts`, `packages/commands/src/families/navigation.ts` |
 | Full-surface outcome inventory and gate | `packages/commands/src/navigation-coverage.ts`, called from `packages/commands/src/definitions.ts` |
-| Refusal recovery registry and matrix | `packages/engine/src/kernel/refusal-recovery.ts`, `packages/commands/src/refusal-recovery.ts`, `scripts/generate-refusal-recovery-matrix.ts`, `scripts/lint-refusal-recovery.ts` |
+| Refusal recovery registry and static gates | `packages/engine/src/kernel/refusal-recovery.ts`, `packages/commands/src/refusal-recovery.ts`, `scripts/lint-refusal-recovery.ts` |
 | Operational risk gate registry | `packages/engine/src/kernel/gate-registry.ts`, `packages/commands/src/gate-registry.ts`, `scripts/lint-gate-registry.ts` |
-| Grammar and fixture execution evidence | `scripts/lint-refusal-quality.ts`, `packages/commands/src/navigation-coverage.test.ts`, `packages/cli/src/discovery-walkthrough.test.ts` |
+| Grammar and navigation envelope evidence | `scripts/lint-refusal-quality.ts`, `scripts/lint-gate-registry.ts`, `packages/commands/test/navigation-families.test.ts`, `packages/commands/test/navigation-family.test-support.ts`, `packages/commands/src/command-discovery.test.ts` |
 
 ## Change obligations
 
 - A changed status, envelope field, failure fact, or taxonomy export updates this page and every CLI/MCP producer or consumer in the same change.
 - A changed replay condition updates the identity and ownership invariants here and the fixture tests that distinguish holder replay from forbidden writes.
 - A changed navigation source or `next[]` shape updates this page, grammar validation, and executable recovery coverage in the same change.
-- A new command adds its explicit `OUTCOME_CLASSIFICATION` row and fixture-proven `ok`/`refused` outcomes; the catalogue gate rejects an unclassified live command.
+- A new command adds its explicit `OUTCOME_CLASSIFICATION` row and its explicit risk record in `gate-registry.ts`; the catalogue gates reject an unclassified live command.
 - Reintroducing a retired flag or `details.next` requires a new decision record and a clean migration, not a compatibility alias.
