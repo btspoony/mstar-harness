@@ -709,3 +709,101 @@ describe("mstar lint --type design-md default target", () => {
     expect(fs.existsSync(path.join(repo, "DESIGN.md"))).toBe(false);
   });
 });
+
+describe("mstar lint --type design-md single-source consumerMode", () => {
+  const primitiveGlobsOnly = `primitiveGlobs:\n  - "src/primitives/**/*.{ts,tsx}"\n`;
+  const withConsumerRoots = `${primitiveGlobsOnly}designSystem:\n  consumerRoots:\n    - "src/app"\n`;
+
+  test("reports skipped-no-consumer-roots and names designSystem.consumerRoots when consumerRoots is absent even with --diff-base", async () => {
+    const repo = makeTempRepo();
+    writeFile(repo, "DESIGN.md", validDesignMd(primitiveGlobsOnly));
+    writeFile(repo, "src/primitives/Button.tsx", "export const Button = () => <button />;\n");
+    writeFile(repo, "src/app/Page.tsx", "export const Page = () => <div />;\n");
+    commitAll(repo, "base");
+    writeFile(repo, "src/app/Page.tsx", 'export const Page = () => <div className="h-[13px]" />;\n');
+    commitAll(repo, "touch consumer file");
+
+    const stderr: string[] = [];
+    const res = await executeCommand("lint", { target: repo, type: "design-md", diffBase: "HEAD~1" }, makeContext(repo, stderr));
+    expect(res.status).toBe("ok");
+    expect(res.exitCode).toBe(0);
+    if (res.status !== "ok") return;
+    const singleSource = (res.data as Record<string, unknown>).singleSource as {
+      consumerMode: string;
+      checkedConsumerFiles: number;
+    };
+    expect(singleSource.consumerMode).toBe("skipped-no-consumer-roots");
+    expect(singleSource.checkedConsumerFiles).toBe(0);
+    expect(stderr.join("\n")).toContain("designSystem.consumerRoots");
+    expect(stderr.join("\n")).not.toContain("--diff-base");
+  });
+
+  test("reports skipped-no-consumer-roots without the --diff-base hint when consumerRoots is absent and --diff-base is not passed", async () => {
+    const repo = makeTempRepo();
+    writeFile(repo, "DESIGN.md", validDesignMd(primitiveGlobsOnly));
+    writeFile(repo, "src/primitives/Button.tsx", "export const Button = () => <button />;\n");
+    writeFile(repo, "src/app/Page.tsx", "export const Page = () => <div />;\n");
+    commitAll(repo, "primitive only repo");
+
+    const stderr: string[] = [];
+    const res = await executeCommand("lint", { target: repo, type: "design-md" }, makeContext(repo, stderr));
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    const singleSource = (res.data as Record<string, unknown>).singleSource as {
+      consumerMode: string;
+      checkedConsumerFiles: number;
+    };
+    expect(singleSource.consumerMode).toBe("skipped-no-consumer-roots");
+    expect(singleSource.checkedConsumerFiles).toBe(0);
+    expect(stderr.join("\n")).not.toContain("--diff-base");
+  });
+
+  test("keeps skipped-no-diff-base and the --diff-base hint when consumerRoots exists without --diff-base", async () => {
+    const repo = makeTempRepo();
+    writeFile(repo, "DESIGN.md", validDesignMd(withConsumerRoots));
+    writeFile(repo, "src/primitives/Button.tsx", "export const Button = () => <button />;\n");
+    writeFile(repo, "src/app/Page.tsx", 'export const Page = () => <div className="flex" />;\n');
+    commitAll(repo, "consumer roots without diff base");
+
+    const stderr: string[] = [];
+    const res = await executeCommand("lint", { target: repo, type: "design-md" }, makeContext(repo, stderr));
+    expect(res.status).toBe("ok");
+    if (res.status !== "ok") return;
+    const singleSource = (res.data as Record<string, unknown>).singleSource as {
+      consumerMode: string;
+      checkedConsumerFiles: number;
+    };
+    expect(singleSource.consumerMode).toBe("skipped-no-diff-base");
+    expect(singleSource.checkedConsumerFiles).toBe(0);
+    expect(stderr.some((line) => line.includes("design-md.single-source.consumer-ratchet") && line.includes("--diff-base"))).toBe(true);
+  });
+
+  test("reports diff-base and detects a consumer override when consumerRoots exists with --diff-base HEAD~1", async () => {
+    const repo = makeTempRepo();
+    writeFile(repo, "DESIGN.md", validDesignMd(withConsumerRoots));
+    writeFile(repo, "src/primitives/Button.tsx", "export const Button = () => <button />;\n");
+    writeFile(repo, "src/app/Page.tsx", 'export const Page = () => <div className="flex" />;\n');
+    commitAll(repo, "clean consumer baseline");
+    writeFile(repo, "src/app/Page.tsx", 'export const Page = () => <div className="h-[13px]" />;\n');
+    commitAll(repo, "consumer override");
+
+    const res = await executeCommand("lint", { target: repo, type: "design-md", diffBase: "HEAD~1" }, makeContext(repo));
+    expect(res.status).toBe("refused");
+    expect(res.exitCode).not.toBe(0);
+    if (res.status !== "refused") return;
+    const singleSource = res.details?.singleSource as {
+      consumerMode: string;
+      checkedConsumerFiles: number;
+      findings: Array<{ rule: string; file: string; key: string }>;
+    };
+    expect(singleSource.consumerMode).toBe("diff-base");
+    expect(singleSource.checkedConsumerFiles).toBe(1);
+    expect(singleSource.findings).toEqual([expect.objectContaining({
+      rule: "consumer-override",
+      file: "src/app/Page.tsx",
+      key: "h-[13px]",
+    })]);
+    const rows = (res.details?.results as { violations: { code: string }[] }[]) ?? [];
+    expect(rows.flatMap((r) => r.violations).some((v) => v.code === "design-md.single-source.consumer-override")).toBe(true);
+  });
+});

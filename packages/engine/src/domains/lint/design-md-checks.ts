@@ -1191,7 +1191,7 @@ export type SingleSourceResult = {
   ok: boolean;
   checkedPrimitiveFiles: number;
   checkedConsumerFiles: number;
-  consumerMode: "diff-base" | "skipped-no-diff-base";
+  consumerMode: "diff-base" | "skipped-no-diff-base" | "skipped-no-consumer-roots";
   findings: SingleSourceFinding[];
   allowlisted: SingleSourceFinding[];
   violations: ValidationResult[];
@@ -1326,6 +1326,7 @@ export function checkSingleSource(options: {
   primitiveGlobs: readonly string[];
   generatedStylesheet?: string;
   diffRanges?: ReadonlyMap<string, readonly [number, number][]>;
+  hasConsumerRoots?: boolean;
   allowlist?: readonly unknown[];
   todayIso?: string;
 }): SingleSourceResult {
@@ -1341,7 +1342,11 @@ export function checkSingleSource(options: {
   let checkedPrimitiveFiles = 0;
   let checkedConsumerFiles = 0;
   const consumerMode: SingleSourceResult["consumerMode"] =
-    options.diffRanges !== undefined ? "diff-base" : "skipped-no-diff-base";
+    options.hasConsumerRoots === false
+      ? "skipped-no-consumer-roots"
+      : options.diffRanges !== undefined
+        ? "diff-base"
+        : "skipped-no-diff-base";
 
   for (const { file, text } of options.files) {
     const norm = file.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -1392,7 +1397,7 @@ export function checkSingleSource(options: {
       continue;
     }
 
-    if (options.diffRanges === undefined) continue;
+    if (options.hasConsumerRoots === false || options.diffRanges === undefined) continue;
     const touched = options.diffRanges.get(norm);
     if (touched === undefined || touched.length === 0) continue;
     checkedConsumerFiles += 1;

@@ -920,9 +920,10 @@ describe("audit.drift contract", () => {
         sourcePath: string;
         targetSketch: string;
       }>;
-      totals: DriftData["totals"] & { decisionsScanned?: number };
+      totals: DriftData["totals"] & { decisionsScanned?: number; skippedDecisionBlocks?: number };
     };
     expect(included.totals.decisionsScanned).toBe(3);
+    expect(included.totals.skippedDecisionBlocks).toBe(0);
     expect(included.decisionOverrides).toHaveLength(2);
     const override = included.decisionOverrides?.find((item) => item.receiptId === "OD-002");
     expect(override).toMatchObject({

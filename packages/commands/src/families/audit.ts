@@ -178,16 +178,16 @@ function makeDriftDefinition(): CommandDefinition<DriftInput, unknown> {
         { key: "prFindings", flags: "--pr-findings <file>", required: false, help: "Optional operator-supplied PR findings JSON file: {findings:[{rootCauseKey, pr, source?, location?, observedBehavior?}]} or a bare array." },
         { key: "harness", flags: "--harness <path>", required: false, help: "Absolute harness root holding evidence/ and collaboration.db; defaults to the resolved control root or invocation workspace." },
         { key: "includeCuratedKnowledge", flags: "--include-curated-knowledge", required: false, help: "Also scan resolved {KNOWLEDGE_DIR} for Markdown docs with frontmatter promote_candidate: true and emit curatedCandidates[]." },
-        { key: "includeDecisions", flags: "--include-decisions", required: false, help: "Also scan {HARNESS_DIR}/{notes,evidence} for active owner-decisions.md overrides, revisions, and sanitized notes and emit decisionOverrides[]." },
+        { key: "includeDecisions", flags: "--include-decisions", required: false, help: "Also scan {HARNESS_DIR}/{notes,evidence} for active owner-decisions.md overrides, revisions, and sanitized notes and emit decisionOverrides[]; totals.decisionsScanned counts only active (non-superseded, newest per bundleId + decisionKey) decision receipts." },
       ],
     },
     input, output: commandEnvelopeSchema, effects: ["read"],
-    description: "Read-only drift miner: clusters Steering Memos, issue-store occurrences, and an optional PR findings file by root-cause key; reports only clusters with at least 2 occurrences across 2 distinct sources with a constraint-ladder carrier (remove, test, lint, runtime, prose, skill) and target-path sketch, lists skipped clusters with reasons, and optionally scans {KNOWLEDGE_DIR} for promote_candidate: true entries or {HARNESS_DIR}/{notes,evidence} for active owner-decisions.md overrides.",
+    description: "Read-only drift miner: clusters Steering Memos, issue-store occurrences, and an optional PR findings file by root-cause key; reports only clusters with at least 2 occurrences across 2 distinct sources with a constraint-ladder carrier (remove, test, lint, runtime, prose, skill) and target-path sketch, lists skipped clusters with reasons, and optionally scans {KNOWLEDGE_DIR} for promote_candidate: true entries or {HARNESS_DIR}/{notes,evidence} for active owner-decisions.md overrides (totals.decisionsScanned counts only active non-superseded decision receipts, newest per bundleId + decisionKey).",
     requirements: (["cli", "mcp"] as const).flatMap((route) => [
       { name: "prFindings", ownership: "caller" as const, route, required: false, constraint: "path to an operator-supplied PR findings JSON file; no network or child process is used to fetch findings" },
       { name: "harness", ownership: "caller" as const, route, required: false, constraint: "absolute harness root to mine; defaults to the resolved control root or invocation workspace" },
       { name: "includeCuratedKnowledge", ownership: "caller" as const, route, required: false, constraint: "optional boolean flag to include curatedCandidates[] from resolved {KNOWLEDGE_DIR}" },
-      { name: "includeDecisions", ownership: "caller" as const, route, required: false, constraint: "optional boolean flag to include decisionOverrides[] and totals.decisionsScanned from owner-decisions.md" },
+      { name: "includeDecisions", ownership: "caller" as const, route, required: false, constraint: "optional boolean flag to include decisionOverrides[] and totals.decisionsScanned from owner-decisions.md; decisionsScanned counts only active (non-superseded, newest per bundleId + decisionKey) receipts" },
     ]),
     async execute(raw, context) {
       const parsed = input.safeParse(raw);
@@ -218,14 +218,14 @@ function makeHealthDefinition(): CommandDefinition<HealthInput, unknown> {
       arguments: [],
       options: [
         { key: "projectDir", flags: "--project-dir <abs>", required: false, help: "Absolute project root holding {DECISIONS_DIR}/{principles.md,goals.md,autonomy.md} and .agents/skills/project-decision/SKILL.md; defaults to the invocation workspace." },
-        { key: "harness", flags: "--harness <abs>", required: false, help: "Absolute harness root holding notes/, evidence/, and planboard.md; defaults to the resolved control root or <project-dir>/.mstar when present." },
+        { key: "harness", flags: "--harness <abs>", required: false, help: "Absolute harness root holding notes/, evidence/, and planboard.md; defaults to the resolved control root or <project-dir>/.mstar when present. decisionOverrideSummary.decisionsScanned counts only active (non-superseded, newest per bundleId + decisionKey) decision receipts." },
       ],
     },
     input, output: commandEnvelopeSchema, effects: ["read"],
-    description: "Read-only decision corpus health miner: checks {DECISIONS_DIR}/{principles.md,goals.md,autonomy.md} and active precedents/*.md for sync_commit drift, line budget, Autonomy Tiers, and subsystem goals, advises when the fixed .agents/skills/project-decision/SKILL.md router is missing, summarizes active owner-decisions.md overrides and planboard.md counts, and emits zero-write mstar planboard add suggestions.",
+    description: "Read-only decision corpus health miner: checks {DECISIONS_DIR}/{principles.md,goals.md,autonomy.md} and active precedents/*.md for sync_commit drift, line budget, Autonomy Tiers, and subsystem goals, advises when the fixed .agents/skills/project-decision/SKILL.md router is missing, summarizes active owner-decisions.md overrides (decisionsScanned counts only active non-superseded decision receipts, newest per bundleId + decisionKey) and planboard.md counts, and emits zero-write mstar planboard add suggestions.",
     requirements: (["cli", "mcp"] as const).flatMap((route) => [
       { name: "projectDir", ownership: "caller" as const, route, required: false, constraint: "absolute project root containing {DECISIONS_DIR}/{principles.md,goals.md,autonomy.md}; defaults to the invocation workspace on the CLI" },
-      { name: "harness", ownership: "caller" as const, route, required: false, constraint: "optional absolute harness root containing notes/, evidence/, and planboard.md" },
+      { name: "harness", ownership: "caller" as const, route, required: false, constraint: "optional absolute harness root containing notes/, evidence/, and planboard.md; decisionOverrideSummary.decisionsScanned counts only active (non-superseded, newest per bundleId + decisionKey) decision receipts" },
     ]),
     async execute(raw, context) {
       const parsed = input.safeParse(raw);

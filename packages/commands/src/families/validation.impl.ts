@@ -2193,11 +2193,15 @@ export async function executeValidation(id: string, input: Input, context: Invoc
               primitiveGlobs,
               generatedStylesheet: dsGenerated,
               diffRanges,
+              hasConsumerRoots: dsConsumerRoots.length > 0,
               allowlist: allowlistEntries,
             });
             violations.push(...singleSource.violations);
             if (dsConsumerRoots.length > 0 && singleSource.consumerMode === "skipped-no-diff-base") {
               context.effects.writeStderr?.("design-md.single-source.consumer-ratchet: skipped (pass --diff-base <ref> to check consumer overrides incrementally)");
+            }
+            if (dsConsumerRoots.length === 0 && input.diffBase !== undefined && input.diffBase.trim() !== "") {
+              context.effects.writeStderr?.("design-md.single-source.consumer-ratchet: skipped (DESIGN.md declares no designSystem.consumerRoots; add designSystem.consumerRoots to enable the consumer single-source ratchet)");
             }
           }
 

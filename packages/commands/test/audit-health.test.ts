@@ -264,6 +264,68 @@ describe("audit.health contract", () => {
     }
   });
 
+  test("counts only active decision receipts and labels the override candidate reason with active decision(s)", async () => {
+    const { root, sha } = tempRepo();
+    writeDecision(root, "principles.md", [
+      "---",
+      'kind: "principles"',
+      `sync_commit: "${sha}"`,
+      "covered_paths:",
+      "  - README.md",
+      "---",
+      "",
+      "# Principles",
+      "",
+    ].join("\n"));
+    const harness = path.join(root, ".mstar");
+    const bundleDir = path.join(harness, "notes", "2026-12-30", "bundle-a");
+    mkdirSync(bundleDir, { recursive: true });
+    writeFileSync(path.join(bundleDir, "owner-decisions.md"), [
+      "# Owner Decisions",
+      "",
+      "```yaml",
+      'decision_id: "dec-old"',
+      'receipt_id: "OD-001"',
+      'bundle_id: "bundle-a"',
+      'decision_key: "approve"',
+      'target_revision: "r1"',
+      'action: "revise"',
+      'note: "Old note"',
+      'decided_at: "2026-12-30T01:00:00.000Z"',
+      "```",
+      "",
+      "```yaml",
+      'decision_id: "dec-new"',
+      'receipt_id: "OD-002"',
+      'bundle_id: "bundle-a"',
+      'decision_key: "approve"',
+      'target_revision: "r1"',
+      'action: "revise"',
+      'note: "Updated guardrail"',
+      'supersedes: "dec-old"',
+      'decided_at: "2026-12-30T02:00:00.000Z"',
+      "```",
+      "",
+      "```yaml",
+      'decision_id: "dec-extra"',
+      'receipt_id: "OD-003"',
+      'bundle_id: "bundle-a"',
+      'decision_key: "rollout"',
+      'target_revision: "r1"',
+      'action: "revise"',
+      'note: "Stage the rollout"',
+      'decided_at: "2026-12-30T03:00:00.000Z"',
+      "```",
+      "",
+    ].join("\n"));
+
+    const data = okData(await executeCommand("audit.health", { projectDir: root, harness }, ctx(root)));
+    expect(data.decisionOverrideSummary).toEqual({ scanned: true, decisionsScanned: 2, overrideCount: 2, skippedDecisionBlocks: 0 });
+    const candidate = data.planboardCandidates.find((item) => item.title.includes("Owner decision overrides"));
+    expect(candidate).toBeDefined();
+    expect(candidate?.reason).toContain("active decision(s)");
+  });
+
   test("refuses symlinked decisions paths with audit.health.symlink-refused", async () => {
     const { root } = tempRepo();
     const outside = mkdtempSync(path.join(nodeOs.tmpdir(), "audit-health-outside-"));
