@@ -316,7 +316,7 @@ describe("view evidence scorecard projection", () => {
 
     const claims = field(asRecord(projected.input, "scorecard.input"), "claims");
     expect(Array.isArray(claims)).toBe(true);
-    expect((claims as unknown[]).length).toBe(4);
+    expect((claims as unknown[]).length).toBe(claimsFixture().length);
     expect(field((claims as unknown[])[0], "pointer")).toBe("evidence/scorecard-readback.md#health-confidence");
   });
 
