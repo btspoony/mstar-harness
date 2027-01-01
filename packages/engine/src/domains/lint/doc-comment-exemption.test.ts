@@ -54,4 +54,22 @@ describe("declaration doc-comment exemption edge cases", () => {
     const inner = "//! Inner doc stays exempt.\nconst VALUE: u8 = 1;\n";
     expect(findUnclassifiedComments(inner, "c", "src/lib.rs")).toEqual([]);
   });
+
+  test("keeps the Rust scope mask aligned after astral emoji comments", () => {
+    const emoji = "// see docs/commands.md 😀😀😀\nfn f() {\n  /** Local doc. */\n  const VALUE: u8 = 1;\n  let x = VALUE;\n}\n";
+    expect(findUnclassifiedComments(emoji, "c", "src/lib.rs").map((finding) => finding.text)).toEqual(["/** Local doc. */"]);
+  });
+
+  test("ignores block comments inside decorators when balancing brackets", () => {
+    const single = "/** Docs. */\n@Component(/* see docs/commands.md - don't change this */ {})\nexport class C {}\n";
+    expect(findUnclassifiedComments(single, "c", "src/C.ts")).toEqual([]);
+
+    const multiline = "/** Docs. */\n@Component(/* see docs/commands.md - don't\n change this */ {})\nexport class C {}\n";
+    expect(findUnclassifiedComments(multiline, "c", "src/C.ts")).toEqual([]);
+  });
+
+  test("recognizes non-ASCII Rust function names in the scope walk", () => {
+    const unicodeFn = "fn 演算() {\n  /** Local note. */\n  const VALUE: u8 = 1;\n  VALUE\n}\n";
+    expect(findUnclassifiedComments(unicodeFn, "c", "src/lib.rs")).toHaveLength(1);
+  });
 });

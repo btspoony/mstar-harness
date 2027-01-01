@@ -751,10 +751,15 @@ function decoratorEndLine(lines: readonly string[], startLine: number): number {
   let depth = 0;
   let quote: string | null = null;
   let escaped = false;
+  let blockComment = false;
   for (let index = startLine; index < lines.length; index++) {
     const text = lines[index]!;
     for (let column = 0; column < text.length; column++) {
       const ch = text[column]!;
+      if (blockComment) {
+        if (ch === "*" && text[column + 1] === "/") { blockComment = false; column += 1; }
+        continue;
+      }
       if (quote !== null) {
         if (escaped) { escaped = false; continue; }
         if (ch === "\\") { escaped = true; continue; }
@@ -762,12 +767,13 @@ function decoratorEndLine(lines: readonly string[], startLine: number): number {
         continue;
       }
       if (ch === "/" && text[column + 1] === "/") break;
+      if (ch === "/" && text[column + 1] === "*") { blockComment = true; column += 1; continue; }
       if (ch === "\"" || ch === "'" || ch === "`") { quote = ch; continue; }
       if (ch === "(" || ch === "[" || ch === "{") depth += 1;
       else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
     }
     if (quote !== null && quote !== "`") { quote = null; escaped = false; }
-    if (depth === 0 && quote === null) return index;
+    if (!blockComment && depth === 0 && quote === null) return index;
   }
   return lines.length - 1;
 }
@@ -809,7 +815,7 @@ type DocBlockStructure = Readonly<{
 }>;
 
 function rustCodeMask(fileText: string): string {
-  const chars = [...fileText];
+  const chars = fileText.split("");
   const length = chars.length;
   const blank = (from: number, to: number): void => {
     for (let index = from; index < to && index < length; index++) {
@@ -922,7 +928,7 @@ function docBlockStructure(fileText: string, scan: Uint8Array, lineCount: number
       const prefix = code.slice(statementStart, index);
       stack.push({
         exportedType: EXPORTED_TYPE_SCOPE_RE.test(prefix),
-        functionBody: rust && /\bfn\s+[A-Za-z_]\w*/.test(prefix),
+        functionBody: rust && /\bfn\s+[^\s(]/.test(prefix),
       });
       statementStart = index + 1;
     } else if (ch === "}") {
