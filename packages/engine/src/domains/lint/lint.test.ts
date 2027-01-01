@@ -1,7 +1,7 @@
 // see skills/mstar-iteration/references/pr-stack.md
 // see docs/adr/implemented/process/2026-11-27-iteration-layer-publication-lint.md
 import { describe, expect, test } from "bun:test";
-import { findCommentPointers, findUnclassifiedComments, lintIterationCompass } from "./lint.js";
+import { findCommentPointers, findUnclassifiedComments, lintIterationCompass, type CommentPointer } from "./lint.js";
 
 describe("findCommentPointers", () => {
   test("returns path targets with comment spans and ignores non-comment/unresolvable forms", () => {
@@ -201,5 +201,39 @@ describe("lintIterationCompass structure, formatting, and windows", () => {
     const earlier = lintIterationCompass(noSection, { untilPlanId: "p2-board" });
     expect(earlier.violations[0]?.message).toContain('"p1-store"');
     expect(earlier.violations[0]?.message).not.toContain('"p2-board"');
+  });
+});
+
+describe("declaration doc-comment exemption parity", () => {
+  const findPointers = findCommentPointers as unknown as (
+    fileText: string,
+    dialect: "c" | "hash",
+    filePath?: string,
+  ) => CommentPointer[];
+
+  test("exempts Rust and TypeScript declaration docs from both comment finders", () => {
+    const rust = "/** See docs/commands.md for the contract. */\n#[derive(Debug)]\npub struct Demo;\n";
+    expect(findUnclassifiedComments(rust, "c", "src/lib.rs")).toEqual([]);
+    expect(findPointers(rust, "c", "src/lib.rs")).toEqual([]);
+
+    const ts = "/** See docs/commands.md for the contract. */\nexport interface Demo {\n  /** See docs/commands.md for the member contract. */\n  value: string;\n}\n";
+    expect(findUnclassifiedComments(ts, "c", "src/demo.ts")).toEqual([]);
+    expect(findPointers(ts, "c", "src/demo.ts")).toEqual([]);
+  });
+
+  test("keeps non-exempt local doc blocks reportable by both finders", () => {
+    const rustLocal = "pub fn demo() -> u8 {\n  /** See docs/commands.md for the local note. */\n  const VALUE: u8 = 1;\n  VALUE\n}\n";
+    expect(findPointers(rustLocal, "c", "src/lib.rs").map((pointer) => pointer.target)).toEqual(["docs/commands.md"]);
+
+    const tsLocal = "export function demo(): number {\n  /** See docs/commands.md for the local note. */\n  return 1;\n}\n";
+    expect(findPointers(tsLocal, "c", "src/demo.ts").map((pointer) => pointer.target)).toEqual(["docs/commands.md"]);
+
+    const rustLocalPlain = "pub fn demo() -> u8 {\n  /** Local function note. */\n  const VALUE: u8 = 1;\n  VALUE\n}\n";
+    expect(findUnclassifiedComments(rustLocalPlain, "c", "src/lib.rs")).toHaveLength(1);
+    expect(findPointers(rustLocalPlain, "c", "src/lib.rs")).toEqual([]);
+
+    const tsLocalPlain = "export function demo(): number {\n  /** Local function note. */\n  return 1;\n}\n";
+    expect(findUnclassifiedComments(tsLocalPlain, "c", "src/demo.ts")).toHaveLength(1);
+    expect(findPointers(tsLocalPlain, "c", "src/demo.ts")).toEqual([]);
   });
 });

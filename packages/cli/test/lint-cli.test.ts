@@ -20,6 +20,11 @@ function commitBase(dir: string, files: Record<string, string>): void {
   git([...identity, "commit", "-q", "-m", "base"]);
 }
 
+function commitOriginBase(dir: string, files: Record<string, string>): void {
+  commitBase(dir, files);
+  execFileSync("git", ["update-ref", "refs/remotes/origin/main", "HEAD"], { cwd: dir, stdio: "ignore" });
+}
+
 const codesOf = (result: ReturnType<typeof runCli>, suffix: string): string[] =>
   lintResults(result).find(({ file }) => file.endsWith(suffix))?.violations.map(({ code }) => code) ?? [];
 
@@ -370,6 +375,92 @@ describe("mstar lint --type provenance", () => {
       const noTarget = runCli(["lint", "--type", "provenance", "--profile", "mstar"]);
       expect(noTarget.exitCode).toBe(2);
       expect(cliEnvelope(noTarget, "usage", "usage").message).toContain("needs a target");
+    });
+  }, { timeout: 30_000 });
+});
+
+describe("mstar lint - declaration doc-comment exemptions", () => {
+  test("exempts Rust ///, //!, /*! ... */, and attribute-followed /** ... */ while blocking function-body docs", () => {
+    withTempDir("mstar-doc-exempt-rust-", (dir) => {
+      mkdirSync(join(dir, "src"), { recursive: true });
+      commitOriginBase(dir, {
+        "src/lib.rs": "/// Old doc.\npub fn greet() -> u8 { 1 }\n",
+        "src/docs.rs": "pub struct Demo;\n",
+        "src/local.rs": "pub fn local() -> u8 {\n  const VALUE: u8 = 1;\n  VALUE\n}\n",
+      });
+      writeFileSync(join(dir, "src/lib.rs"), "/// Returns a one for the greeting.\npub fn greet() -> u8 { 1 }\n");
+      writeFileSync(
+        join(dir, "src/docs.rs"),
+        "//! Module-level inner line doc.\n/*! Module-level inner block doc. */\n/** Documented demo struct. */\n#[derive(Debug)]\npub struct Demo;\n",
+      );
+      writeFileSync(join(dir, "src/local.rs"), "pub fn local() -> u8 {\n  /** Local function doc. */\n  const VALUE: u8 = 1;\n  VALUE\n}\n");
+
+      const lib = runCli(["lint", join(dir, "src/lib.rs"), "--diff-base", "origin/main"], { cwd: dir });
+      expect(lib.exitCode).toBe(0);
+      expect(lintViolationCodes(lib)).toEqual([]);
+
+      const docs = runCli(["lint", join(dir, "src/docs.rs"), "--diff-base", "origin/main"], { cwd: dir });
+      expect(docs.exitCode).toBe(0);
+      expect(lintViolationCodes(docs)).toEqual([]);
+
+      const local = runCli(["lint", join(dir, "src/local.rs"), "--diff-base", "origin/main"], { cwd: dir });
+      expect(local.exitCode).toBe(1);
+      expect(lintViolationCodes(local)).toEqual(["lint.comment.unclassified"]);
+    });
+  }, { timeout: 30_000 });
+
+  test("exempts TypeScript decorated exports and exported type members while blocking local and /// comments", () => {
+    withTempDir("mstar-doc-exempt-ts-", (dir) => {
+      commitOriginBase(dir, {
+        "decorated.ts": "export const widget = 1;\n",
+        "members.ts": "export interface DemoShape {\n  value: string;\n}\nexport type DemoAlias = {\n  flag: boolean;\n};\nexport class DemoClass {\n  method(): void {}\n}\n",
+        "local.ts": "const b = 2;\n",
+        "local-body.ts": "export function build(): number {\n  return 1;\n}\n",
+        "triple-slash.ts": "const a = 1;\n",
+      });
+      writeFileSync(join(dir, "decorated.ts"), "/** Exported widget doc. */\n@sealed()\nexport const widget = 1;\n");
+      writeFileSync(
+        join(dir, "members.ts"),
+        "export interface DemoShape {\n  /** Member doc. */\n  value: string;\n}\nexport type DemoAlias = {\n  /** Alias member doc. */\n  flag: boolean;\n};\nexport class DemoClass {\n  /** Method doc. */\n  method(): void {}\n}\n",
+      );
+      writeFileSync(join(dir, "local.ts"), "/** Local doc. */\nconst b = 2;\n");
+      writeFileSync(join(dir, "local-body.ts"), "export function build(): number {\n  /** Local function body doc. */\n  return 1;\n}\n");
+      writeFileSync(join(dir, "triple-slash.ts"), "/// Triple slash is not a TypeScript doc block.\nconst a = 1;\n");
+
+      for (const name of ["decorated.ts", "members.ts"]) {
+        const res = runCli(["lint", join(dir, name), "--diff-base", "origin/main"], { cwd: dir });
+        expect(res.exitCode, name).toBe(0);
+        expect(lintViolationCodes(res), name).toEqual([]);
+      }
+      for (const name of ["local.ts", "local-body.ts", "triple-slash.ts"]) {
+        const res = runCli(["lint", join(dir, name), "--diff-base", "origin/main"], { cwd: dir });
+        expect(res.exitCode, name).toBe(1);
+        expect(lintViolationCodes(res), name).toEqual(["lint.comment.unclassified"]);
+      }
+    });
+  }, { timeout: 30_000 });
+
+  test("exempts Java, Kotlin, and Swift annotated public declarations and Swift /// while blocking local docs", () => {
+    withTempDir("mstar-doc-exempt-jvm-swift-", (dir) => {
+      commitOriginBase(dir, {
+        "Widget.java": "public class Widget {}\n",
+        "Widget.kt": "open class Widget\n",
+        "Widget.swift": "public struct Widget {}\n",
+        "Local.java": "public class Local {\n  public void run() {\n    int x = 1;\n  }\n}\n",
+      });
+      writeFileSync(join(dir, "Widget.java"), "/** Public widget doc. */\n@Deprecated\npublic class Widget {}\n");
+      writeFileSync(join(dir, "Widget.kt"), "/** Open widget doc. */\n@Deprecated\nopen class Widget\n");
+      writeFileSync(join(dir, "Widget.swift"), "/** Public widget doc. */\n@available(macOS 12, *)\npublic struct Widget {}\n\n/// Swift triple-slash doc.\npublic func widget() {}\n");
+      writeFileSync(join(dir, "Local.java"), "public class Local {\n  public void run() {\n    /** Local function body doc. */\n    int x = 1;\n  }\n}\n");
+
+      for (const name of ["Widget.java", "Widget.kt", "Widget.swift"]) {
+        const res = runCli(["lint", join(dir, name), "--diff-base", "origin/main"], { cwd: dir });
+        expect(res.exitCode, name).toBe(0);
+        expect(lintViolationCodes(res), name).toEqual([]);
+      }
+      const local = runCli(["lint", join(dir, "Local.java"), "--diff-base", "origin/main"], { cwd: dir });
+      expect(local.exitCode).toBe(1);
+      expect(lintViolationCodes(local)).toEqual(["lint.comment.unclassified"]);
     });
   }, { timeout: 30_000 });
 });
