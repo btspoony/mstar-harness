@@ -79,6 +79,371 @@ export function renderEvidenceBarHtml(evidence: ViewEvidenceSummary, locale: Loc
   </div></div>`;
 }
 
+const SCORECARD_DIMENSION_ORDER = [
+  "goal_attainment",
+  "requirement_fidelity",
+  "prototype_fidelity",
+  "behavior_coverage",
+  "scope_discipline",
+] as const;
+
+function scorecardFill(template: string, values: Record<string, string | number>): string {
+  return template.replace(/\{(\w+)\}/g, (placeholder, key: string) =>
+    Object.hasOwn(values, key) ? String(values[key]) : placeholder,
+  );
+}
+
+function scorecardStatusHtml(value: string, tone: string): string {
+  return `<span class="status tone-${tone}"><span class="sdot" aria-hidden="true"></span><span class="label mono">${esc(value)}</span></span>`;
+}
+
+function scorecardVerdictTone(verdict: string): string {
+  if (verdict === "on-track") return "success";
+  if (verdict === "impl-drift" || verdict === "goal-or-assumption-break") return "danger";
+  if (verdict === "evidence-missing" || verdict === "prototype-drift") return "warning";
+  return "neutral";
+}
+
+function scorecardHealthTone(healthPct: number): string {
+  if (healthPct >= 80) return "success";
+  if (healthPct > 0) return "warning";
+  return "danger";
+}
+
+function scorecardConfidenceTone(tier: string): string {
+  if (tier === "high") return "success";
+  if (tier === "medium" || tier === "low") return "warning";
+  return "neutral";
+}
+
+function scorecardClaimTone(value: string): string {
+  if (value === "match") return "success";
+  if (value === "mismatch") return "danger";
+  if (value === "missing") return "warning";
+  return "neutral";
+}
+
+function scorecardSeverityTone(value: string): string {
+  if (value === "blocker") return "danger";
+  if (value === "major") return "warning";
+  return "neutral";
+}
+
+function scorecardEvidenceTierTone(value: string): string {
+  if (value === "observed-runtime" || value === "visual-paired") return "success";
+  if (value === "durable-readback") return "purple";
+  if (value === "static-only" || value === "missing") return "warning";
+  return "neutral";
+}
+
+function scorecardMetaHtml(parts: ReadonlyArray<string | null | undefined>): string {
+  return parts
+    .filter((part): part is string => Boolean(part))
+    .map((part) => `<span class="mono">${esc(part)}</span>`)
+    .join("");
+}
+
+function scorecardDeltaHtml(value: number, suffix: string): string {
+  const tone = value > 0 ? "is-positive" : value < 0 ? "is-negative" : "is-zero";
+  const signed = value > 0 ? `+${value}` : String(value);
+  return `<span class="scorecard-delta ${tone}">${esc(signed)}</span>${suffix ? ` ${esc(suffix)}` : ""}`;
+}
+
+function scorecardFactsHtml(
+  entries: ReadonlyArray<readonly [string, string | number | boolean]>,
+): string {
+  return `<dl class="scorecard-facts">${entries
+    .map(
+      ([label, value]) =>
+        `<div class="scorecard-fact"><dt class="mono">${esc(label)}</dt><dd class="num">${esc(String(value))}</dd></div>`,
+    )
+    .join("")}</dl>`;
+}
+
+function scorecardHeaderHtml(
+  dict: Record<string, string>,
+  verdict: string,
+  metaHtml: string,
+): string {
+  return `<header class="ev-card-head scorecard-head">
+    <div class="scorecard-title">${verdict ? scorecardStatusHtml(verdict, scorecardVerdictTone(verdict)) : ""}<h2 class="scorecard-title-text">${esc(dict.scorecardTitle)}</h2></div>
+    <div class="scorecard-head-meta">${metaHtml}</div>
+  </header>`;
+}
+
+function scorecardCapText(dict: Record<string, string>, code: string, ceiling: number): string {
+  const dot = " \u00b7 ";
+  return `${dict.scorecardCapPrefix} ${code}${dot}${dict.scorecardCapAxis}${dot}${dict.scorecardCapCeiling} ${ceiling}`;
+}
+
+export function renderEvidenceScorecardHtml(evidence: ViewEvidenceSummary, locale: Locale): string {
+  const dict = dictionaries[locale];
+  const scorecard = evidence.scorecard ?? null;
+  if (!scorecard) {
+    const attempt = evidence.latestAttempt;
+    const verdict = attempt?.verdict || evidence.verdict || "";
+    const metaHtml = scorecardMetaHtml([attempt?.attempt_id, attempt?.cp, attempt?.cp_sha]);
+    return `<section class="ev-card scorecard-card" data-scorecard-state="absent" aria-label="${esc(dict.scorecardAria)}">
+      ${scorecardHeaderHtml(dict, verdict, metaHtml)}
+      <div class="scorecard-absence" role="note">
+        <h3 class="scorecard-absence-title">${esc(dict.scorecardAbsenceTitle)}</h3>
+        <p class="scorecard-absence-body">${esc(dict.scorecardAbsenceBody)}</p>
+        <p class="scorecard-absence-hint">${esc(dict.scorecardAbsenceHint)}</p>
+        <code class="scorecard-command">${esc(dict.scorecardAbsenceCommand)}</code>
+      </div>
+    </section>`;
+  }
+
+  const dimensions = scorecard.dimensions;
+  const confidence = scorecard.confidence;
+  const coverage = scorecard.coverage;
+  const diagnostics = scorecard.diagnostics;
+  const delta = scorecard.delta;
+  const healthTone = scorecardHealthTone(scorecard.health_pct);
+  const confidenceTone = scorecardConfidenceTone(confidence.tier);
+  const metaHtml = scorecardMetaHtml([
+    scorecard.attempt_id || evidence.latestAttempt?.attempt_id,
+    scorecard.cp || evidence.latestAttempt?.cp,
+    scorecard.cp_sha || evidence.latestAttempt?.cp_sha,
+  ]);
+
+  const healthCeilingHtml =
+    diagnostics.sufficiency_ceiling < 100
+      ? `<span class="scorecard-metric-detail">${esc(scorecardFill(dict.scorecardHealthCeiling, { value: diagnostics.sufficiency_ceiling }))}</span>`
+      : "";
+  const healthDeltaHtml = delta
+    ? scorecardDeltaHtml(delta.health_delta, dict.scorecardPriorScoredCp)
+    : `<span class="scorecard-muted">${esc(dict.scorecardNoDelta)}</span>`;
+  const confidenceDeltaHtml = delta
+    ? scorecardDeltaHtml(delta.confidence_delta, "")
+    : `<span class="scorecard-muted">${esc(dict.scorecardNoDelta)}</span>`;
+
+  const limitingKey = scorecard.limiting_dimension;
+  const limitingDim = limitingKey ? dimensions[limitingKey] : undefined;
+  const limitingScore =
+    limitingDim && limitingDim.status === "scored" && typeof limitingDim.score === "number"
+      ? limitingDim.score
+      : null;
+  const limitingValueHtml = limitingKey
+    ? `<code class="scorecard-metric-code">${esc(limitingKey)}</code>`
+    : `<span>${esc(dict.scorecardNone)}</span>`;
+  const limitingDetail =
+    limitingScore === null
+      ? dict.scorecardNoScoredDim
+      : scorecardFill(dict.scorecardLowestScored, { value: limitingScore });
+
+  const summaryHtml = `<section class="scorecard-summary" aria-label="${esc(dict.scorecardTitle)}">
+    <div class="scorecard-metric is-${healthTone}">
+      <span class="scorecard-metric-label">${esc(dict.scorecardHealth)}</span>
+      <span class="scorecard-metric-value"><span class="scorecard-metric-num">${scorecard.health_pct}</span><span class="scorecard-unit">/ 100</span></span>
+      <span class="scorecard-metric-detail">${healthDeltaHtml}</span>
+      ${healthCeilingHtml}
+    </div>
+    <div class="scorecard-metric${confidenceTone === "neutral" ? "" : ` is-${confidenceTone}`}">
+      <span class="scorecard-metric-label">${esc(dict.scorecardConfidence)}</span>
+      <span class="scorecard-metric-value"><span class="scorecard-metric-num">${confidence.pct}</span><span class="scorecard-unit">/ 100</span></span>
+      <span class="scorecard-metric-detail">${scorecardStatusHtml(confidence.tier, confidenceTone)} ${confidenceDeltaHtml}</span>
+    </div>
+    <div class="scorecard-metric">
+      <span class="scorecard-metric-label">${esc(dict.scorecardLimiting)}</span>
+      <span class="scorecard-metric-value scorecard-metric-text">${limitingValueHtml}</span>
+      <span class="scorecard-metric-detail">${esc(limitingDetail)}</span>
+    </div>
+    <div class="scorecard-metric">
+      <span class="scorecard-metric-label">${esc(dict.scorecardCoverage)}</span>
+      <span class="scorecard-metric-value"><span class="scorecard-metric-num">${coverage.pct}%</span></span>
+      <span class="scorecard-metric-detail">${esc(scorecardFill(dict.scorecardOwedReachedCompared, { owed: coverage.owed, reached: coverage.reached, compared: coverage.compared }))}</span>
+    </div>
+  </section>`;
+
+  const overrideNeeded = scorecard.verdict !== "on-track" || diagnostics.blocker_mismatch_count > 0;
+  const overrideHtml = overrideNeeded
+    ? `<div class="scorecard-alert" role="note">
+        <h3 class="scorecard-alert-title">${scorecardStatusHtml(dict.scorecardOverrideBlocker, "warning")} ${esc(dict.scorecardOverrideTitle)}</h3>
+        <p class="scorecard-alert-body">${esc(dict.scorecardOverrideBody)}</p>
+      </div>`
+    : "";
+
+  // Non-scored dimensions render no fill so abstained (dash) and na never read as zero.
+  const dimensionRowsHtml = SCORECARD_DIMENSION_ORDER.flatMap((key) => {
+    const entry = dimensions[key];
+    if (!entry) return [];
+    const status = entry.status;
+    const isNa = status !== "scored" && status !== "abstained";
+    const score = typeof entry.score === "number" ? entry.score : null;
+    const limiting = limitingKey === key && status === "scored";
+    const tone =
+      status === "scored"
+        ? score === 0 || limiting
+          ? "danger"
+          : "success"
+        : status === "abstained"
+          ? "warning"
+          : "neutral";
+    const trackClass =
+      status === "scored"
+        ? "scorecard-track"
+        : `scorecard-track is-${status === "abstained" ? "abstained" : "na"}`;
+    const fill =
+      status === "scored" && score !== null
+        ? `<span class="scorecard-fill" style="width:${Math.max(0, Math.min(100, score))}%"></span>`
+        : "";
+    const ariaLabel =
+      status === "scored" && score !== null
+        ? `${key}: ${score} of 100`
+        : `${key}: ${isNa ? "na" : status}; no score`;
+    const scoreText = status === "scored" && score !== null ? String(score) : isNa ? "na" : "\u2014";
+    const statusLabel = status === "scored" || status === "abstained" ? status : "na";
+    return [
+      `<div class="scorecard-dimension${limiting ? " is-limiting" : ""}" data-dimension="${esc(key)}" data-status="${esc(status)}">
+        <div class="scorecard-dimension-name"><code class="mono">${esc(key)}</code><span class="mono scorecard-weight">${esc(scorecardFill(dict.scorecardWeight, { value: entry.weight }))}</span>${limiting ? `<span class="scorecard-limiting-tag">${esc(dict.scorecardLimitingTag)}</span>` : ""}</div>
+        <div class="${trackClass}" role="img" aria-label="${esc(ariaLabel)}">${fill}</div>
+        <div class="scorecard-dimension-score"><span class="scorecard-score-number">${esc(scoreText)}</span>${scorecardStatusHtml(statusLabel, tone)}</div>
+      </div>`,
+    ];
+  }).join("");
+
+  const capsHtml =
+    scorecard.caps.length === 0
+      ? `<span class="scorecard-muted">${esc(dict.scorecardNone)}</span>`
+      : scorecard.caps
+          .map(
+            (cap) =>
+              `<span class="scorecard-chip scorecard-cap" title="${esc(cap.detail)}">${esc(scorecardCapText(dict, cap.code, cap.ceiling))}</span>`,
+          )
+          .join("");
+
+  const claims = scorecard.input.claims;
+  const claimRowHtml =
+    claims.length === 0
+      ? `<tr><td colspan="8" class="scorecard-empty">${esc(dict.scorecardClaimsEmpty)}</td></tr>`
+      : claims
+          .map(
+            (claim) => `<tr>
+              <td><code class="mono">${esc(claim.id)}</code></td>
+              <td>${esc(claim.goal_item ?? "\u2014")}</td>
+              <td><code class="mono">${esc(claim.dimension)}</code></td>
+              <td>${scorecardStatusHtml(claim.goal_result, scorecardClaimTone(claim.goal_result))}</td>
+              <td>${scorecardStatusHtml(claim.prototype_result, scorecardClaimTone(claim.prototype_result))}</td>
+              <td>${scorecardStatusHtml(claim.severity, scorecardSeverityTone(claim.severity))}</td>
+              <td>${scorecardStatusHtml(claim.evidence_tier, scorecardEvidenceTierTone(claim.evidence_tier))}</td>
+              <td>${claim.pointer ? `<code class="mono">${esc(claim.pointer)}</code>` : "\u2014"}</td>
+            </tr>`,
+          )
+          .join("");
+
+  const pointers = claims.filter((claim) => Boolean(claim.pointer));
+  const pointersHtml =
+    pointers.length === 0
+      ? `<span class="scorecard-muted">${esc(dict.scorecardNone)}</span>`
+      : `<ul class="scorecard-pointer-list">${pointers
+          .map(
+            (claim) =>
+              `<li><code class="mono">${esc(claim.pointer)}</code><span class="mono">${esc(claim.id)}</span></li>`,
+          )
+          .join("")}</ul>`;
+
+  const coverageSummary = scorecardFill(dict.scorecardCoverageSummary, {
+    compared: coverage.compared,
+    owed: coverage.owed,
+    pct: coverage.pct,
+  });
+  const coverageGapHtml =
+    coverage.reached < coverage.owed || coverage.compared < coverage.reached
+      ? `<p class="scorecard-note">${esc(
+          scorecardFill(dict.scorecardCoverageGap, {
+            unreached: Math.max(0, coverage.owed - coverage.reached),
+            uncompared: Math.max(0, coverage.reached - coverage.compared),
+          }),
+        )}</p>`
+      : "";
+
+  const signals = scorecard.input.signals;
+  const pairing =
+    signals.visual_captures_paired === null || signals.visual_captures_paired === undefined
+      ? "\u2014"
+      : String(signals.visual_captures_paired);
+  const diagnosticsFactsHtml = scorecardFactsHtml([
+    ["score_version", scorecard.score_version],
+    ["calibration_status", scorecard.calibration_status],
+    ["weighted_mean_pct", diagnostics.weighted_mean_pct],
+    ["min_active_scored_dim", diagnostics.min_active_scored_dim],
+    ["sufficiency_ceiling", diagnostics.sufficiency_ceiling],
+    ["blocker_mismatch_count", diagnostics.blocker_mismatch_count],
+    ["missing_material_count", diagnostics.missing_material_count],
+    ["has_abstained_dimension", String(diagnostics.has_abstained_dimension)],
+    ["confidence.weighted_pct", confidence.weighted_pct],
+    ["surface / pairing", `${signals.surface} / ${pairing}`],
+  ]);
+  const weightedMeanNoteHtml =
+    diagnostics.weighted_mean_pct !== scorecard.health_pct
+      ? `<p class="scorecard-note">${esc(
+          scorecardFill(dict.scorecardWeightedMeanNote, {
+            mean: diagnostics.weighted_mean_pct,
+            health: scorecard.health_pct,
+          }),
+        )}</p>`
+      : "";
+  const abstainedNoteHtml = diagnostics.has_abstained_dimension
+    ? `<p class="scorecard-note">${esc(dict.scorecardAbstainedNote)}</p>`
+    : "";
+
+  return `<section class="ev-card scorecard-card" data-scorecard-state="scored" aria-label="${esc(dict.scorecardAria)}">
+    ${scorecardHeaderHtml(dict, scorecard.verdict, metaHtml)}
+    <div class="scorecard-body">
+      ${summaryHtml}
+      ${overrideHtml}
+      <div class="scorecard-section-head">
+        <h3 class="scorecard-section-title">${esc(dict.scorecardDimensions)}</h3>
+        <p class="scorecard-section-meta">${esc(dict.scorecardDimensionsMeta)}</p>
+      </div>
+      <section class="scorecard-dimensions" aria-label="${esc(dict.scorecardDimensions)}">${dimensionRowsHtml}</section>
+      <div class="scorecard-cap-row">
+        <span class="mono scorecard-cap-label">${esc(dict.scorecardCaps)}</span>
+        ${scorecard.calibration_status === "beta" ? `<span class="scorecard-chip scorecard-beta">${esc(dict.scorecardBeta)}</span>` : ""}
+        ${capsHtml}
+      </div>
+    </div>
+    <details class="scorecard-disclosure">
+      <summary><span class="scorecard-disc-title">${esc(dict.scorecardClaimsTitle)}</span><span class="scorecard-disc-meta">${esc(scorecardFill(dict.scorecardClaimsMeta, { count: claims.length }))}</span></summary>
+      <div class="scorecard-disclosure-body">
+        <div class="scorecard-table-wrap" tabindex="0" role="region" aria-label="${esc(dict.scorecardClaimsAria)}">
+          <table class="scorecard-table">
+            <thead><tr><th scope="col">${esc(dict.scorecardClaimId)}</th><th scope="col">goal_item</th><th scope="col">dimension</th><th scope="col">goal_result</th><th scope="col">prototype_result</th><th scope="col">severity</th><th scope="col">evidence_tier</th><th scope="col">pointer</th></tr></thead>
+            <tbody>${claimRowHtml}</tbody>
+          </table>
+        </div>
+      </div>
+    </details>
+    <details class="scorecard-disclosure">
+      <summary><span class="scorecard-disc-title">${esc(dict.scorecardEvidencePointers)}</span><span class="scorecard-disc-meta">${esc(scorecardFill(dict.scorecardPointersMeta, { count: pointers.length }))}</span></summary>
+      <div class="scorecard-disclosure-body">${pointersHtml}</div>
+    </details>
+    <details class="scorecard-disclosure">
+      <summary><span class="scorecard-disc-title">${esc(dict.scorecardCoverage)}</span><span class="scorecard-disc-meta">${esc(coverageSummary)}</span></summary>
+      <div class="scorecard-disclosure-body">
+        <div class="scorecard-coverage-line"><strong class="num">${coverage.pct}%</strong><span class="scorecard-muted">${esc(scorecardFill(dict.scorecardOwedReachedCompared, { owed: coverage.owed, reached: coverage.reached, compared: coverage.compared }))}</span></div>
+        ${scorecardFactsHtml([
+          ["owed", coverage.owed],
+          ["reached", coverage.reached],
+          ["compared", coverage.compared],
+          ["coverage.pct", coverage.pct],
+        ])}
+        <p class="scorecard-note">${esc(dict.scorecardCoverageBasis)}</p>
+        ${coverageGapHtml}
+      </div>
+    </details>
+    <details class="scorecard-disclosure">
+      <summary><span class="scorecard-disc-title">${esc(dict.scorecardDiagnosticsTitle)}</span><span class="scorecard-disc-meta">${esc(dict.scorecardDiagnosticsMeta)}</span></summary>
+      <div class="scorecard-disclosure-body">
+        ${diagnosticsFactsHtml}
+        ${weightedMeanNoteHtml}
+        ${abstainedNoteHtml}
+      </div>
+    </details>
+  </section>`;
+}
+
 function renderGreenfieldCardHtml(packet: PacketItem, locale: Locale, compact = false): string {
   const dict = dictionaries[locale];
   const evidence = packet.evidence;
@@ -237,7 +602,10 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
     .filter((c): c is EvidenceCapture => c !== null);
   const pairs = pairEvidenceCaptures(packet.evidence?.checkpoints ?? [], captures, state.evidAttempts);
 
-  const metaBar = packet.evidence ? renderEvidenceBarHtml(packet.evidence, state.locale) : "";
+  const metaBar = packet.evidence
+    ? renderEvidenceBarHtml(packet.evidence, state.locale) +
+      renderEvidenceScorecardHtml(packet.evidence, state.locale)
+    : "";
 
   if (pairs.length === 0) {
     if (!isFeatureAbsent) {
