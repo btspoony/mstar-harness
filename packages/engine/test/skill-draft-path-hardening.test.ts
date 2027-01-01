@@ -130,6 +130,18 @@ describe("skill-draft normal paths", () => {
     expect(readFileSync(join(targetDir, "SKILL.md"), "utf8")).toBe(draftText);
     expect(readFileSync(join(targetDir, "references", "extra.md"), "utf8")).toBe(referenceText);
   });
+
+  test("promoteSkillDraft accepts regular filenames that start with two dots", () => {
+    const root = tempDir();
+    const draftDir = join(root, "draft");
+    mkdirSync(draftDir);
+    writeFileSync(join(draftDir, "SKILL.md"), skillText("dotdot-name", "Body line."));
+    writeFileSync(join(draftDir, "..notes.md"), "dotdot note.\n");
+    const targetDir = join(root, "promoted");
+    const promoted = promoteSkillDraft({ draftDir, targetDir, rootDir: root });
+    expect(promoted.files).toContain("..notes.md");
+    expect(readFileSync(join(targetDir, "..notes.md"), "utf8")).toBe("dotdot note.\n");
+  });
 });
 
 describe("skill-draft negative controls", () => {

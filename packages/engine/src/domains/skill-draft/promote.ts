@@ -37,7 +37,7 @@ function canonicalPath(target: string): string {
 
 function isAtOrBelow(dir: string, root: string): boolean {
   const rel = relative(root, dir);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 function assertDraftSourcePath(draftDir: string, relativePath: string): void {
