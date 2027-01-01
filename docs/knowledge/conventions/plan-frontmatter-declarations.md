@@ -1,7 +1,7 @@
 ---
 module: plan documents and their frontmatter readers (engine run, kernel plan-quality, lint)
 date: 2026-11-26
-last_updated: 2026-12-31
+last_updated: 2027-01-02
 problem_type: convention
 category: conventions
 severity: medium
@@ -20,7 +20,7 @@ related_components:
   - packages/engine/src/kernel/plan-quality.ts
   - packages/engine/src/kernel/document-frontmatter.ts
   - packages/engine/src/domains/run/verification.ts
-sync_commit: df2acb7716f286fb6ae131c306e695099d9d4c15
+sync_commit: 59ab78835253899bf08e9f39e2fafe98e62678af
 affected_paths:
   - packages/engine/src/domains/run/plan-path.ts
   - packages/engine/src/kernel/plan-quality.ts
@@ -64,6 +64,8 @@ Machine-read plan fields are declared in YAML front matter, never as body labels
 11. **Prototype confirmation is a baseline fact, independent of Goal Contract revision equality.** In `planEvidenceBaselines`, `prototypeRevision` and `prototypeConfirmed` come from `prototype_revision` and `prototype_confirmation` (`prototype_confirmation === "owner-confirmed"`) rather than being inferred from `goal_contract_confirmed_revision`. Criterion evidence rows of type screenshot/video require a visual `verification_surface` and a declared `prototype_revision` (reported as `lint.plan.prototype.criterion` violations when missing or mismatched); nonvisual criteria record N/A in the prototype revision column. A `missing` capture result is an outcome, never a valid prototype revision name.
 
 12. **Surface and cadence scope final scenario validation — lint without a plan stays structural.** Report lint in `packages/engine/src/domains/lint/lint.ts` compares concrete scenario prototype revisions against the plan's declared `prototype_revision` and `planEvidenceBaselines`: `visual` + `final` plans owe confirmed prototype evidence, whereas `behavioral` or non-final cadence plans use their own evidence contract. Explicit empty or malformed renderer values are preserved to the gate rather than papered over by truthy fixture defaults; lint invoked without a plan checks structure only and does not invent a baseline to compare against.
+
+13. **Verification-set checks account for checks owned by the repository's scripts.** `planQualityBar` accepts an options object carrying the repository's `packageScripts`; lint reads the current repository's `package.json` scripts through `readPackageScripts`. For engine/CLI/hook or skill surfaces, a mapped check already provided by those scripts need not be repeated in plan prose, while root-script Files entries still owe the script's own test or run entry. This avoids rejecting a truthful plan for omitting a command that the repository already executes.
 
 ## Consequences
 

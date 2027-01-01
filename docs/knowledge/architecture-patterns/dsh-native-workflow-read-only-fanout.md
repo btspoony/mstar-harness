@@ -18,12 +18,12 @@ source_plans:
   - <plan-id>
   - <plan-id>
 status: active
-last_updated: 2026-11-26
+last_updated: 2027-01-02
 ---
 
 # Native `workflow` tool for read-only fan-out: authoring rules
 
-> Historical: DSH removed the `workflow` and `ralph` tools; mstar retired its workflow scripts, gate and prompt guidance in the host-alignment change. The role-delivery and session-scan lessons remain, but current read-only fan-out uses multiple `subagent` calls (in Agent Mode, call `tools.subagent` from one `run_code` program).
+> Historical: DSH removed the `workflow` and `ralph` tools; mstar retired its workflow scripts, gate and prompt guidance in the host-alignment change. The role-delivery and session-scan lessons remain, but current read-only fan-out uses multiple `subagent` calls (in Agent Mode, call the `subagent` tool from one `run_code` program).
 
 ## Context
 
@@ -48,5 +48,5 @@ Read-only parallel seats on dsh (N≥3). 1–2 delegations stay on `subagent`. W
 
 - Deleted historical reference file (no longer on disk): skills/mstar-host/references/dsh-workflow-scripts.md (held the former mstar-qc-tri / mstar-audit-fanout / mstar-pr-seats templates).
 - Live host reference: `skills/mstar-host/references/hosts/dsh.md` (delegation channels and workflow carriers).
-- Deleted historical consumer module (no longer on disk): packages/dsh/src/gates/workflow-ledger.ts (its former sessionForkCutOf and eventAt scan; surviving dsh workflow/agent modules include `packages/dsh/src/gates/agent-flow.ts` and `packages/dsh/src/gates/workflow-policy.ts`).
+- Deleted historical consumer module: the former workflow ledger supplied the session fork-cut and event scan. Its surviving agent-activity counterpart is `packages/dsh/src/gates/agent-flow.ts`; the workflow-policy module was deleted with the workflow gate.
 - Deleted historical test file (no longer on disk): packages/dsh/tests/agent-flow-workflow.spec.ts (former fork-cut regression fixture; live session fakes live in `packages/dsh/tests/harness.ts`).

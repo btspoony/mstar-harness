@@ -43,7 +43,7 @@ invisible, ungated, and unrecorded. The contract that holds:
 
 - **Selection is by work shape, not by tool preference.** One self-contained Assignment →
   `subagent`. Multi-seat / role-persistent / multi-round → Agent Teams. Read-only N≥3 fan-out →
-  multiple `subagent` calls (in Agent Mode, call `tools.subagent` from one `run_code` program and
+  multiple `subagent` calls (in Agent Mode, call the `subagent` tool from one `run_code` program and
   collect with `wait_agent` or the completion notices). Skills must capability-detect and never
   assume a tool exists.
 - **One gate stack covers every carrier.** `DEFAULT_DISPATCH_TOOLS` stays

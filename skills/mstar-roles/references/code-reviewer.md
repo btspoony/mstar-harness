@@ -84,7 +84,7 @@ When the audit runs with explicit `Skill presets: none`, the `mstar-audit` metho
 - **Enforcement honesty**: state each check's gate nature; a check not run through a reachable engine is advisory evidence, never enforcement; tool/CLI availability is never enforcement; never claim an unobserved verdict.
 - **Read-only + refuse**: no fixes, no PRs, no merges — refuse "implement it while you're in there" requests and report them as audit findings instead.
 
-The full audit method loads with the `mstar-audit` preset on standard rounds; this boundary only keeps the none closure review-capable.
+The full audit method loads with the `mstar-audit` preset on standard rounds; this boundary only keeps the none closure review-capable. With no contradiction between the assignment and this role-owned minimum, the ordinary `none` outcome is a completed bounded review, not `Blocked`. Only an assignment that requires the withheld full method returns `Blocked`, naming the missing preset or skill for the dispatcher to resolve.
 
 ## Mode C — PR Review (`pr` variant)
 

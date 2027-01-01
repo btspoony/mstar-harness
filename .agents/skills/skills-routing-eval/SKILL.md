@@ -1,7 +1,7 @@
 ---
 name: skills-routing-eval
 description: "Maintainer regression card for entry routing and gates. Use when changing routing, gates, roles, skills or eval corpus; not a runtime pack."
-sync_commit: "ae416323d0d21e8ecfa79b7454044a096df16f9c"
+sync_commit: "59ab78835253899bf08e9f39e2fafe98e62678af"
 covered_paths:
   - ".agents/skills/skills-routing-eval/assets/**"
   - "skills/mstar-harness-core/references/entry-inventory.md"
@@ -25,7 +25,7 @@ Handoffs: `drt` stops at plan/hotfix (`pm`), iteration (`pm-iteration`), Done or
 
 ## Corpus and scoring
 
-`assets/routing-evals.json` is the maintainer seed. Cases have `id`, `prompt`, `expected_route`, `must_have_artifacts`, `hard_fail_if`; `expected_route` names entry tokens or roles. Select by prefix: `entry-*` entry/pack routing, `pm-iteration` mode cases, `strict-review-once-*` review policy, `direct-contract-*` and `coordination-ledger-*` delivery contracts; whole corpus for cross-cutting changes.
+`assets/routing-evals.json` is the maintainer seed. Cases have `id`, `prompt`, `expected_route`, `must_have_artifacts`, `hard_fail_if`; `expected_route` names entry tokens or roles. Select by prefix: `entry-*` entry/pack routing, `pm-iteration` mode cases, `strict-review-once-*` review policy, `direct-contract-*` and `coordination-ledger-*` delivery contracts; whole corpus for cross-cutting changes. File-native Stage 2 handoffs carry `run_id`, `plan_id`, `plan_path`, `base_sha`, and `branch`; the retired workflow id is not an expected artifact.
 
 Score `Pass` (route/artifacts match, no hard failure) / `Borderline` (minor drift, gates preserved) / `Fail` (hard failure or skipped gate). Direct Contract is the single-PR/single-write-track default with zero mandatory store/plan/SDD-workspace/acceptance-file ceremony. Coordination Ledger activates only for `N >= 2` writers, stacked iterations, or cross-session recovery.
 

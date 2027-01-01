@@ -1,7 +1,7 @@
 ---
 module: "dispatch (engine + host adapters: opencode, dsh)"
 date: 2026-08-21
-last_updated: 2026-11-09
+last_updated: 2027-01-02
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
@@ -51,7 +51,7 @@ if (caller.trim() !== "" || opts.callerRequired === true) {
 
 3. **omp enforces in-engine anti-recursion from ctx.agent; only target-only hosts lack the leg.** omp's blocking `task` gate (`packages/omp/src/hooks/pre/mstar-gates.ts`) resolves the caller from ctx.agent (`callerOf`): a `sub` agent uses its normalized name without inheriting `MSTAR_SESSION_IDENTITY` (blank, clone, root-alias or root-only names become `""`), a `main` agent resolves `ctx.agent.name` (default `"main"`) against `MSTAR_SESSION_IDENTITY` (`main` defaults to `MSTAR_SESSION_IDENTITY` or `pm`), and absent or unrecognized agent context yields `""`. On omp, dsh and OpenCode v2 the prompt-level NEVER red line is backed by this in-engine gate. Do not "fix" a target-only host (e.g. Cursor) by feeding its spawn-target field into `caller`: that self-flags every compliant dispatch (issue #156).
 
-A **set** binding + **empty `Execute as`** stays `ok` on the anti-recursion leg — missing Execute-as is a field-presence problem (`validateAssignmentFields`), not a host-introspection failure.
+A **set** binding + **empty `Execute as`** stays `ok` on the anti-recursion leg **for a known non-leaf caller** — missing Execute-as is a field-presence problem (`validateAssignmentFields`), not a host-introspection failure. Leaf/`drt` callers are different: they refuse terminally with `dispatch.anti-recursion.zero-delegation` before shape validation, even when `Execute as` is empty.
 
 ## Why This Matters
 

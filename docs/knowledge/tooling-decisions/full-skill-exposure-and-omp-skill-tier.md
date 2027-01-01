@@ -23,7 +23,8 @@ related_components:
   - packages/cli/src/setup/skill-tiers.ts
   - packages/cli/src/adapters/omp.ts
   - packages/dsh/README.md
-sync_commit: df2acb7716f286fb6ae131c306e695099d9d4c15
+sync_commit: 59ab78835253899bf08e9f39e2fafe98e62678af
+last_updated: 2027-01-02
 affected_paths:
   - packages/engine/src/kernel/host.ts
   - packages/omp/src/extensions/skill-tier.ts
@@ -74,6 +75,8 @@ Three consequences that surprise implementers:
 | Mirror/link hosts without native tier APIs (`agy`, `codex`, `cursor`, `kimi`, `zcode`) | Bundled skill mirror is not filtered by `--level` (`fullSkillLevelNote` in `packages/cli/src/setup/skill-tiers.ts`) | `init --level core` recorded in flags only | `fullSkillLevelNote("core")` returns an explicit note telling the operator the mirror is not filtered and to use the host's native tier setting where available | No |
 
 Note which adapters call `fullSkillLevelNote`: verified callers are `packages/cli/src/adapters/agy.ts`, `packages/cli/src/adapters/codex.ts`, `packages/cli/src/adapters/cursor.ts`, `packages/cli/src/adapters/dsh.ts`, `packages/cli/src/adapters/kimi.ts` and `packages/cli/src/adapters/zcode.ts` in `packages/cli/src/adapters/` — deliberately NOT `packages/cli/src/adapters/omp.ts` or `packages/cli/src/adapters/opencode.ts`, because those two hosts have real filtering mechanisms.
+
+`mstar setup` now also checks tracked corpora, project-local repo skills and their root `AGENTS.md` index, a local verification cockpit, and the collaboration store. These checks do not change skill-tier selection; they report repository readiness and recovery through the same setup envelope.
 
 ### 3. `omp` `packages/omp/src/extensions/skill-tier.ts` mechanics and failure modes to preserve
 
