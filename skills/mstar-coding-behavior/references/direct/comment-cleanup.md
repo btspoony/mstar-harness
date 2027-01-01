@@ -4,7 +4,7 @@ Detail for the `/codebase-comment-cleanup` writable pack. The gate that judges t
 
 ## Classes
 
-Preservation comes before any class judgement: a comment carrying something that exists nowhere else at HEAD — a rationale, a tracked defect, a public-contract obligation — is never deleted on a `Stale` or `Tautology` match alone, and leaves only once that information has a home. A comment matching several classes resolves by the heaviest surviving action — Decision Record > Excuse > Stale > Tautology — unless the unique information already lives elsewhere. Report findings in the gate's own vocabulary (`Substitute`, `License`, `Drift`).
+Preservation before classification: a comment with something found nowhere else at HEAD — rationale, tracked defect, public-contract obligation — is never deleted on a `Stale`/`Tautology` match alone, and leaves only once that information has a home. Multiple classes resolve by the heaviest surviving action — Decision Record > Excuse > Stale > Tautology — unless the unique information lives elsewhere. Report findings in gate vocabulary (`Substitute`, `License`, `Drift`).
 
 | Class | Failure mode | Test | Action |
 |---|---|---|---|
@@ -19,9 +19,9 @@ The tie-break is by cause, not wording: `// temporary: keep in sync with the old
 
 A Decision Record needs a decision among real alternatives, a rationale with no other home, and a lifetime beyond the change. A mechanical edit, a local rationale the code already shows, and an already recorded decision are exempt.
 
-Every surviving comment carries a machine-resolvable anchor: a bounded marker, a contract pointer that resolves at HEAD, `@generated`, or a ticket-opening `TODO`. A comment with no anchor is a deletion target, never kept by rewriting a `note:`/`why:` prefix. The pass adds no prefix.
+Every surviving comment carries a machine-resolvable anchor: a bounded marker, a contract pointer resolving at HEAD, `@generated`, or a ticket-opening `TODO`. A comment without one is a deletion target, never kept by a `note:`/`why:` rewrite; the pass adds no prefix.
 
-**Scope.** The gate governs non-documentation comments; its exemption is the doc block a caller reads at the declaration, so a stale docstring is corrected, not deleted.
+**Scope.** The gate covers non-documentation comments; the language-scoped declaration doc-block exemption and negative controls (local function/method bodies, plain statements, `.ts` `///`) live in `references/comments.md` § MUST, one authority. A stale docstring is corrected, not deleted.
 
 ## Order of operations
 
@@ -35,7 +35,7 @@ Never delete a Decision Record whose home does not yet exist. Never edit inside 
 
 One bounded batch per pass — one subsystem or one path — because a repository-wide diff cannot be reviewed line by line. The batch adds no prefix and leaves the rest of the corpus standing.
 
-Record the whole-tree `unclassified comments: <n>` count per code root before the pass with the repository's canonical lint commands; run them again after. The per-root difference is the `unclassified-comment net change`, quoted with its command and commit. It mixes deletions with reclassification, so it is not a deletion count. Never estimate from diff size or a sample. A scope the linter cannot count is `unmeasured` with the reason, never a fabricated figure.
+Record the whole-tree `unclassified comments: <n>` count per code root before the pass with the repository's canonical lint commands, then after; the per-root difference is the `unclassified-comment net change`, quoted with its command and commit. It mixes deletions with reclassification, so it is not a deletion count. Never estimate from diff size or a sample; a scope the linter cannot count is `unmeasured` with the reason.
 
 ## Non-goals
 

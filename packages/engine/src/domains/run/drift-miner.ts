@@ -57,10 +57,27 @@ export type DecisionOverrideCandidate = Readonly<{
   targetSketch: string;
 }>;
 
+export type DecisionOverrideReviewRecord = Readonly<{
+  decisionId: string;
+  receiptId: string;
+  bundleId: string;
+  decisionKey: string;
+  targetRevision: string;
+  reviewer: string;
+  reason: string;
+  reviewedAt: string;
+}>;
+
+export type DecisionOverrideReviewLedger = Readonly<{
+  status: "missing" | "ok" | "corrupt";
+  reviews: readonly DecisionOverrideReviewRecord[];
+}>;
+
 export type DecisionOverrideScanResult = Readonly<{
   decisionOverrides: readonly DecisionOverrideCandidate[];
   decisionsScanned: number;
   skippedDecisionBlocks: number;
+  settledCount: number;
 }>;
 
 export type DriftMinerInput = Readonly<{
@@ -438,6 +455,48 @@ function scanCuratedKnowledge(knowledgeDir: string): CuratedKnowledgeCandidate[]
 
 const RECORD_BLOCK = /```yaml\n([\s\S]*?)\n```/g;
 
+export const DECISION_OVERRIDE_REVIEWS_FILE = "decision-override-reviews.json";
+
+function isDecisionOverrideReviewRecord(value: unknown): value is DecisionOverrideReviewRecord {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return ["decisionId", "receiptId", "bundleId", "decisionKey", "targetRevision", "reviewer", "reason", "reviewedAt"]
+    .every((key) => typeof row[key] === "string" && (row[key] as string).trim() !== "");
+}
+
+/** see packages/engine/src/domains/run/drift-miner.ts (scanDecisionOverrides) — append-only settlement ledger; missing or corrupt fails open with no reviews. */
+export function readDecisionOverrideReviewLedger(harnessRoot: string): DecisionOverrideReviewLedger {
+  const filePath = join(resolve(harnessRoot), DECISION_OVERRIDE_REVIEWS_FILE);
+  let stat;
+  try {
+    stat = lstatSync(filePath);
+  } catch {
+    return { status: "missing", reviews: [] };
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) return { status: "corrupt", reviews: [] };
+  const content = readRegularNoFollow(filePath);
+  if (content === null) return { status: "corrupt", reviews: [] };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    return { status: "corrupt", reviews: [] };
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return { status: "corrupt", reviews: [] };
+  const root = parsed as Record<string, unknown>;
+  if (root.version !== 1 || !Array.isArray(root.reviews)) return { status: "corrupt", reviews: [] };
+  const reviews: DecisionOverrideReviewRecord[] = [];
+  for (const entry of root.reviews) {
+    if (!isDecisionOverrideReviewRecord(entry)) return { status: "corrupt", reviews: [] };
+    reviews.push(entry);
+  }
+  return { status: "ok", reviews };
+}
+
+function settlementTripleKey(record: { decisionId: string; receiptId: string; targetRevision: string }): string {
+  return `${record.decisionId}\0${record.receiptId}\0${record.targetRevision}`;
+}
+
 function readRegularNoFollow(filePath: string): string | null {
   let stat;
   try {
@@ -725,9 +784,11 @@ function findDecisionFiles(harnessRoot: string): string[] {
 export function scanDecisionOverrides(harnessRoot: string): DecisionOverrideScanResult {
   const root = resolve(harnessRoot);
   const files = findDecisionFiles(root);
+  const settledTriples = new Set(readDecisionOverrideReviewLedger(root).reviews.map(settlementTripleKey));
   const decisionOverrides: DecisionOverrideCandidate[] = [];
   let decisionsScanned = 0;
   let skippedDecisionBlocks = 0;
+  let settledCount = 0;
 
   for (const file of files) {
     const content = readRegularNoFollow(file);
@@ -780,6 +841,10 @@ export function scanDecisionOverrides(harnessRoot: string): DecisionOverrideScan
         signals.push("owner-note");
       }
       if (signals.length === 0) continue;
+      if (settledTriples.has(settlementTripleKey(record))) {
+        settledCount += 1;
+        continue;
+      }
 
       const targetSketch = signals.includes("override-recommended") || signals.includes("revise")
         ? "{DECISIONS_DIR}/precedents/<yyyy-mm-dd>-<slug>.md: propose a principle tie-breaker or counter-example via OD-4 (or update {DECISIONS_DIR}/goals.md guardrail)"
@@ -809,7 +874,7 @@ export function scanDecisionOverrides(harnessRoot: string): DecisionOverrideScan
       a.decisionKey.localeCompare(b.decisionKey) ||
       a.receiptId.localeCompare(b.receiptId),
   );
-  return { decisionOverrides, decisionsScanned, skippedDecisionBlocks };
+  return { decisionOverrides, decisionsScanned, skippedDecisionBlocks, settledCount };
 }
 
 export function mineDriftCandidates(input: DriftMinerInput): DriftMinerResult {

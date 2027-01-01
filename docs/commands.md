@@ -286,7 +286,22 @@ Signal sources, clustering, and output:
 | `--project-dir <abs>` | Absolute project root holding `{DECISIONS_DIR}/{principles.md,goals.md,autonomy.md}` and `.agents/skills/project-decision/SKILL.md`; defaults to the invocation workspace. A nonexistent project root refuses `audit.health.project-missing`. |
 | `--harness <abs>` | Absolute harness root holding `notes/`, `evidence/`, and `planboard.md`; defaults to the resolved control root or `<project-dir>/.mstar` when present. A nonexistent explicit harness refuses `audit.health.harness-missing`. |
 
-Behavior: checks `{DECISIONS_DIR}` core files and active `precedents/*.md` for `sync_commit` drift, line budget, Autonomy Tiers, and subsystem goals; advises `decisions.router-missing` when the fixed `project-decision` router skill is absent; summarizes active `owner-decisions.md` overrides (`decisionOverrideSummary.decisionsScanned` counts only active non-superseded decision receipts, keeping the newest per `bundleId + decisionKey`; `skippedDecisionBlocks` counts unparseable or incomplete fenced YAML blocks) and `planboard.md` counts; refuses `audit.health.decisions-missing` (exit `1`) with recovery `mstar harness init --decisions` when the decision corpus is absent, and refuses `audit.health.symlink-refused` on symlinked corpus paths.
+Behavior: checks `{DECISIONS_DIR}` core files and active `precedents/*.md` for `sync_commit` drift, line budget, Autonomy Tiers, and subsystem goals; advises `decisions.router-missing` when the fixed `project-decision` router skill is absent; summarizes active `owner-decisions.md` overrides (`decisionOverrideSummary.decisionsScanned` counts only active non-superseded decision receipts, keeping the newest per `bundleId + decisionKey`; `skippedDecisionBlocks` counts unparseable or incomplete fenced YAML blocks) and `planboard.md` counts; refuses `audit.health.decisions-missing` (exit `1`) with recovery `mstar harness init --decisions` when the decision corpus is absent, and refuses `audit.health.symlink-refused` on symlinked corpus paths. Reviewed override/note receipts are settled with `mstar audit override-review` (append-only `decision-override-reviews.json`); `audit health` stays read-only and never edits `owner-decisions.md`.
+
+## Owner decision override settlement (`mstar audit override-review`)
+
+`mstar audit override-review` (command id `audit.override-review`, `effects: read, write`, owning skill `mstar-audit`) settles one reviewed `owner-decisions.md` override/note receipt without editing history. It atomically appends one record to `{HARNESS_DIR}/decision-override-reviews.json` (`{version: 1, reviews: [{decisionId, receiptId, bundleId, decisionKey, targetRevision, reviewer, reason, reviewedAt}]}`); `audit health` and `audit drift --include-decisions` exclude a candidate only when `(decisionId, receiptId, targetRevision)` matches. A missing or corrupt ledger fails open (nothing settled). Repeating the same triple is idempotent and appends no duplicate record. On MCP it is an action of `mstar_audit` on the `full` profile.
+
+| Option | Meaning |
+|---|---|
+| `--decision-id <id>` | Required decision id of an active `owner-decisions.md` override/note receipt. |
+| `--receipt-id <id>` | Required receipt id of that active receipt. |
+| `--target-revision <rev>` | Required `target_revision` recorded on the receipt; a revised receipt needs a new review. |
+| `--reviewer <name>` | Required reviewer name recorded on the settlement entry. |
+| `--reason <text>` | Required reason the receipt was reviewed. |
+| `--harness <path>` | Optional absolute harness root holding `notes/`, `evidence/`, and the settlement ledger; defaults to the resolved control root or invocation workspace. |
+
+Success returns `{ settled, pending }`: `settled` is the appended or already existing review record, and `pending` is the remaining unsettled override/note count. An unknown active receipt refuses `audit.override-review.receipt-unknown` (exit `1`) with recovery naming `mstar audit drift --include-decisions`; a malformed ledger refuses `audit.override-review.ledger-corrupt`; a missing harness root refuses `audit.override-review.harness-missing`. `owner-decisions.md` files are never modified.
 
 ## Decision calibration evaluation (`mstar audit decision-eval`)
 

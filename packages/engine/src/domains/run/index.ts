@@ -48,6 +48,7 @@ export * from "./review-selection.js";
 export * from "./verification.js";
 export * from "./verification-journey.js";
 export * from "./drift-miner.js";
+export { writeFileAtomic } from "./verification-shared.js";
 export * from "./compass-health.js";
 export * from "./decision-eval.js";
 export * from "./store.js";

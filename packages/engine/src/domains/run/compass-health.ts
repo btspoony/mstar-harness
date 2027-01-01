@@ -514,15 +514,16 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
     };
     if (scan.decisionOverrides.length > 0) {
       const evidencePath = `${decisionsRel}/principles.md`;
+      const overrideReview = 'mstar audit override-review --decision-id <id> --receipt-id <id> --target-revision <rev> --reviewer <name> --reason "<why>"';
       findings.push({
         code: "decisions.decision-overrides-pending",
         severity: "advisory",
         path: evidencePath,
-        message: `${scan.decisionOverrides.length} active Owner decision override/note signal(s) found for OD-4 review.`,
+        message: `${scan.decisionOverrides.length} active Owner decision override/note signal(s) found for OD-4 review. Settle reviewed receipts with ${overrideReview}.`,
       });
       planboardCandidates.push({
         title: "Review Owner decision overrides via OD-4",
-        reason: `${scan.decisionOverrides.length} active override/revise/note receipt(s) found across ${scan.decisionsScanned} active decision(s).`,
+        reason: `${scan.decisionOverrides.length} active override/revise/note receipt(s) found across ${scan.decisionsScanned} active decision(s). Settle reviewed receipts with ${overrideReview}.`,
         suggestedCommand: planboardAddCommand(
           `Review ${scan.decisionOverrides.length} Owner decision override(s) via OD-4`,
           evidencePath,

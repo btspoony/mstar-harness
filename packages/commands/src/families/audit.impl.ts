@@ -6,15 +6,15 @@ import { scanIssueOccurrencesLocal } from "@mstar-harness/engine/application/iss
 import { parsePlanboard, PLANBOARD_FILE } from "@mstar-harness/engine/collaboration";
 import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_PRIORITIES, AUDIT_RISKS, scanSecrets, scaffoldAuditReport, supplyChainChecks } from "@mstar-harness/engine/review-qc";
 import type { AuditFinding } from "@mstar-harness/engine/review-qc";
-import { checkCompassHealth, CompassHealthError, DecisionEvalError, DriftMinerError, initDecisionEval, lintDecisionEval, mineDriftCandidates, readPrFindings, scoreDecisionEval } from "@mstar-harness/engine/run";
+import { checkCompassHealth, CompassHealthError, DecisionEvalError, DECISION_OVERRIDE_REVIEWS_FILE, DriftMinerError, initDecisionEval, lintDecisionEval, mineDriftCandidates, readDecisionOverrideReviewLedger, readPrFindings, scanDecisionOverrides, scoreDecisionEval, writeFileAtomic } from "@mstar-harness/engine/run";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
-import type { CompassPlanboardSummary, DriftIssueOccurrence, DriftPrFinding } from "@mstar-harness/engine/run";
+import type { CompassPlanboardSummary, DecisionOverrideReviewRecord, DriftIssueOccurrence, DriftPrFinding } from "@mstar-harness/engine/run";
 import { resolveCliPath } from "../host-health.js";
 import { refusalEnvelope, refusalMessageBody, refusalSuffix } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
-import { idFor, type DecisionEvalInput, type DriftInput, type HealthInput, type Input, type ValidateInput, type Verb } from "./audit.js";
+import { idFor, type DecisionEvalInput, type DriftInput, type HealthInput, type Input, type OverrideReviewInput, type ValidateInput, type Verb } from "./audit.js";
 
 /**
  * see skills/mstar-audit/SKILL.md
@@ -422,6 +422,95 @@ export async function executeAuditHealth(
       message: error instanceof Error ? error.message : String(error),
       details: facts.details ?? {},
       recovery: "Correct the reported decisions or harness condition, then rerun mstar audit health.",
+    });
+  }
+}
+
+export async function executeAuditOverrideReview(
+  input: OverrideReviewInput,
+  context: InvocationContext,
+  commandId: string = "audit.override-review",
+): Promise<CommandEnvelope> {
+  const id = commandId;
+  const explicitHarness = input.harness !== undefined && input.harness.trim() !== "" ? input.harness : undefined;
+  const unnamedInputs = launchDirectoryRefusal(id, context, {
+    fields: [{ field: "harness", subject: "the harness root to write the review ledger to", value: explicitHarness, optional: true }],
+  });
+  if (unnamedInputs !== undefined) return unnamedInputs;
+  try {
+    const harnessRoot = explicitHarness !== undefined ? resolvePath(context.cwd, explicitHarness) : context.controlRoot ?? context.cwd;
+    let harnessStat;
+    try {
+      harnessStat = lstatSync(harnessRoot);
+    } catch {
+      harnessStat = undefined;
+    }
+    if (harnessStat === undefined || !harnessStat.isDirectory() || harnessStat.isSymbolicLink()) {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "audit.override-review.harness-missing",
+        exitCode: 1,
+        message: `harness root not found or not a regular directory: ${harnessRoot}`,
+        recovery: "Pass --harness <abs> with an existing non-symlink harness root, then rerun mstar audit override-review --decision-id <id> --receipt-id <id> --target-revision <rev> --reviewer <name> --reason \"<why>\" --harness <abs>.",
+      });
+    }
+    const ledger = readDecisionOverrideReviewLedger(harnessRoot);
+    if (ledger.status === "corrupt") {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "audit.override-review.ledger-corrupt",
+        exitCode: 1,
+        message: `${DECISION_OVERRIDE_REVIEWS_FILE} under ${harnessRoot} is unreadable or malformed; refusing to overwrite unreadable settlement history.`,
+        recovery: `Repair decision-override-reviews.json to {"version":1,"reviews":[...]} or view active receipts with mstar audit drift --include-decisions --harness <abs>, then rerun mstar audit override-review --decision-id <id> --receipt-id <id> --target-revision <rev> --reviewer <name> --reason "<why>".`,
+      });
+    }
+    const matches = (record: { decisionId: string; receiptId: string; targetRevision: string }): boolean =>
+      record.decisionId === input.decisionId
+      && record.receiptId === input.receiptId
+      && record.targetRevision === input.targetRevision;
+    const existing = ledger.reviews.find(matches);
+    if (existing !== undefined) {
+      const pending = scanDecisionOverrides(harnessRoot).decisionOverrides.length;
+      return ok(id, { settled: existing, pending });
+    }
+    const candidate = scanDecisionOverrides(harnessRoot).decisionOverrides.find(matches);
+    if (candidate === undefined) {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "audit.override-review.receipt-unknown",
+        exitCode: 1,
+        message: `No unsettled active owner-decisions.md override/note receipt matches decisionId=${input.decisionId}, receiptId=${input.receiptId}, targetRevision=${input.targetRevision}.`,
+        recovery: "Run mstar audit drift --include-decisions --harness <abs> to list active owner-decisions.md receipts and their decisionId, receiptId and targetRevision, then rerun mstar audit override-review --decision-id <id> --receipt-id <id> --target-revision <rev> --reviewer <name> --reason \"<why>\".",
+      });
+    }
+    const settled: DecisionOverrideReviewRecord = {
+      decisionId: candidate.decisionId,
+      receiptId: candidate.receiptId,
+      bundleId: candidate.bundleId,
+      decisionKey: candidate.decisionKey,
+      targetRevision: candidate.targetRevision,
+      reviewer: input.reviewer,
+      reason: input.reason,
+      reviewedAt: new Date().toISOString(),
+    };
+    const nextReviews = [...ledger.reviews, settled];
+    writeFileAtomic(path.join(harnessRoot, DECISION_OVERRIDE_REVIEWS_FILE), `${JSON.stringify({ version: 1, reviews: nextReviews }, null, 2)}\n`);
+    const pending = scanDecisionOverrides(harnessRoot).decisionOverrides.length;
+    return ok(id, { settled, pending });
+  } catch (error) {
+    const facts = engineErrorFacts(error);
+    if (facts.code === undefined) return unexpectedThrowFailure(id, error, context);
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: facts.code,
+      exitCode: 1,
+      message: error instanceof Error ? error.message : String(error),
+      details: facts.details ?? {},
+      recovery: "Correct the reported harness or ledger condition, then rerun mstar audit override-review --decision-id <id> --receipt-id <id> --target-revision <rev> --reviewer <name> --reason \"<why>\".",
     });
   }
 }

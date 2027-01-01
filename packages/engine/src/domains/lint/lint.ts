@@ -42,7 +42,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { VERSION_PIN_BASELINE_STALE_CODE, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinFinding, type VersionPinBaseline } from "./version-pin.js";
-import { basename, join, relative, sep } from "node:path";
+import { basename, extname, join, relative, sep } from "node:path";
 import vm from "node:vm";
 import { SOURCE_CODE, SOURCE_COMMENT, maskLiterals, scanSource } from "./comment-scan.js";
 import type { SourceDialect } from "./comment-scan.js";
@@ -747,16 +747,113 @@ function commentUnits(fileText: string, scan: Uint8Array, masked: readonly strin
   }));
 }
 
-/** see skills/mstar-coding-behavior/references/comments.md - this is the only exemption, recognized structurally because the
- * repository ships no doc generator. Blank lines do not break it; the next
- * line that carries anything must be the export, so an intervening comment or
- * another statement is not exempt. */
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — the next non-blank line that is not an attribute/decorator line. */
+function nextContentLine(lines: readonly string[], afterLine: number, isSkipped: (text: string) => boolean): string | undefined {
+  for (let index = afterLine; index < lines.length; index++) {
+    const text = lines[index]!.trim();
+    if (text === "" || isSkipped(text)) continue;
+    return text;
+  }
+  return undefined;
+}
+
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — blank lines do not break the legacy export doc block. */
 function documentsExport(lines: readonly string[], afterLine: number): boolean {
   for (let index = afterLine; index < lines.length; index++) {
     const text = lines[index]!.trim();
     if (text !== "") return /^export\b/.test(text);
   }
   return false;
+}
+
+const TS_JS_DOC_EXTENSIONS: Readonly<Record<string, true>> = {
+  ".ts": true, ".tsx": true, ".mts": true, ".cts": true, ".js": true, ".jsx": true, ".mjs": true, ".cjs": true,
+};
+const JVM_SWIFT_DOC_EXTENSIONS: Readonly<Record<string, true>> = { ".java": true, ".kt": true, ".swift": true };
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — Rust doc blocks apply to the item declaration below them. */
+const RUST_DECLARATION_RE = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:unsafe|async|const|extern|default)\s+)*(?:(?:fn|struct|enum|trait|type|const|static|mod|union|impl|use)\b|macro_rules!)/;
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — the `{` that opens an exported interface/type/class body. */
+const EXPORTED_TYPE_SCOPE_RE = /\bexport\s+(?:(?:default|declare|abstract)\s+)*(?:interface|type|class)\b/;
+const TRIPLE_SLASH_RE = /^\/\/\/(?!\/)/;
+
+type DocBlockStructure = Readonly<{
+  braceDepthAtLine: readonly number[];
+  exportedTypeBodyAtLine: readonly boolean[];
+}>;
+
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — line-start brace depth and exported-interface/type/class-body membership, read from code only. */
+function docBlockStructure(fileText: string, scan: Uint8Array, lineCount: number): DocBlockStructure {
+  const braceDepthAtLine = new Array<number>(lineCount).fill(0);
+  const exportedTypeBodyAtLine = new Array<boolean>(lineCount).fill(false);
+  let code = "";
+  for (let index = 0; index < fileText.length; index++) {
+    code += fileText[index] === "\n" || scan[index] === SOURCE_CODE ? fileText[index] : " ";
+  }
+  const stack: boolean[] = [];
+  let statementStart = 0;
+  let line = 0;
+  for (let index = 0; index < code.length; index++) {
+    const ch = code[index]!;
+    if (ch === "\n") {
+      line += 1;
+      if (line < lineCount) {
+        braceDepthAtLine[line] = stack.length;
+        exportedTypeBodyAtLine[line] = stack.length === 1 && stack[0] === true;
+      }
+    } else if (ch === "{") {
+      stack.push(EXPORTED_TYPE_SCOPE_RE.test(code.slice(statementStart, index)));
+      statementStart = index + 1;
+    } else if (ch === "}") {
+      stack.pop();
+      statementStart = index + 1;
+    } else if (ch === ";") {
+      statementStart = index + 1;
+    }
+  }
+  return { braceDepthAtLine, exportedTypeBodyAtLine };
+}
+
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — the one language-scoped declaration doc-block exemption shared by both comment finders. */
+function docBlockExempt(
+  unit: CommentUnit,
+  lines: readonly string[],
+  filePath: string | undefined,
+  structure: DocBlockStructure | undefined,
+): boolean {
+  const ext = filePath === undefined ? "" : extname(filePath).toLowerCase();
+  const firstLine = lines[unit.line - 1]!.trimStart();
+  if (ext === ".rs") {
+    if (unit.singleLine && (TRIPLE_SLASH_RE.test(firstLine) || /^\/\/!/.test(firstLine))) return true;
+    if (firstLine.startsWith("/*!")) return true;
+    if (!unit.doc || structure === undefined || structure.braceDepthAtLine[unit.line - 1] !== 0) return false;
+    const next = nextContentLine(lines, unit.endLine, (text) => text.startsWith("#["));
+    return next !== undefined && RUST_DECLARATION_RE.test(next);
+  }
+  if (TS_JS_DOC_EXTENSIONS[ext] === true) {
+    if (!unit.doc) return false;
+    const next = nextContentLine(lines, unit.endLine, (text) => text.startsWith("@"));
+    if (next === undefined) return false;
+    if (/^export\b/.test(next)) return true;
+    if (structure === undefined) return false;
+    return structure.braceDepthAtLine[unit.line - 1] === 1
+      && structure.exportedTypeBodyAtLine[unit.line - 1] === true
+      && !next.startsWith("}")
+      && !next.startsWith(")");
+  }
+  if (JVM_SWIFT_DOC_EXTENSIONS[ext] === true) {
+    if (ext === ".swift" && unit.singleLine && TRIPLE_SLASH_RE.test(firstLine)) return true;
+    if (!unit.doc) return false;
+    const next = nextContentLine(lines, unit.endLine, (text) => text.startsWith("@"));
+    return next !== undefined && /^(?:public|open|internal)\b/.test(next);
+  }
+  return unit.doc && documentsExport(lines, unit.endLine);
+}
+
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — only extensions whose exemption reads code structure pay for the brace walk. */
+function docBlockStructureFor(fileText: string, scan: Uint8Array, lines: readonly string[], filePath: string | undefined): DocBlockStructure | undefined {
+  const ext = filePath === undefined ? "" : extname(filePath).toLowerCase();
+  if (ext !== ".rs" && TS_JS_DOC_EXTENSIONS[ext] !== true) return undefined;
+  return docBlockStructure(fileText, scan, lines.length);
 }
 
 /** see skills/mstar-coding-behavior/references/comments.md - a TODO/FIXME is a shape only with a tracking reference, and only when
@@ -776,10 +873,8 @@ function hasCommentShape(line: string, unit: CommentUnit, markers: readonly RegE
  * promise). The verdict is advisory: the caller decides the severity, and the
  * gate reads only the lines a change touches.
  *
- * A `/**` block whose next non-empty line starts with `export` is exempt:
- * that is where the repository's public API documentation lives. A block that
- * documents a non-exported symbol is not exempt, because the plan exempts the
- * declaration form, not the block style.
+ * Declaration doc blocks are exempt per comments.md § MUST (language-scoped
+ * predicate shared with `findCommentPointers`); local doc blocks are not.
  *
  * shortcut: only C-family comment runs and line-leading non-C introducers are
  * read, so a trailing `#`/`;`/`--` comment (`x = 1 # note`) is unreported.
@@ -793,9 +888,10 @@ export function findUnclassifiedComments(fileText: string, dialect: SourceDialec
   const offsets = lineOffsets(fileText);
   const findings: UnclassifiedComment[] = [];
   const markers = markerShapesFor(filePath);
+  const structure = docBlockStructureFor(fileText, scan, lines, filePath);
   for (const unit of commentUnits(fileText, scan, masked, offsets, dialect)) {
     if (unit.body.trim() === "") continue;
-    if (unit.doc && documentsExport(lines, unit.endLine)) continue;
+    if (docBlockExempt(unit, lines, filePath, structure)) continue;
     if (unit.body.split("\n").some((text) => hasCommentShape(text, unit, markers))) continue;
     findings.push({ line: unit.line, endLine: unit.endLine, text: lines[unit.line - 1]!.trim() });
   }
@@ -821,18 +917,19 @@ const URL_SPAN_RE = new RegExp(POINTER_URL_SOURCE, "gi");
 /**
  * Find path pointers in comment text (comments.md § MUST: a contract pointer,
  * or its target alone). The shared literal mask means a path inside a string is
- * never read as a comment claim, and an exported API doc block is exempt — the
- * same carve-out `findUnclassifiedComments` applies.
+ * never read as a comment claim, and a declaration doc block is exempt by the
+ * same language-scoped predicate `findUnclassifiedComments` applies.
  */
-export function findCommentPointers(fileText: string, dialect: SourceDialect = "c"): CommentPointer[] {
+export function findCommentPointers(fileText: string, dialect: SourceDialect = "c", filePath?: string): CommentPointer[] {
   if (fileText === "") return [];
   const lines = fileText.split(/\r?\n/);
   const masked = maskLiterals(fileText, dialect).split(/\r?\n/);
   const scan = scanSource(fileText, dialect);
   const offsets = lineOffsets(fileText);
   const pointers: CommentPointer[] = [];
+  const structure = docBlockStructureFor(fileText, scan, lines, filePath);
   for (const unit of commentUnits(fileText, scan, masked, offsets, dialect)) {
-    if (unit.doc && documentsExport(lines, unit.endLine)) continue;
+    if (docBlockExempt(unit, lines, filePath, structure)) continue;
     unit.body.split("\n").forEach((text, index) => {
       const line = unit.line + index;
       for (const match of text.replace(URL_SPAN_RE, " ").matchAll(POINTER_PATH_RE)) {
