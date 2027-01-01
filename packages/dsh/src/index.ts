@@ -436,7 +436,8 @@ export function apply(ctx: Context, config: Config): void {
 
   const skillConfig = skillLocalConfig(config)
   if (skillConfig !== undefined) {
-    ctx.use(
+    // see docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md — cordis 4.3.0 lacks `ctx.use`
+    ctx.plugin(
       { name: skillLocalName, inject: skillLocalInject, Config: SkillLocalSchema, apply: applySkillLocal },
       skillConfig,
     )
