@@ -82,8 +82,9 @@ async function runInCall(app: BootResult, exec: ToolExecution, body: () => Promi
   })
 }
 
+const rootParent = { session: { header: {} } }
 const specFor = (request: RecordedRequest, provider: string = PROVIDER): SubagentActivationSpecView =>
-  ({ provider, ...request, signal: new AbortController().signal } as unknown as SubagentActivationSpecView)
+  ({ provider, ...(request.parent === undefined ? { parent: rootParent } : {}), ...request, signal: new AbortController().signal } as unknown as SubagentActivationSpecView)
 const promptTextOf = (request: RecordedRequest): string =>
   (request.prompt ?? []).map((block) => block.text ?? '').join('\n')
 
@@ -117,6 +118,7 @@ async function bootWithProvider(
   const app = booted = await bootApp({
     subagents: 'fake',
     agentPresetsService: [PRESET_ID],
+    dispatchBinding: 'pm',
     rolePresets: { [EXECUTE_AS]: PRESET_ID, [WRITING]: PRESET_ID },
     ...options,
   })

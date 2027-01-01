@@ -15,8 +15,6 @@
 import { type Context } from '@deepseek-ai/cordis'
 import {
   applyEnforcement,
-  CANONICAL_ROLE_IDS,
-  DISPATCH_CALLER_IDENTITIES,
   normalizeAssignmentRole,
   resolveDispatchCaller,
 } from '@mstar-harness/engine/kernel'
@@ -28,7 +26,7 @@ import {
 } from '@mstar-harness/engine/run'
 import type { GateResult, ValidationResult } from '@mstar-harness/engine/kernel'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
-import { asRecord, formatViolation, MGR_CHILD_DISPATCH_BINDING } from './_shared.ts'
+import { asRecord, formatViolation } from './_shared.ts'
 import type { Config, HarnessResolver, SessionHintRead } from './_shared.ts'
 import type { DshHostAdapter } from './adapter.ts'
 import {
@@ -38,64 +36,8 @@ import {
   isTeamDispatchTool,
 } from './dispatch.ts'
 import { isAssignmentShaped, resolveDispatchHard } from './dispatch-assignment.ts'
-import { dispatchCallerOf, hasTerminalRefusal } from './dispatch-core.ts'
+import { dispatchCallerOf, hasTerminalRefusal, resolveAgentPresetTargets } from './dispatch-core.ts'
 import { handOffResolvedCarrier } from './role-persona.ts'
-
-/**
- * The spawn target carried by `subagent` / `subagent_fork` (`agent_preset` or `agentPreset`).
- * see skills/mstar-dispatch-gates/SKILL.md
- */
-function agentPresetTargetOf(exec: ToolExecution): string | undefined {
-  const args = asRecord(exec.arguments)
-  const raw = typeof args?.agent_preset === 'string' ? args.agent_preset : args?.agentPreset
-  if (typeof raw !== 'string') return undefined
-  const trimmed = raw.trim()
-  return trimmed === '' ? undefined : trimmed
-}
-
-// see skills/mstar-dispatch-gates/SKILL.md - reserved/retired harness role names still name a role target, not an unmapped custom preset.
-const RESERVED_AGENT_PRESET_ROLES: Readonly<Record<string, true>> = {
-  explore: true,
-  scout: true,
-  general: true,
-  'pm-iteration': true,
-  'project-manager': true,
-}
-
-/**
- * Resolve the raw `agent_preset` value to the role targets it names. A
- * deployed preset id maps back through `config.rolePresets` (a shared preset
- * maps to EVERY bound role); a canonical role id, dispatch caller identity or
- * reserved/retired harness role name is itself a target; any other custom
- * preset id names no role, so the target/matrix check is skipped rather than
- * refusing a valid custom-preset launch.
- * see skills/mstar-dispatch-gates/SKILL.md
- */
-function resolveAgentPresetTargets(config: Config, exec: ToolExecution): string[] | undefined {
-  const raw = agentPresetTargetOf(exec)
-  if (raw === undefined) return undefined
-  const rolePresets = config.rolePresets
-  const normalized = normalizeAssignmentRole(raw)
-  // see packages/dsh/src/gates/dispatch-core.ts (isAuthorizedMgrChild) — mgr wins over key order.
-  const mgrPreset = rolePresets?.[MGR_CHILD_DISPATCH_BINDING]?.trim()
-  if (
-    normalized === MGR_CHILD_DISPATCH_BINDING
-    || (typeof mgrPreset === 'string' && mgrPreset !== '' && mgrPreset === raw)
-  ) {
-    return [MGR_CHILD_DISPATCH_BINDING]
-  }
-  if (rolePresets !== undefined) {
-    const roles: string[] = []
-    for (const [role, preset] of Object.entries(rolePresets)) {
-      if (typeof preset === 'string' && preset.trim() === raw) roles.push(role)
-    }
-    if (roles.length > 0) return roles
-  }
-  if (CANONICAL_ROLE_IDS.includes(normalized)) return [raw]
-  if (DISPATCH_CALLER_IDENTITIES.some((identity) => identity === normalized)) return [raw]
-  if (Object.hasOwn(RESERVED_AGENT_PRESET_ROLES, normalized)) return [raw]
-  return undefined
-}
 
 function roleMismatchViolation(executeAs: string, roles: readonly string[]): ValidationResult {
   return {
@@ -138,7 +80,6 @@ async function gateAssignmentText(
   exec: ToolExecution,
   prompt: string,
   hintReadOf: () => SessionHintRead,
-  enforceCallerOnPlainPrompt = false,
 ): Promise<PreToolDecision | undefined> {
   const toolName = exec.name
   const target = resolveAgentPresetTargets(config, exec)
@@ -155,7 +96,6 @@ async function gateAssignmentText(
   // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
   const assignmentShaped = isAssignmentShaped(prompt) || /^[ \t]*Assignment file:[ \t]*\S/m.test(prompt)
   if (!assignmentShaped) {
-    if (!enforceCallerOnPlainPrompt) return undefined
     // A spawn target (`agent_preset`) must be validated even for a known
     // delegating caller: the plain-prompt early pass skips the engine's
     // target authorization otherwise.
@@ -272,7 +212,7 @@ async function gateAssignmentText(
  * non-Assignment text from a known delegating caller is a pure pass-through
  * (undefined) — ordinary team coordination text is never a false positive.
  * Empty-binding, leaf/`drt`, and unknown callers flow into the engine
- * composition (`enforceCallerOnPlainPrompt = true`).
+ * composition.
  *
  * The caller invokes this ONLY for a name {@link isTeamDispatchTool} owns, and
  * treats its result — `undefined` included — as TERMINAL for that name, so a
@@ -292,7 +232,7 @@ async function gateTeamDispatch(
   const carrier = TEAM_DISPATCH_TOOLS[exec.name]
   const text = asRecord(exec.arguments)?.[carrier]
   if (typeof text !== 'string') return undefined
-  return gateAssignmentText(ctx, harnessDir, config, adapter, exec, text, hintReadOf, true)
+  return gateAssignmentText(ctx, harnessDir, config, adapter, exec, text, hintReadOf)
 }
 
 /**
@@ -334,7 +274,7 @@ async function gateDispatch(
   const args = asRecord(exec.arguments)
   const prompt = typeof args?.prompt === 'string' ? args.prompt : undefined
   if (prompt === undefined) return undefined
-  return gateAssignmentText(ctx, harnessDir, config, adapter, exec, prompt, hintReadOf, true)
+  return gateAssignmentText(ctx, harnessDir, config, adapter, exec, prompt, hintReadOf)
 }
 
 

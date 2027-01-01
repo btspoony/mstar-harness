@@ -125,17 +125,22 @@ import { isAbsolute, resolve } from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { resolveHarnessDir } from '@mstar-harness/engine/kernel'
-import { parseAssignmentFields, readAssignmentSource } from '@mstar-harness/engine/run'
+import { applyEnforcement, CANONICAL_ROLE_IDS, normalizeAssignmentRole, resolveHarnessDir } from '@mstar-harness/engine/kernel'
+import type { ValidationResult } from '@mstar-harness/engine/kernel'
+import { composeDispatchGate, parseAssignmentFields, readAssignmentSource } from '@mstar-harness/engine/run'
 import type { AssignmentSourceResult } from '@mstar-harness/engine/run'
 import {
+  formatViolation,
   isLiveConfigRef,
+  MGR_CHILD_DISPATCH_BINDING,
   packagedAgentsDir,
   sessionCwdOf,
   type Config,
   type LiveConfigRef,
 } from './_shared.ts'
 import { ROLE_ID_PATTERN, subagentRoleIds } from './agent-personas.ts'
+import { resolveDispatchHard } from './dispatch-assignment.ts'
+import { dispatchCallerOf, hasTerminalRefusal, resolveAgentPresetRoles } from './dispatch-core.ts'
 import { fallbacksMounted } from './fallbacks-probe.ts'
 import { legacyAssignmentShape } from '@mstar-harness/engine/run'
 
@@ -395,7 +400,7 @@ export function registerRolePersonaChannel(ctx: Context, config: Config): void {
     const value: unknown = next()
     if (name !== SUBAGENTS_SERVICE) return value
     try {
-      return wrapSubagentsService(value, rolePresets, state, ctx, readRoleGate, declaredRoleIds)
+      return wrapSubagentsService(value, config, state, ctx, readRoleGate, declaredRoleIds)
     } catch (error) {
       // Contained: an internal wrap error degrades to the raw service —
       // delivery is skipped, the runtime is untouched.
@@ -1347,7 +1352,7 @@ function bridgeableRoleId(decision: RoleGateDecision, prompt: string, canonicalB
  */
 function wrapSubagentsService(
   value: unknown,
-  rolePresets: Config['rolePresets'],
+  config: Config,
   state: ChannelState,
   ctx: Context,
   readRoleGate: () => RoleGateMode,
@@ -1358,6 +1363,7 @@ function wrapSubagentsService(
   if (typeof service.startActivation !== 'function' || typeof service.getProvider !== 'function') return value
   const cached = wrapperCache.get(value)
   if (cached !== undefined && cached.state === state) return cached.wrapper
+  const rolePresets = config.rolePresets
   const wrapper: SubagentsServiceView = Object.create(value)
   // Wrapper brand (seam-probe assertion target): a NON-enumerable symbol own
   // property — invisible to Object.keys/spread/JSON, so the wrapper's key
@@ -1376,6 +1382,7 @@ function wrapSubagentsService(
     let roleGateError: unknown
     let bridgeContext = false
     let canonicalBridge = false
+    let dispatchHarnessDir: string | null = null
     try {
       // The child's EFFECTIVE start directory — an omitted/relative cwd
       // inherits the parent's CURRENT directory (the working-directory
@@ -1383,6 +1390,8 @@ function wrapSubagentsService(
       // the harness predicate (an omitted cwd is never a non-harness
       // exemption).
       const startDirectory = effectiveStartDirectory(spec, currentDirectoryOf(spec.parent, ctx))
+      const harnessDir = harnessRootFor(startDirectory)
+      dispatchHarnessDir = harnessDir
       // compass D14 — ONE assignment-source resolution for this start: the
       // pre-execution gate's own resolution when THIS call traversed it
       // (`handOffResolvedCarrier`), else this seam resolves against the
@@ -1394,7 +1403,7 @@ function wrapSubagentsService(
       // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
       const carrierText = promptText(spec)
       const assignmentSource = takeResolvedCarrier()
-        ?? readAssignmentSource(carrierText, { harnessDir: harnessRootFor(startDirectory) })
+        ?? readAssignmentSource(carrierText, { harnessDir })
       carrier = assignmentSource.ok && assignmentSource.text !== carrierText
         ? foldPromptText(spec, assignmentSource.text)
         : spec
@@ -1456,6 +1465,64 @@ function wrapSubagentsService(
     }
     if (roleGateError !== undefined && !mergeWarned) {
       log('warn', `role gate degraded to pass-through for provider '${spec.provider}' (subagent start unaffected): ${errorMessage(roleGateError)}`)
+    }
+    // Native start boundary: EVERY effective spawn target — mapped preset
+    // (tool default or role preset) and prompt-derived execute_as after the
+    // role gate repair / carrier fold — must pass the shared dispatch matrix
+    // and caller-scoped anti-recursion gate before the provider is called.
+    // Unmapped custom presets resolve to no target and pass through. A plain
+    // prompt with no target still passes the empty/leaf caller check. Terminal
+    // violations refuse in every mode; non-terminal violations (caller.unknown)
+    // refuse under hard enforcement and warn when soft.
+    // see skills/mstar-dispatch-gates/SKILL.md
+    const dispatchTargets = new Set<string>(resolveAgentPresetRoles(config, merged.agentPreset) ?? [])
+    let dispatchText = ''
+    try {
+      dispatchText = promptText(merged)
+      const executeAs = (parseAssignmentFields(dispatchText).executeAs ?? '').trim()
+      if (executeAs !== '') dispatchTargets.add(normalizeAssignmentRole(executeAs))
+      // Prompt role FIELDS are effective spawn targets only when they name a
+      // dispatch-matrix role (canonical leaf role or mgr); prose tokens and
+      // non-canonical words never bind execute_as and stay ignored.
+      // see skills/mstar-dispatch-gates/SKILL.md
+      const declared = roleCandidates(maskFencedCodeBlocks(dispatchText), declaredRoleIds)
+      for (const role of declared.fields) {
+        const normalized = normalizeAssignmentRole(role)
+        if (normalized === MGR_CHILD_DISPATCH_BINDING || CANONICAL_ROLE_IDS.includes(normalized)) {
+          dispatchTargets.add(normalized)
+        }
+      }
+    } catch {
+      // Prompt projection errors already degrade contained in the role gate and
+      // preset merge; keep the original degraded-to-pass-through contract.
+      // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
+    }
+    const dispatchCaller = dispatchCallerOf(config, spec.parent)
+    const envIdentity = process.env.MSTAR_SESSION_IDENTITY
+    const dispatchViolations: ValidationResult[] = []
+    const seenDispatchCodes = new Set<string>()
+    for (const target of dispatchTargets.size === 0 ? [undefined] : [...dispatchTargets]) {
+      const targetGate = composeDispatchGate('', {
+        caller: dispatchCaller,
+        envIdentity,
+        callerRequired: true,
+        ...(target === undefined ? {} : { target }),
+      })
+      for (const violation of targetGate.violations) {
+        if (seenDispatchCodes.has(violation.code)) continue
+        seenDispatchCodes.add(violation.code)
+        dispatchViolations.push(violation)
+      }
+    }
+    if (dispatchViolations.length > 0) {
+      const dispatchHard = resolveDispatchHard(dispatchHarnessDir, config, dispatchText)
+      const terminal = hasTerminalRefusal(dispatchViolations)
+      const verdict = applyEnforcement({ ok: false, violations: dispatchViolations }, { hard: dispatchHard })
+      const formatted = dispatchViolations.map(formatViolation).join('\n')
+      if (terminal || verdict.hardBlocked === true) {
+        throw new Error(`subagent dispatch refused at native start — dispatch gate refused it:\n${formatted}`)
+      }
+      log('warn', `subagent dispatch advisory at native start (dispatch proceeded):\n${formatted}`)
     }
     // The optional fallbacks plugin reads its role from the body-label header,
     // not from front matter — bridge the declaration it cannot see; the
