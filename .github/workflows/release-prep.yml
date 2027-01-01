@@ -114,6 +114,8 @@ jobs:
             echo
             echo "Merging this PR publishes the five npm packages (@mstar-harness/engine, cli, opencode-v2, dsh, omp), pushes tag v${VERSION}, and creates the GitHub Release with the Qoder plugin ZIP."
             echo
+            echo '> **Before merging:** checks on this bot-created PR may wait for approval (`action_required`); approve and re-run them before merging. A repository `RELEASE_PREP_TOKEN` secret avoids the wait.'
+            echo
             echo "## Changelog"
             echo
             cat /tmp/notes.md
