@@ -28,7 +28,7 @@ Hand-authored cells need pointers (`path:line@sha`, `URL`, artifact ID) or `unkn
 
 Exclude historical scorecards/scores and markers `scorecard.json`, `verify-scorecard-v<n>`, `health_pct`, `Health: <n>/100`; `verify packet`/`verify record` refuse them as `verify.packet-contaminated`. Generate scorecards from frozen blind rows after judgment, outside the packet.
 
-Owning workflow: `verify record --scorecard-file <abs-path> --min-confidence <0..100>`. Invalid input refuses `verify.scorecard-invalid`; missing scorecard, blocker mismatch or low confidence refuses `verify.confidence-below-floor` without persisting. `beta / uncalibrated` scores never auto-release work.
+Workflow: `verify record --scorecard-file <abs-path> --min-confidence <0..100>`. Invalid input refuses `verify.scorecard-invalid`; on `on-track`, blocker mismatch always refuses `verify.confidence-below-floor`; missing scorecard/low confidence refuses only with `--min-confidence` (non-`on-track` unblocked), without persisting. `beta / uncalibrated` scores never auto-release.
 
 ## Hard blockers
 

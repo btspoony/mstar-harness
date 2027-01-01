@@ -4,7 +4,7 @@ Authority: `verify-scorecard-v1.0-beta.1`; runtime SSOT: `packages/engine/src/do
 
 ## Dimensions and weights
 
-`goal_attainment` 30; `requirement_fidelity` 20; `prototype_fidelity` 20; `behavior_coverage` 20; `scope_discipline` 10. Freeze claim rows; use each dimension's lowest supported material case. Missing evidence that could change a rating yields `abstained` plus the smallest next check; non-applicable prototype work is `na` with a reason. Neither fabricates zero or satisfies missing evidence. Preserve owed/reached/compared counts and pointers.
+`goal_attainment` 30; `requirement_fidelity` 20; `prototype_fidelity` 20; `behavior_coverage` 20; `scope_discipline` 10. Freeze claim rows; every claim adds its mismatch/missing penalty by severity (engine values); material missing without mismatch yields `abstained` + smallest next check; non-applicable prototype is `na` with reason. Neither fabricates zero or satisfies missing evidence. Preserve owed/reached/compared counts and pointers.
 
 ## Anti-dilution health
 
@@ -22,7 +22,7 @@ Nine cap codes may lower confidence: `empty_claims`, `evidence_missing_verdict`,
 
 ## Recording
 
-`verify record --scorecard-file <abs-path> --min-confidence <0..100>` accepts engine-defined input JSON only: no precomputed fields, unknown enums, duplicate claim ids or non-integer counts. The engine derives and additively persists the scorecard. Invalid input refuses `verify.scorecard-invalid`; missing scorecard, blocker mismatch or confidence below the floor refuses `verify.confidence-below-floor` without persisting.
+`verify record --scorecard-file <abs-path> --min-confidence <0..100>` accepts engine input JSON only: no precomputed fields, unknown enums, duplicate claim ids or non-integer counts. The engine derives and persists it additively. Invalid input refuses `verify.scorecard-invalid`; on `on-track`, blocker mismatch always refuses `verify.confidence-below-floor`; missing scorecard/low confidence refuses only under `--min-confidence` (non-`on-track` unblocked), unpersisted.
 
 ## Calibration and decision boundary
 
