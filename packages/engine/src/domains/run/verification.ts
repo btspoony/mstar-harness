@@ -14,6 +14,7 @@ import {
   readSync,
   realpathSync,
   statSync,
+  type Stats,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import {
@@ -28,6 +29,14 @@ import {
   detectEmbeddedUnitOnlyRunner,
   warnUnitOnlyBehavioralProbes,
 } from "./verification-probe.js";
+import {
+  computeVerificationScorecard,
+  evaluateVerificationScorecardGate,
+  isGateMinConfidenceValue,
+  normalizeScorecardInput,
+  type VerificationScorecard,
+  type VerificationScorecardInput,
+} from "./verification-scorecard.js";
 import {
   BASE_STATUSES,
   type BaseStatus,
@@ -115,6 +124,7 @@ export type VerificationAttempt = {
   ability_to_fail?: string | null;
   goal_contract_revision?: string;
   prototype_revision?: string;
+  scorecard?: VerificationScorecard;
   recorded_at: string;
 };
 
@@ -258,6 +268,8 @@ export type RecordVerificationInput = {
   fixtureFile?: string;
   baseStatus?: BaseStatus;
   baseReason?: string;
+  scorecardFile?: string;
+  minConfidence?: number | null;
   cwd?: string;
   lang?: ProcessLanguage;
   userHome?: string;
@@ -3619,6 +3631,138 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       }
     }
 
+    const scorecardRecovery = `mstar verify record --run ${input.runId}${manifest.plan_id !== "ad-hoc" ? ` --plan ${manifest.plan_id}` : ""} --cp ${cp} --verdict ${input.verdict} --scorecard-file <abs-path>`;
+    const rejectScorecard = (issueCode: string, message: string): never => {
+      throw new VerificationError(
+        "verify.scorecard-invalid",
+        `${message}. ${scorecardRecovery}.`,
+        {
+          field: "scorecardFile",
+          issue_code: issueCode,
+          recovery: scorecardRecovery,
+        },
+      );
+    };
+    if (
+      input.minConfidence !== undefined &&
+      input.minConfidence !== null &&
+      !isGateMinConfidenceValue(input.minConfidence)
+    ) {
+      const invalidGate = evaluateVerificationScorecardGate({
+        verdict: input.verdict,
+        scorecard: null,
+        minConfidence: input.minConfidence,
+      });
+      const recovery = invalidGate.recovery ?? scorecardRecovery;
+      throw new VerificationError(
+        "verify.confidence-below-floor",
+        `Invalid --min-confidence: ${invalidGate.reason}. ${recovery}`,
+        {
+          gate_code: invalidGate.code,
+          reason: invalidGate.reason,
+          recovery,
+          field: "minConfidence",
+        },
+      );
+    }
+    let scorecard: VerificationScorecard | undefined;
+    const scorecardFile = input.scorecardFile?.trim() ?? "";
+    if (scorecardFile !== "") {
+      if (!isAbsolute(scorecardFile)) {
+        rejectScorecard("invalid-shape", "scorecardFile must be an absolute path");
+      }
+      let stats: Stats;
+      try {
+        stats = lstatSync(scorecardFile);
+      } catch {
+        return rejectScorecard("invalid-shape", `scorecardFile does not exist: ${scorecardFile}`);
+      }
+      if (stats.isSymbolicLink() || !stats.isFile()) {
+        rejectScorecard("invalid-shape", "scorecardFile must be a regular file and must not be a symlink");
+      }
+      let rawText: string;
+      try {
+        rawText = readFileSync(scorecardFile, "utf8");
+      } catch (error) {
+        return rejectScorecard("invalid-shape", `Failed to read scorecardFile: ${(error as Error).message}`);
+      }
+      let rawScorecard: unknown;
+      try {
+        rawScorecard = JSON.parse(rawText);
+      } catch {
+        return rejectScorecard("invalid-shape", "scorecardFile is not valid JSON");
+      }
+      const hasPrototype =
+        manifest.prototype_revision !== "N/A" && manifest.prototype_revision.trim() !== "";
+      const normalized = normalizeScorecardInput(rawScorecard, {
+        verdict: input.verdict,
+        surface: manifest.verification_surface,
+        hasPrototype,
+      });
+      if (!normalized.ok) {
+        return rejectScorecard(
+          normalized.issue.code,
+          `scorecardFile rejected (${normalized.issue.code} at ${normalized.issue.field}): ${normalized.issue.message}`,
+        );
+      }
+      const normalizedInput: VerificationScorecardInput = normalized.input;
+      if (manifest.verification_surface === "visual") {
+        const prototypeCaptureCandidates = [
+          join(paths.evidenceRoot, "prototype", attemptId, "captures"),
+          join(paths.evidenceRoot, "prototype", "captures"),
+        ];
+        const baseCaptureCandidates = [join(paths.evidenceRoot, "base", attemptId, "captures")];
+        const cpMetricsPath = findDesignMetricsFile(
+          cpCaptureDirs(paths.evidenceRoot, cp, attemptId, input.cpObservationPath),
+        );
+        const prototypeMetricsPath = findDesignMetricsFile(prototypeCaptureCandidates);
+        const baseMetricsPath = findDesignMetricsFile(baseCaptureCandidates);
+        const cpMetrics = loadDesignMetrics(cpMetricsPath);
+        const prototypeMetrics = loadDesignMetrics(prototypeMetricsPath);
+        const baseMetrics = loadDesignMetrics(baseMetricsPath);
+        const evaluation =
+          cpMetrics !== null || prototypeMetrics !== null
+            ? evaluateDesignMetrics(cpMetrics, prototypeMetrics, baseMetrics)
+            : null;
+        if (evaluation !== null) {
+          normalizedInput.signals = {
+            ...normalizedInput.signals,
+            design_metrics_hard_failures: Math.max(
+              normalizedInput.signals.design_metrics_hard_failures,
+              evaluation.hardFailures.length,
+            ),
+            design_metrics_advisories: Math.max(
+              normalizedInput.signals.design_metrics_advisories,
+              evaluation.advisories.length,
+            ),
+          };
+        }
+      }
+      scorecard = computeVerificationScorecard(normalizedInput);
+    }
+    if (input.verdict === "on-track") {
+      const gate = evaluateVerificationScorecardGate({
+        verdict: input.verdict,
+        scorecard: scorecard ?? null,
+        minConfidence: input.minConfidence ?? null,
+      });
+      if (!gate.pass) {
+        const recovery = gate.recovery ?? scorecardRecovery;
+        throw new VerificationError(
+          "verify.confidence-below-floor",
+          `Scorecard gate refused on-track attempt (${gate.code}): ${gate.reason}. ${recovery}`,
+          {
+            gate_code: gate.code,
+            reason: gate.reason,
+            recovery,
+            min_confidence: gate.min_confidence,
+            confidence_pct: gate.confidence_pct,
+            health_pct: gate.health_pct,
+          },
+        );
+      }
+    }
+
     const now = new Date().toISOString();
     const attempt: VerificationAttempt = {
       attempt_id: attemptId,
@@ -3638,6 +3782,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       prototype_revision: manifest.prototype_revision,
       recorded_at: now,
     };
+    if (scorecard !== undefined) attempt.scorecard = scorecard;
     manifest.attempts.push(attempt);
 
     let memo: VerificationMemo | null = null;

@@ -79,6 +79,8 @@ type VerifyInput = {
   report?: string;
   summary?: string;
   packet?: string;
+  scorecardFile?: string;
+  minConfidence?: string | number;
   counterexample?: string;
   gap?: string;
   scope?: string;
@@ -162,6 +164,8 @@ const inputSchemas: Record<VerifyVerb, z.ZodType<VerifyInput>> = {
     report: absolutePath.optional(),
     summary: z.string().optional(),
     packet: absolutePath.optional(),
+    scorecardFile: absolutePath.optional(),
+    minConfidence: z.union([z.string(), z.number()]).optional(),
     baseObservation: absolutePath.optional(),
     cpObservation: absolutePath.optional(),
     baseStatus: z.enum(BASE_STATUSES).optional(),
@@ -431,7 +435,11 @@ function failed(
                 ? "Inspect the resolved memo with mstar verify status --run <id> [--plan <plan-id>]; resolved memos are immutable, so record a new attempt with mstar verify record --run <id> [--plan <plan-id>] --cp <CPk> --verdict <verdict> if verification changed."
                 : error.code === "verify.recovery-invalid"
                   ? "For fixed-and-reverified, record a post-failure on-track attempt for the same CP (optionally pass --recovery-attempt <attempt-id>), then retry mstar verify resolve-memo --run <id> [--plan <plan-id>] --memo <memo-id> --disposition fixed-and-reverified; for owner-waived, pass a non-empty --reason <text> and record a matching active Owner decision receipt via mstar view decide (owner-decisions.md) or --owner-waiver-receipt <OD-NNN|dec-...> first."
-                  : id === "verify.init"
+                  : error.code === "verify.scorecard-invalid"
+                    ? "Fix the scorecard JSON file (no computed fields, unknown enums, duplicate claim ids, symlinks, or conflicting signals), then retry mstar verify record --run <id> [--plan <plan-id>] --cp <CPk> --verdict <verdict> --scorecard-file <abs-path>."
+                    : error.code === "verify.confidence-below-floor"
+                      ? "Record the actual non-on-track verdict, raise scorecard confidence to meet the floor, or remove --min-confidence, then retry mstar verify record --run <id> [--plan <plan-id>] --cp <CPk> --verdict <verdict> --scorecard-file <abs-path> [--min-confidence <0..100>]."
+                      : id === "verify.init"
                     ? "Correct the inputs and rerun mstar verify init --run <id> --plan <plan-id>."
                     : id === "verify.packet"
                       ? error.code === "verify.invalid-input" && error.details.field === "designMetrics"
@@ -597,6 +605,17 @@ async function execute(id: string, input: VerifyInput, context: InvocationContex
         ...(data.report === undefined ? {} : { reportPath: data.report }),
         ...(data.summary === undefined ? {} : { summary: data.summary }),
         ...(data.packet === undefined ? {} : { packetPath: data.packet }),
+        ...(data.scorecardFile === undefined ? {} : { scorecardFile: data.scorecardFile.trim() }),
+        ...(data.minConfidence === undefined
+          ? {}
+          : {
+              minConfidence:
+                typeof data.minConfidence === "number"
+                  ? data.minConfidence
+                  : data.minConfidence.trim() === ""
+                    ? Number.NaN
+                    : Number(data.minConfidence.trim()),
+            }),
         ...(data.baseObservation === undefined ? {} : { baseObservationPath: data.baseObservation }),
         ...(data.cpObservation === undefined ? {} : { cpObservationPath: data.cpObservation }),
         ...(data.baseStatus === undefined ? {} : { baseStatus: data.baseStatus }),
@@ -834,6 +853,8 @@ const contract: Record<VerifyVerb, {
       { key: "report", flags: "--report <abs-path>", required: false, help: "Optional report file path; inline --summary can be used instead." },
       { key: "summary", flags: "--summary <text>", required: false, help: "Short attempt summary rendered in digest.md." },
       { key: "packet", flags: "--packet <abs-path>", required: false, help: "Path to the blind verification packet inside the evidence packets directory." },
+      { key: "scorecardFile", flags: "--scorecard-file <abs-path>", required: false, help: "Optional absolute path to a Verification Scorecard JSON file; validated, cross-checked against recorded signals, fused with design-metrics.json, and persisted on the attempt." },
+      { key: "minConfidence", flags: "--min-confidence <0..100>", required: false, help: "Optional integer confidence floor (0-100) for on-track records; fails closed with verify.confidence-below-floor when the scorecard is missing, below the floor, or has a blocker mismatch, and names the executable retry command." },
       { key: "goal", flags: "--goal <text>", required: false, help: "Goal Contract for a lazy-init ad-hoc workspace when no plan exists." },
       { key: "goalFile", flags: "--goal-file <abs-path>", required: false, help: "Goal Contract file for a lazy-init ad-hoc workspace; --goal takes precedence." },
       { key: "prototypeRevision", flags: "--prototype-revision <rev>", required: false, help: "Prototype baseline revision for lazy-init or conflict checking; defaults to ad-hoc when --prototype-file is given without a plan." },
