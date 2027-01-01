@@ -2,7 +2,7 @@
  * see packages/dsh/src/gates/role-persona.ts
  */
 import { Context, Service } from '@deepseek-ai/cordis'
-import { describe, expect, it, afterEach } from 'bun:test'
+import { describe, expect, it, afterEach, beforeEach } from 'bun:test'
 import type { SubagentActivationSpec, SubagentRuntime } from '@deepseek-ai/dsh-subagent'
 import * as fallbacksModule from 'dsh-llm-fallbacks'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -37,11 +37,18 @@ usePlainCwd()
 
 let booted: BootResult | undefined
 const tempRoots: string[] = []
+const originalSessionIdentity = process.env.MSTAR_SESSION_IDENTITY
+
+beforeEach(() => {
+  delete process.env.MSTAR_SESSION_IDENTITY
+})
 
 afterEach(async () => {
   await booted?.dispose()
   booted = undefined
   await Promise.all(tempRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+  if (originalSessionIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY
+  else process.env.MSTAR_SESSION_IDENTITY = originalSessionIdentity
 })
 
 async function makeTempRoot(prefix: string): Promise<string> {
@@ -54,15 +61,15 @@ const EXECUTE_AS = 'fullstack-dev'
 const PRESET_ID = 'mstar-execute'
 const PRESET_ID_ALT = 'mstar-reviewer'
 const UNDECLARED_PRESET_ID = 'ghost-preset'
-const UNMAPPED_ROLE = 'scout'
+const UNMAPPED_ROLE = 'architect'
 
 const ASSIGNMENT_PROMPT = `---\nexecute_as: ${EXECUTE_AS}\ndelegation: forbidden\ntask_category: logic\n---\n\nImplement the assigned work.`
 const PLAIN_PROMPT = 'Summarize the attached file.'
 
-type RecordedRequest = { agentPreset?: string; cwd?: string; prompt?: unknown }
+type RecordedRequest = { agentPreset?: string; cwd?: string; parent?: unknown; prompt?: unknown }
 const textPrompt = (text: string): RecordedRequest => ({ prompt: [{ type: 'text', text }] })
 const specFor = (provider: string, request: RecordedRequest, extra: Record<string, unknown> = {}): SubagentActivationSpecView =>
-  ({ provider, ...request, signal: new AbortController().signal, ...extra }) as unknown as SubagentActivationSpecView
+  ({ provider, ...(request.parent === undefined ? { parent: { session: { header: {} } } } : {}), ...request, signal: new AbortController().signal, ...extra }) as unknown as SubagentActivationSpecView
 
 async function withCapturedLogs<T>(fn: (captured: Array<[RolePersonaLogLevel, string]>) => Promise<T> | T): Promise<T> {
   const captured: Array<[RolePersonaLogLevel, string]> = []
@@ -82,6 +89,7 @@ async function bootWithProvider(
   const app = booted = await bootApp({
     subagents: 'fake',
     agentPresetsService: [PRESET_ID, PRESET_ID_ALT],
+    dispatchBinding: 'pm',
     rolePresets: { [EXECUTE_AS]: PRESET_ID },
     ...bootOverrides,
   })
@@ -370,7 +378,7 @@ describe('native role-preset channel — Config.rolePresets → SubagentStartReq
     expect(provider.starts[0]!.request.agentPreset).toBe(PRESET_ID)
 
     await app.pluginFiber!.dispose()
-    const second = await app.ctx.use(plugin, { harnessDir: app.harnessDir, rolePresets: { [EXECUTE_AS]: PRESET_ID_ALT } })
+    const second = await app.ctx.use(plugin, { harnessDir: app.harnessDir, dispatchBinding: 'pm', rolePresets: { [EXECUTE_AS]: PRESET_ID_ALT } })
     try {
       await withCapturedLogs(async (captured) => {
         await startActivationViaNativeChannel(app, specFor('fake-spawn', textPrompt(ASSIGNMENT_PROMPT)))
@@ -393,6 +401,96 @@ describe('native role-preset channel — Config.rolePresets → SubagentStartReq
   })
 })
 
+const rootParent = { session: { header: {} } }
+const childParent = { session: { header: { parentSession: 'root-session' } } }
+
+describe('native start boundary — DISPATCH_MATRIX / caller-scoped anti-recursion', () => {
+  it('(g1-a) pm root cannot derive mgr through a Role: prompt field', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'pm' })
+    await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      prompt: [{ type: 'text', text: '## Assignment\n\nRole: `mgr`\n\n## Task\n\nDo it.' }],
+      cwd: app.root,
+      parent: rootParent,
+    }))).rejects.toThrow(/dispatch\.target\.mgr-unauthorized/)
+    expect(provider.starts).toHaveLength(0)
+  })
+
+  it('(g1-b) drt root cannot spawn with a mapped tool-default agentPreset', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'drt' })
+    await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      ...textPrompt(ASSIGNMENT_PROMPT),
+      agentPreset: PRESET_ID,
+      cwd: app.root,
+      parent: rootParent,
+    }))).rejects.toThrow(/dispatch\.anti-recursion\.zero-delegation/)
+    expect(provider.starts).toHaveLength(0)
+  })
+
+  it('(g1-b2) drt root cannot spawn a leaf with a plain prompt', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'drt', roleGate: 'off' })
+    await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      ...textPrompt('Do the work directly.'),
+      cwd: app.root,
+      parent: rootParent,
+    }))).rejects.toThrow(/dispatch\.anti-recursion\.zero-delegation/)
+    expect(provider.starts).toHaveLength(0)
+  })
+
+  it.each([
+    ['plain prompt', () => ({ ...textPrompt('Do the work directly.'), cwd: undefined }), 'off'],
+    ['tool-default preset', () => ({ ...textPrompt(ASSIGNMENT_PROMPT), agentPreset: PRESET_ID }), undefined],
+  ] as const)('(g1-c) child parent cannot spawn with %s', async (_name, requestOf, roleGate) => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, {
+      dispatchBinding: 'pm',
+      ...(roleGate === undefined ? {} : { roleGate }),
+    })
+    const request = { ...requestOf(), cwd: app.root, parent: childParent }
+    await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', request)))
+      .rejects.toThrow(/dispatch\.anti-recursion\.empty-binding/)
+    expect(provider.starts).toHaveLength(0)
+  })
+
+  it.each([
+    ['missing parent', undefined],
+    ['unparseable parent', {}],
+  ] as const)('(g1-d) %s fails closed with empty-binding', async (_name, parent) => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'pm' })
+    const spec = {
+      provider: 'fake-spawn',
+      ...textPrompt(ASSIGNMENT_PROMPT),
+      cwd: app.root,
+      signal: new AbortController().signal,
+      ...(parent === undefined ? {} : { parent }),
+    } as unknown as SubagentActivationSpecView
+    await expect(startActivationViaNativeChannel(app, spec))
+      .rejects.toThrow(/dispatch\.anti-recursion\.empty-binding/)
+    expect(provider.starts).toHaveLength(0)
+  })
+
+  it.each(['orche', 'pm'] as const)('(g1-e) %s root may dispatch a canonical leaf role with its mapped preset', async (binding) => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: binding })
+    await startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      ...textPrompt(ASSIGNMENT_PROMPT),
+      cwd: app.root,
+      parent: rootParent,
+    }))
+    expect(provider.starts).toHaveLength(1)
+    expect(provider.starts[0]!.request.agentPreset).toBe(PRESET_ID)
+  })
+
+  it.each(['pm', 'orche'] as const)('(g1-f) %s root passes through an unmapped custom agentPreset', async (binding) => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: binding, roleGate: 'off' })
+    await startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      ...textPrompt('Do the work directly.'),
+      agentPreset: 'custom-preset',
+      cwd: app.root,
+      parent: rootParent,
+    }))
+    expect(provider.starts).toHaveLength(1)
+    expect(provider.starts[0]!.request.agentPreset).toBe('custom-preset')
+  })
+})
+
 class RecordingSubagents extends Service {
   readonly specs: Array<Record<string, unknown>> = []
   constructor(ctx: Context) { super(ctx, 'subagents') }
@@ -412,7 +510,7 @@ describe('native role-preset channel — wrapper mechanics', () => {
     new FakeLoaderRegistry(ctx)
     new FakeAgentPresetRegistry(ctx, { declared: [PRESET_ID, PRESET_ID_ALT] })
     const service = new RecordingSubagents(ctx)
-    await ctx.use(plugin, { harnessDir: join(root, '.mstar'), rolePresets: { [EXECUTE_AS]: PRESET_ID } })
+    await ctx.use(plugin, { harnessDir: join(root, '.mstar'), dispatchBinding: 'pm', rolePresets: { [EXECUTE_AS]: PRESET_ID } })
     try {
       const spec = specFor('fake-spawn', textPrompt(ASSIGNMENT_PROMPT), { label: 'child label', childId: 'child-1', delivery: 'caller' })
       const { promise, resolve, reject } = Promise.withResolvers<unknown>()

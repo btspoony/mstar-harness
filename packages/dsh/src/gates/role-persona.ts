@@ -125,10 +125,12 @@ import { isAbsolute, resolve } from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { resolveHarnessDir } from '@mstar-harness/engine/kernel'
-import { parseAssignmentFields, readAssignmentSource } from '@mstar-harness/engine/run'
+import { normalizeAssignmentRole, resolveHarnessDir } from '@mstar-harness/engine/kernel'
+import type { ValidationResult } from '@mstar-harness/engine/kernel'
+import { composeDispatchGate, parseAssignmentFields, readAssignmentSource } from '@mstar-harness/engine/run'
 import type { AssignmentSourceResult } from '@mstar-harness/engine/run'
 import {
+  formatViolation,
   isLiveConfigRef,
   packagedAgentsDir,
   sessionCwdOf,
@@ -136,6 +138,7 @@ import {
   type LiveConfigRef,
 } from './_shared.ts'
 import { ROLE_ID_PATTERN, subagentRoleIds } from './agent-personas.ts'
+import { dispatchCallerOf, resolveAgentPresetRoles } from './dispatch-core.ts'
 import { fallbacksMounted } from './fallbacks-probe.ts'
 import { legacyAssignmentShape } from '@mstar-harness/engine/run'
 
@@ -395,7 +398,7 @@ export function registerRolePersonaChannel(ctx: Context, config: Config): void {
     const value: unknown = next()
     if (name !== SUBAGENTS_SERVICE) return value
     try {
-      return wrapSubagentsService(value, rolePresets, state, ctx, readRoleGate, declaredRoleIds)
+      return wrapSubagentsService(value, config, state, ctx, readRoleGate, declaredRoleIds)
     } catch (error) {
       // Contained: an internal wrap error degrades to the raw service —
       // delivery is skipped, the runtime is untouched.
@@ -1347,7 +1350,7 @@ function bridgeableRoleId(decision: RoleGateDecision, prompt: string, canonicalB
  */
 function wrapSubagentsService(
   value: unknown,
-  rolePresets: Config['rolePresets'],
+  config: Config,
   state: ChannelState,
   ctx: Context,
   readRoleGate: () => RoleGateMode,
@@ -1358,6 +1361,7 @@ function wrapSubagentsService(
   if (typeof service.startActivation !== 'function' || typeof service.getProvider !== 'function') return value
   const cached = wrapperCache.get(value)
   if (cached !== undefined && cached.state === state) return cached.wrapper
+  const rolePresets = config.rolePresets
   const wrapper: SubagentsServiceView = Object.create(value)
   // Wrapper brand (seam-probe assertion target): a NON-enumerable symbol own
   // property — invisible to Object.keys/spread/JSON, so the wrapper's key
@@ -1456,6 +1460,44 @@ function wrapSubagentsService(
     }
     if (roleGateError !== undefined && !mergeWarned) {
       log('warn', `role gate degraded to pass-through for provider '${spec.provider}' (subagent start unaffected): ${errorMessage(roleGateError)}`)
+    }
+    // Native start boundary: EVERY effective spawn target — mapped preset
+    // (tool default or role preset) and prompt-derived execute_as after the
+    // role gate repair / carrier fold — must pass the shared dispatch matrix
+    // and caller-scoped anti-recursion gate before the provider is called.
+    // Unmapped custom presets resolve to no target and pass through. A plain
+    // prompt with no target still passes the empty/leaf caller check.
+    // see skills/mstar-dispatch-gates/SKILL.md
+    const dispatchTargets = new Set<string>(resolveAgentPresetRoles(config, merged.agentPreset) ?? [])
+    try {
+      const executeAs = (parseAssignmentFields(promptText(merged)).executeAs ?? '').trim()
+      if (executeAs !== '') dispatchTargets.add(normalizeAssignmentRole(executeAs))
+    } catch {
+      // Prompt projection errors already degrade contained in the role gate and
+      // preset merge; keep the original degraded-to-pass-through contract.
+      // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
+    }
+    const dispatchCaller = dispatchCallerOf(config, spec.parent)
+    const envIdentity = process.env.MSTAR_SESSION_IDENTITY
+    const dispatchViolations: ValidationResult[] = []
+    const seenDispatchCodes = new Set<string>()
+    for (const target of dispatchTargets.size === 0 ? [undefined] : [...dispatchTargets]) {
+      const targetGate = composeDispatchGate('', {
+        caller: dispatchCaller,
+        envIdentity,
+        callerRequired: true,
+        ...(target === undefined ? {} : { target }),
+      })
+      for (const violation of targetGate.violations) {
+        if (seenDispatchCodes.has(violation.code)) continue
+        seenDispatchCodes.add(violation.code)
+        dispatchViolations.push(violation)
+      }
+    }
+    if (dispatchViolations.length > 0) {
+      throw new Error(
+        `subagent dispatch refused at native start — spawn target not authorized by DISPATCH_MATRIX:\n${dispatchViolations.map(formatViolation).join('\n')}`,
+      )
     }
     // The optional fallbacks plugin reads its role from the body-label header,
     // not from front matter — bridge the declaration it cannot see; the

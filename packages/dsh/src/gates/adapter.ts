@@ -288,7 +288,12 @@ export class DshHostAdapter extends Service implements HostAdapter {
       ? await readExecutionWorkflowSource({ harnessDir }, selectionHint)
       : undefined
     const { violations, writable } = await dispatchGateCore(this.config, harnessDir, text, assignmentSource, exec?.agent, hint, activeSource, { entries, planId, parseError: parse.parseError })
-    violations.push(...extraViolations)
+    const seenViolationCodes = new Set(violations.map((violation) => violation.code))
+    for (const violation of extraViolations) {
+      if (seenViolationCodes.has(violation.code)) continue
+      seenViolationCodes.add(violation.code)
+      violations.push(violation)
+    }
     if (exec !== undefined) {
       violations.push(...await leaseGateViolations(harnessDir, writable, assignmentSource, { entries, planId }, selectionHint, activeSource))
     }

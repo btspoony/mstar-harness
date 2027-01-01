@@ -1,6 +1,12 @@
 /** Dispatch-gate core — see docs/knowledge/architecture-patterns/dispatch-binding-fail-closed.md. */
 import { dirname } from 'node:path'
-import { isReadOnlyAssignmentRole, parseDispatchIdentity } from '@mstar-harness/engine/kernel'
+import {
+  CANONICAL_ROLE_IDS,
+  DISPATCH_CALLER_IDENTITIES,
+  isReadOnlyAssignmentRole,
+  normalizeAssignmentRole,
+  parseDispatchIdentity,
+} from '@mstar-harness/engine/kernel'
 import {
   assignmentFrontmatterEntries,
   composeDispatchGate,
@@ -117,6 +123,67 @@ export function dispatchCallerOf(config: Config, agent: unknown): string {
   const explicit = liveConfigValue(config.dispatchBinding)
   if (explicit !== undefined) return parseDispatchIdentity(explicit) ?? explicit
   return rootSessionIdentity() ?? ROOT_SESSION_DISPATCH_BINDING
+}
+
+/**
+ * The spawn target carried by `subagent` / `subagent_fork` (`agent_preset` or `agentPreset`).
+ * see skills/mstar-dispatch-gates/SKILL.md
+ */
+export function agentPresetTargetOf(exec: ToolExecution): string | undefined {
+  const args = asRecord(exec.arguments)
+  const raw = typeof args?.agent_preset === 'string' ? args.agent_preset : args?.agentPreset
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  return trimmed === '' ? undefined : trimmed
+}
+
+// see skills/mstar-dispatch-gates/SKILL.md - reserved/retired harness role names still name a role target, not an unmapped custom preset.
+export const RESERVED_AGENT_PRESET_ROLES: Readonly<Record<string, true>> = {
+  explore: true,
+  scout: true,
+  general: true,
+  'pm-iteration': true,
+  'project-manager': true,
+}
+
+/**
+ * Resolve a raw `agent_preset` value to the role targets it names. A
+ * deployed preset id maps back through `config.rolePresets` (a shared preset
+ * maps to EVERY bound role); a canonical role id, dispatch caller identity or
+ * reserved/retired harness role name is itself a target; any other custom
+ * preset id names no role, so the target/matrix check is skipped rather than
+ * refusing a valid custom-preset launch.
+ * see skills/mstar-dispatch-gates/SKILL.md
+ */
+export function resolveAgentPresetRoles(config: Config, raw: string | undefined): string[] | undefined {
+  const presetId = raw?.trim()
+  if (presetId === undefined || presetId === '') return undefined
+  const rolePresets = config.rolePresets
+  const normalized = normalizeAssignmentRole(presetId)
+  // see packages/dsh/src/gates/dispatch-core.ts (isAuthorizedMgrChild) — mgr wins over key order.
+  const mgrPreset = rolePresets?.[MGR_CHILD_DISPATCH_BINDING]?.trim()
+  if (
+    normalized === MGR_CHILD_DISPATCH_BINDING
+    || (typeof mgrPreset === 'string' && mgrPreset !== '' && mgrPreset === presetId)
+  ) {
+    return [MGR_CHILD_DISPATCH_BINDING]
+  }
+  if (rolePresets !== undefined) {
+    const roles: string[] = []
+    for (const [role, preset] of Object.entries(rolePresets)) {
+      if (typeof preset === 'string' && preset.trim() === presetId) roles.push(role)
+    }
+    if (roles.length > 0) return roles
+  }
+  if (CANONICAL_ROLE_IDS.includes(normalized)) return [presetId]
+  if (DISPATCH_CALLER_IDENTITIES.some((identity) => identity === normalized)) return [presetId]
+  if (Object.hasOwn(RESERVED_AGENT_PRESET_ROLES, normalized)) return [presetId]
+  return undefined
+}
+
+/** Resolve the spawn target carried by a delegation tool call to its role targets. */
+export function resolveAgentPresetTargets(config: Config, exec: ToolExecution): string[] | undefined {
+  return resolveAgentPresetRoles(config, agentPresetTargetOf(exec))
 }
 
 /**

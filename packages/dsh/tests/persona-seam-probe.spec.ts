@@ -60,10 +60,10 @@ function brandedWrapper(proto: object = {}, brandValue: unknown = true): object 
 }
 
 const startSpec = (text: string): Parameters<SubagentsServiceView['startActivation']>[0] =>
-  ({ provider: PROVIDER, prompt: [{ type: 'text', text }] })
+  ({ provider: PROVIDER, prompt: [{ type: 'text', text }], parent: { session: { header: {} } } })
 
 async function bootWithProvider(): Promise<{ app: BootResult; provider: FakeSubagentProvider }> {
-  booted = await bootApp({ subagents: 'fake', agentPresetsService: [PRESET], rolePresets: { [EXECUTE_AS]: PRESET } })
+  booted = await bootApp({ subagents: 'fake', agentPresetsService: [PRESET], dispatchBinding: 'pm', rolePresets: { [EXECUTE_AS]: PRESET } })
   const provider = new FakeSubagentProvider(PROVIDER, { agentPresetCapability: true })
   ;(booted.ctx.subagents as unknown as FakeSubagentService).registerProvider(provider)
   return { app: booted, provider }

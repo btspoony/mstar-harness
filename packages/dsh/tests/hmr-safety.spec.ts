@@ -209,7 +209,7 @@ describe('HMR safety — fiber.dispose removes every gate contribution', () => {
       const { promise, resolve, reject } = Promise.withResolvers<void>()
       void ctx.inject(['subagents'], (sctx) => {
         ;(sctx.subagents as unknown as FakeSubagentService)
-          .startActivation({ provider: 'fake-spawn', prompt: [{ type: 'text', text: ASSIGNMENT_PROMPT }] })
+          .startActivation({ provider: 'fake-spawn', prompt: [{ type: 'text', text: ASSIGNMENT_PROMPT }], parent: { session: { header: {} } } })
           .then(() => resolve(), reject)
       })
       return promise
@@ -217,7 +217,7 @@ describe('HMR safety — fiber.dispose removes every gate contribution', () => {
     try {
       // Mount 1 — the channel is live: a role-matched start selects the
       // role's preset in the request.
-      const fiber = await ctx.use(plugin, { harnessDir, rolePresets: { [EXECUTE_AS]: PRESET } })
+      const fiber = await ctx.use(plugin, { harnessDir, dispatchBinding: 'pm', rolePresets: { [EXECUTE_AS]: PRESET } })
       await startOnce()
       expect(provider.starts[0]!.request.agentPreset).toBe(PRESET)
 
@@ -228,7 +228,7 @@ describe('HMR safety — fiber.dispose removes every gate contribution', () => {
       expect(provider.starts[1]!.request.agentPreset).toBeUndefined()
 
       // HMR reload — a fresh fiber restores the channel.
-      const reloaded = await ctx.use(plugin, { harnessDir, rolePresets: { [EXECUTE_AS]: PRESET } })
+      const reloaded = await ctx.use(plugin, { harnessDir, dispatchBinding: 'pm', rolePresets: { [EXECUTE_AS]: PRESET } })
       await startOnce()
       expect(provider.starts[2]!.request.agentPreset).toBe(PRESET)
       await reloaded.dispose()

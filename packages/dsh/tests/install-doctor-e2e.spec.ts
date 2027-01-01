@@ -147,7 +147,7 @@ async function assertFallbacksAdvisoryOff(app: BootResult, harnessAgentsDir: str
 
 const ASSIGNMENT_PROMPT = ['---', 'execute_as: fullstack-dev', 'delegation: forbidden', 'task_category: logic', '---', '', 'Implement the assigned work.'].join('\n')
 const LEGACY_BODY_LABEL_PROMPT = ['## Assignment', '', '**Execute as**: fullstack-dev', '**Delegation**: forbidden', '**Task category**: logic', '', 'Implement the assigned work.'].join('\n')
-const activationSpec = (text: string): SubagentActivationSpecView => ({ provider: 'fake-spawn', prompt: [{ type: 'text', text }] })
+const activationSpec = (text: string): SubagentActivationSpecView => ({ provider: 'fake-spawn', prompt: [{ type: 'text', text }], parent: { session: { header: {} } } })
 const disabledFallbacksEntry = { options: { name: FALLBACKS_ENTRY_NAME, config: {} }, disabled: true, fiber: {} }
 
 let booted: BootResult | undefined
@@ -195,6 +195,7 @@ describe.skipIf(skipReason !== undefined)('install-surface doctor three-state e2
         agentsService: 'fake',
         subagents: 'fake',
         agentPresetsService: [ROLE_PRESET],
+        dispatchBinding: 'pm',
         rolePresets: { 'fullstack-dev': ROLE_PRESET },
       })
       await assertFallbacksAdvisoryOff(booted, join(hostCopyRoot, 'dsh/harness-agents'))
@@ -230,7 +231,7 @@ describe.skipIf(skipReason !== undefined)('install-surface doctor three-state e2
 
       hostCopyRoot = await hostCopyInstalledMstar(dshHome)
       const pluginModule = await import(pathToFileURL(join(hostCopyRoot, 'dsh/dist/index.js')).href)
-      booted = await bootApp({ pluginModule, agentsService: 'fake', rolePresets: { 'fullstack-dev': ROLE_PRESET } })
+      booted = await bootApp({ pluginModule, agentsService: 'fake', dispatchBinding: 'pm', rolePresets: { 'fullstack-dev': ROLE_PRESET } })
       ;(booted.ctx.get('loader') as unknown as FakeLoaderRegistry).entriesList = [disabledFallbacksEntry]
       await assertFallbacksAdvisoryOff(booted, join(hostCopyRoot, 'dsh/harness-agents'))
       await booted.dispose()

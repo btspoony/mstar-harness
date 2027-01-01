@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach } from 'bun:test'
+import { describe, expect, it, afterEach, beforeEach } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { PreToolDecision, ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
@@ -9,10 +9,17 @@ import { DEFAULT_DISPATCH_TOOLS, TEAM_DISPATCH_TOOLS } from '../src/gates/dispat
 useCleanControlRoot()
 
 let booted: BootResult | undefined
+const originalSessionIdentity = process.env.MSTAR_SESSION_IDENTITY
+
+beforeEach(() => {
+  delete process.env.MSTAR_SESSION_IDENTITY
+})
 
 afterEach(async () => {
   await booted?.dispose()
   booted = undefined
+  if (originalSessionIdentity === undefined) delete process.env.MSTAR_SESSION_IDENTITY
+  else process.env.MSTAR_SESSION_IDENTITY = originalSessionIdentity
 })
 
 const MISSING_EXECUTE_AS = `---
@@ -69,6 +76,8 @@ const childAgent = { session: { header: { parentSession: 'root-session' } } }
 
 const subagentExec = (prompt: string, agent?: unknown): ToolExecution =>
   toolExec('subagent', { description: 'probe', prompt }, agent)
+const subagentExecWithPreset = (prompt: string, agentPreset: string, agent?: unknown): ToolExecution =>
+  toolExec('subagent', { description: 'probe', prompt, agent_preset: agentPreset }, agent)
 const forkExec = (prompt: string): ToolExecution =>
   toolExec('subagent_fork', { description: 'probe', prompt })
 const teamTaskCreateExec = (description: string, agent?: unknown): ToolExecution =>
@@ -245,5 +254,49 @@ describe('team dispatch gate — gating, terminal refusals, and anti-recursion',
       expect(decision.kind).toBe('deny')
       expect(decision.kind === 'deny' && decision.reason).toContain(`(${exec.name})`)
     }
+  })
+})
+
+
+describe('dispatch deny reason — deduplicated dispatch.* violation codes', () => {
+  const PRESET_MAPPING = { 'fullstack-dev': 'mstar-execute' }
+  const PLAIN_PROMPT = 'Do the work directly without an Assignment front matter.'
+
+  const dispatchCodeCounts = (reason: string): Map<string, number> => {
+    const counts = new Map<string, number>()
+    for (const code of reason.match(/\bdispatch(?:\.[a-z0-9-]+)+/g) ?? []) {
+      counts.set(code, (counts.get(code) ?? 0) + 1)
+    }
+    return counts
+  }
+
+  const expectEachCodeOnce = (reason: string, expectedCode: string): void => {
+    const counts = dispatchCodeCounts(reason)
+    expect(counts.has(expectedCode), reason).toBe(true)
+    for (const [code, count] of counts) expect(count, `${code} in: ${reason}`).toBe(1)
+  }
+
+  it.each(['drt', 'fullstack-dev'] as const)('leaf caller (%s) with a valid agent_preset denies with each code once', async (binding) => {
+    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: binding, rolePresets: PRESET_MAPPING })
+    const { decision } = await runPreExecute(app, subagentExecWithPreset(PLAIN_PROMPT, 'mstar-execute', rootAgent))
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.zero-delegation')
+    expectEachCodeOnce(decision.kind === 'deny' ? decision.reason : '', 'dispatch.anti-recursion.zero-delegation')
+  })
+
+  it('empty-binding child with a valid agent_preset denies with each code once', async () => {
+    const app = booted = await bootApp({ enforcement: 'hard', rolePresets: PRESET_MAPPING })
+    const { decision } = await runPreExecute(app, subagentExecWithPreset(PLAIN_PROMPT, 'mstar-execute', childAgent))
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.anti-recursion.empty-binding')
+    expectEachCodeOnce(decision.kind === 'deny' ? decision.reason : '', 'dispatch.anti-recursion.empty-binding')
+  })
+
+  it('unknown caller with a valid agent_preset denies with each code once', async () => {
+    const app = booted = await bootApp({ enforcement: 'hard', dispatchBinding: 'ghost-seat', rolePresets: PRESET_MAPPING })
+    const { decision } = await runPreExecute(app, subagentExecWithPreset(PLAIN_PROMPT, 'mstar-execute', rootAgent))
+    expect(decision.kind).toBe('deny')
+    expect(decision.kind === 'deny' && decision.reason).toContain('dispatch.caller.unknown')
+    expectEachCodeOnce(decision.kind === 'deny' ? decision.reason : '', 'dispatch.caller.unknown')
   })
 })
