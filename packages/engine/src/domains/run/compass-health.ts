@@ -522,7 +522,7 @@ export function checkCompassHealth(input: CompassHealthInput): CompassHealthResu
       });
       planboardCandidates.push({
         title: "Review Owner decision overrides via OD-4",
-        reason: `${scan.decisionOverrides.length} active override/revise/note receipt(s) found across ${scan.decisionsScanned} decision(s).`,
+        reason: `${scan.decisionOverrides.length} active override/revise/note receipt(s) found across ${scan.decisionsScanned} active decision(s).`,
         suggestedCommand: planboardAddCommand(
           `Review ${scan.decisionOverrides.length} Owner decision override(s) via OD-4`,
           evidencePath,

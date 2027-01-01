@@ -795,3 +795,42 @@ describe("semantic role token completeness and contrast", () => {
     }
   });
 });
+
+describe("checkSingleSource consumerMode contract", () => {
+  const files = [
+    { file: "src/primitives/Btn.tsx", text: "export const Btn = () => <button />;\n" },
+    { file: "src/app/Page.tsx", text: 'export const Page = () => <div className="h-[13px]" />;\n' },
+  ];
+  const primitiveGlobs = ["src/primitives/**/*.{ts,tsx}"];
+  const diffRanges: ReadonlyMap<string, readonly [number, number][]> = new Map([["src/app/Page.tsx", [[1, 1]]]]);
+
+  test("skips consumer scanning and reports skipped-no-consumer-roots when hasConsumerRoots is false with diffRanges", () => {
+    const result = checkSingleSource({ files, primitiveGlobs, diffRanges, hasConsumerRoots: false });
+    expect(result.consumerMode).toBe("skipped-no-consumer-roots");
+    expect(result.checkedConsumerFiles).toBe(0);
+    expect(result.findings).toHaveLength(0);
+  });
+
+  test("reports skipped-no-consumer-roots when hasConsumerRoots is false without diffRanges", () => {
+    const result = checkSingleSource({ files, primitiveGlobs, hasConsumerRoots: false });
+    expect(result.consumerMode).toBe("skipped-no-consumer-roots");
+    expect(result.checkedConsumerFiles).toBe(0);
+  });
+
+  test("keeps diff-base mode and detects overrides when hasConsumerRoots is omitted with diffRanges", () => {
+    const result = checkSingleSource({ files, primitiveGlobs, diffRanges });
+    expect(result.consumerMode).toBe("diff-base");
+    expect(result.checkedConsumerFiles).toBe(1);
+    expect(result.findings).toEqual([expect.objectContaining({
+      rule: "consumer-override",
+      file: "src/app/Page.tsx",
+      key: "h-[13px]",
+    })]);
+  });
+
+  test("keeps skipped-no-diff-base mode when hasConsumerRoots is omitted without diffRanges", () => {
+    const result = checkSingleSource({ files, primitiveGlobs });
+    expect(result.consumerMode).toBe("skipped-no-diff-base");
+    expect(result.checkedConsumerFiles).toBe(0);
+  });
+});
