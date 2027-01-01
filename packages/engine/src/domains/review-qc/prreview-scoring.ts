@@ -5,128 +5,50 @@
  * renderer. Pure and synchronous — integer/permille arithmetic only, no clock,
  * randomness, network, store, or LLM access.
  */
-// see scripts/lint-engine-deps.ts - import-type edges count toward the cycle check, so local
-// mirrors replace a type import from prreview.ts.
-type MergeClass = "must-fix" | "should-fix" | "may-fix" | "nit";
-type PrVerdict = "ship it" | "needs fixes" | "blocked" | "incomplete";
-type PrScoreBand = "mergeable" | "good" | "pass" | "fail";
-type PrIncomplete = { reason: string; unscanned: readonly string[] };
-type PrTallyInput = {
-  unmetAc?: readonly { unsafeToShip: boolean; surface?: "implementation" | "tests" | "docs" }[];
-};
-type PrTallyResult = {
-  verdict: PrVerdict;
-  scorePct: number;
-  band: PrScoreBand;
-  tally: { mustFix: number; shouldFix: number; mayFix: number; nit: number };
-  chatHeader: string;
-  incomplete?: PrIncomplete;
-};
-type MstarReviewTally = Omit<PrTallyResult, "band" | "tally"> & {
-  band?: PrScoreBand;
-  tally: Omit<PrTallyResult["tally"], "mayFix"> & { mayFix?: number };
-  confidence?: MstarReviewConfidence;
-  dimensions?: DeliveryDimensionsBreakdown;
-  calibration_status?: CalibrationStatus;
-  score_version?: string;
-  caps?: ScoringV2CapCode[];
-};
-
-// see skills/mstar-audit/references/pr-review.md - Finding confidence vocabulary (distinct from AUDIT_CONFIDENCES HIGH/MED/LOW).
-export const FINDING_CONFIDENCES = ["high", "medium", "low"] as const;
-export type FindingConfidence = (typeof FINDING_CONFIDENCES)[number];
-
-/** Closed evidence-tier vocabulary for `mstar.review/v1` findings. */
-export const FINDING_EVIDENCE_TIERS = ["executed", "cross-file-trace", "single-file-static"] as const;
-export type FindingEvidenceTier = (typeof FINDING_EVIDENCE_TIERS)[number];
-
-/** Deterministic missing-field fallbacks (applied at scoring read time, never backfilled onto envelopes). */
-export const DEFAULT_FINDING_CONFIDENCE = "medium" as const satisfies FindingConfidence;
-export const DEFAULT_FINDING_EVIDENCE_TIER = "single-file-static" as const satisfies FindingEvidenceTier;
-
-/** Longest literal in each tuple. */
-export const FINDING_CONFIDENCE_MAX_LENGTH = 6;
-export const FINDING_EVIDENCE_TIER_MAX_LENGTH = 18;
-
-/** Closed review-confidence tier vocabulary (`high` >= 80, `medium` >= 60, else `low`). */
-export const REVIEW_CONFIDENCE_TIERS = ["high", "medium", "low"] as const;
-export type ReviewConfidenceTier = (typeof REVIEW_CONFIDENCE_TIERS)[number];
-export const REVIEW_CONFIDENCE_HIGH_MIN_PCT = 80;
-export const REVIEW_CONFIDENCE_MEDIUM_MIN_PCT = 60;
-
-/** Four fixed ASCII delivery-dimension keys (SQLite json_extract friendly). */
-export const DELIVERY_DIMENSION_KEYS = [
-  "correctness",
-  "security_contracts",
-  "spec_alignment",
-  "verification_hygiene",
-] as const;
-export type DeliveryDimensionKey = (typeof DELIVERY_DIMENSION_KEYS)[number];
-
-export const DELIVERY_DIMENSION_BASE_WEIGHTS: Readonly<Record<DeliveryDimensionKey, number>> = Object.freeze({
-  correctness: 45,
-  security_contracts: 25,
-  spec_alignment: 15,
-  verification_hygiene: 15,
-});
-
-/** Closed delivery-factor code vocabulary in canonical attribution order. */
-export const DELIVERY_FACTOR_CODES = [
-  "must-fix-finding",
-  "should-fix-finding",
-  "may-fix-finding",
-  "nit-finding",
-  "revalidation-leftover",
-  "unmet-ac-unsafe",
-  "unmet-ac-safe",
-  "unmet-ac-non-code",
-  "ci-failing",
-  "ci-pending",
-  "ci-missing",
-  "oversized-change",
-  "large-change",
-  "test-defect",
-] as const;
-export type DeliveryFactorCode = (typeof DELIVERY_FACTOR_CODES)[number];
-
-export const REVIEW_CONFIDENCE_FACTOR_KEYS = ["coverage", "depth", "verification", "spec"] as const;
-export type ReviewConfidenceFactorKey = (typeof REVIEW_CONFIDENCE_FACTOR_KEYS)[number];
-export const REVIEW_CONFIDENCE_WEIGHTS: Readonly<Record<ReviewConfidenceFactorKey, number>> = Object.freeze({
-  coverage: 40,
-  depth: 30,
-  verification: 20,
-  spec: 10,
-});
-
-/** Canonical depth vocabulary (`default` is the standard-depth member). */
-export const REVIEW_DEPTH_LEVELS = ["quick", "default", "deep"] as const;
-export type ReviewDepthLevel = (typeof REVIEW_DEPTH_LEVELS)[number];
-/** Input type accepting the legacy prose alias `standard`; canonical value is `default`. */
-export type ReviewDepthInput = ReviewDepthLevel | "standard";
-
-export const REVIEW_EMPIRICAL_SIGNALS = [
-  "executed-pass",
-  "ci-pass",
-  "static-only",
-  "ci-fail",
-  "executed-fail",
-] as const;
-export type ReviewEmpiricalSignal = (typeof REVIEW_EMPIRICAL_SIGNALS)[number];
-
-/** Closed confidence-cap code vocabulary in canonical evaluation order. */
-export const SCORING_V2_CAP_CODES = [
-  "incomplete-verdict",
-  "partial-seat-coverage",
-  "truncated-scopes",
-  "context-incomplete",
-  "quick-depth",
-  "high-risk-unverified",
-] as const;
-export type ScoringV2CapCode = (typeof SCORING_V2_CAP_CODES)[number];
-export const SCORING_V2_CAPS_MAX_ITEMS = SCORING_V2_CAP_CODES.length;
-
-export const CALIBRATION_STATUSES = ["beta", "calibrated"] as const;
-export type CalibrationStatus = (typeof CALIBRATION_STATUSES)[number];
+import {
+  CALIBRATION_STATUSES,
+  DEFAULT_FINDING_CONFIDENCE,
+  DEFAULT_FINDING_EVIDENCE_TIER,
+  DELIVERY_DIMENSION_BASE_WEIGHTS,
+  DELIVERY_DIMENSION_KEYS,
+  DELIVERY_FACTOR_CODES,
+  FINDING_CONFIDENCES,
+  FINDING_EVIDENCE_TIERS,
+  MERGE_CLASSES,
+  PR_VERDICTS,
+  REVIEW_CONFIDENCE_FACTOR_KEYS,
+  REVIEW_CONFIDENCE_HIGH_MIN_PCT,
+  REVIEW_CONFIDENCE_MEDIUM_MIN_PCT,
+  REVIEW_CONFIDENCE_TIERS,
+  REVIEW_CONFIDENCE_WEIGHTS,
+  REVIEW_DEPTH_LEVELS,
+  REVIEW_EMPIRICAL_SIGNALS,
+  SCORING_V2_CAP_CODES,
+  UNMET_AC_SURFACES,
+  type CalibrationStatus,
+  type DeliveryDimensionDetail,
+  type DeliveryDimensionKey,
+  type DeliveryDimensionsBreakdown,
+  type DeliveryFactorCode,
+  type DeliveryScoreFactor,
+  type FindingConfidence,
+  type FindingEvidenceTier,
+  type MergeClass,
+  type MstarReviewConfidence,
+  type MstarReviewTally,
+  type PrIncomplete,
+  type PrScoreBand,
+  type PrTallyInput,
+  type PrTallyResult,
+  type PrVerdict,
+  type ReviewConfidenceFactorKey,
+  type ReviewConfidenceTier,
+  type ReviewDepthInput,
+  type ReviewDepthLevel,
+  type ReviewEmpiricalSignal,
+  type ScoringV2CapCode,
+} from "./prreview-types.js";
+export * from "./prreview-types.js";
 
 export const SCORING_V2_CALIBRATION_STATUS: CalibrationStatus = "beta";
 export const SCORING_V2_SCORE_VERSION = "scoring-v2.0-beta.4";
@@ -168,32 +90,6 @@ export type ReviewSeatCoverage = {
   seatsCompleted: number;
   stoppedReason: "cap" | "failed" | null;
   unreviewed: readonly ReviewSeatUnreviewedInput[];
-};
-
-export type MstarReviewConfidence = {
-  pct: number;
-  tier: ReviewConfidenceTier;
-};
-
-export type DeliveryDimensionDetail = {
-  applicable: boolean;
-  weight: number;
-  score: number | null;
-  factors: DeliveryFactorCode[];
-};
-
-export type DeliveryDimensionsBreakdown = {
-  correctness: DeliveryDimensionDetail;
-  security_contracts: DeliveryDimensionDetail;
-  spec_alignment: DeliveryDimensionDetail;
-  verification_hygiene: DeliveryDimensionDetail;
-};
-
-export type DeliveryScoreFactor = {
-  dimension: DeliveryDimensionKey;
-  code: DeliveryFactorCode;
-  points: number;
-  count: number;
 };
 
 /** Signals accepted by both Axis 1 and Axis 2. Every field optional so `{}` is valid. */
@@ -301,10 +197,6 @@ export type ReviewGateDecision = {
 };
 
 // see skills/mstar-audit/references/pr-review.md - Local pure vocabulary mirrors (keep this module independent of prreview.ts at runtime).
-const MERGE_CLASSES_LOCAL: readonly string[] = ["must-fix", "should-fix", "may-fix", "nit"];
-const PR_VERDICTS_LOCAL: readonly string[] = ["ship it", "needs fixes", "blocked", "incomplete"];
-const PR_SCORE_BANDS_LOCAL: readonly string[] = ["mergeable", "good", "pass", "fail"];
-const UNMET_AC_SURFACES_LOCAL: readonly string[] = ["implementation", "tests", "docs"];
 const CI_STATUSES_LOCAL: readonly string[] = ["green", "failing", "pending", "none"];
 const CATEGORY_ALIASES_LOCAL: Readonly<Record<string, string>> = {
   bugs: "bug",
@@ -550,7 +442,7 @@ function assertValidUnmetAc(entries: unknown, caller: string): void {
     if (!isPlainObject(entry)) {
       throw new TypeError(
         `${caller}: unmetAc[${index}] must be an object with a boolean unsafeToShip and an optional surface of ` +
-          `${UNMET_AC_SURFACES_LOCAL.join(" | ")} - got ${JSON.stringify(entry)}`,
+          `${UNMET_AC_SURFACES.join(" | ")} - got ${JSON.stringify(entry)}`,
       );
     }
     if (typeof entry.unsafeToShip !== "boolean") {
@@ -558,9 +450,9 @@ function assertValidUnmetAc(entries: unknown, caller: string): void {
         `${caller}: unmetAc[${index}].unsafeToShip must be a boolean - got ${JSON.stringify(entry.unsafeToShip)}`,
       );
     }
-    if (entry.surface !== undefined && !UNMET_AC_SURFACES_LOCAL.includes(entry.surface as string)) {
+    if (entry.surface !== undefined && !(UNMET_AC_SURFACES as readonly string[]).includes(entry.surface as string)) {
       throw new TypeError(
-        `${caller}: unmetAc[${index}].surface must be one of ${UNMET_AC_SURFACES_LOCAL.join(" | ")} when present - ` +
+        `${caller}: unmetAc[${index}].surface must be one of ${UNMET_AC_SURFACES.join(" | ")} when present - ` +
           `got ${JSON.stringify(entry.surface)}`,
       );
     }
@@ -630,9 +522,9 @@ function assertValidSignals(input: unknown, caller: string): Record<string, unkn
       `${caller}: revalidationLeftovers must be a non-negative integer when present - got ${JSON.stringify(input.revalidationLeftovers)}`,
     );
   }
-  if (input.verdict !== undefined && !PR_VERDICTS_LOCAL.includes(input.verdict as string)) {
+  if (input.verdict !== undefined && !(PR_VERDICTS as readonly string[]).includes(input.verdict as string)) {
     throw new TypeError(
-      `${caller}: verdict must be one of ${PR_VERDICTS_LOCAL.join(" | ")} when present - got ${JSON.stringify(input.verdict)}`,
+      `${caller}: verdict must be one of ${PR_VERDICTS.join(" | ")} when present - got ${JSON.stringify(input.verdict)}`,
     );
   }
   assertValidIncomplete(input.incomplete, caller);
@@ -733,7 +625,7 @@ function weightedDeductions(findings: readonly NormalizedFinding[]): WeightedOut
   }
   const rawByClass: Record<MergeClass, number> = { "must-fix": 0, "should-fix": 0, "may-fix": 0, nit: 0 };
   const countByClass: Record<MergeClass, number> = { "must-fix": 0, "should-fix": 0, "may-fix": 0, nit: 0 };
-  for (const mergeClass of MERGE_CLASSES_LOCAL as readonly MergeClass[]) {
+  for (const mergeClass of MERGE_CLASSES) {
     // see skills/mstar-audit/references/pr-review.md - strongest findings take the largest early-class deduction, independent of input order.
     const sorted = groupedByClass[mergeClass].sort(
       (a, b) =>
@@ -753,7 +645,7 @@ function weightedDeductions(findings: readonly NormalizedFinding[]): WeightedOut
   }
   let totalNumerator = 0;
   const byClass = {} as Record<MergeClass, WeightedClassBucket>;
-  for (const mergeClass of MERGE_CLASSES_LOCAL as readonly MergeClass[]) {
+  for (const mergeClass of MERGE_CLASSES) {
     const capped = Math.min(rawByClass[mergeClass], classCapNumerator(mergeClass));
     const points = capped > 0 ? Math.max(1, Math.round(capped / MILLION)) : 0;
     byClass[mergeClass] = { count: countByClass[mergeClass], numerator: capped, points };
@@ -773,7 +665,7 @@ function pushClassFactors(
     "may-fix": "may-fix-finding",
     nit: "nit-finding",
   };
-  for (const mergeClass of MERGE_CLASSES_LOCAL as readonly MergeClass[]) {
+  for (const mergeClass of MERGE_CLASSES) {
     const bucket = outcome.byClass[mergeClass];
     if (bucket.count > 0 && bucket.points > 0) {
       factors.push({ dimension, code: codeByClass[mergeClass], points: bucket.points, count: bucket.count });
@@ -860,9 +752,9 @@ function normalizeFindingInputs(rawFindings: unknown, caller: string): Normalize
       throw new TypeError(`${caller}: findings[${index}] must be an object - got ${JSON.stringify(entry)}`);
     }
     const mergeClass = entry.mergeClass;
-    if (typeof mergeClass !== "string" || !MERGE_CLASSES_LOCAL.includes(mergeClass)) {
+    if (typeof mergeClass !== "string" || !(MERGE_CLASSES as readonly string[]).includes(mergeClass)) {
       throw new TypeError(
-        `${caller}: findings[${index}].mergeClass must be one of ${MERGE_CLASSES_LOCAL.join(" | ")} - got ${JSON.stringify(mergeClass)}`,
+        `${caller}: findings[${index}].mergeClass must be one of ${MERGE_CLASSES.join(" | ")} - got ${JSON.stringify(mergeClass)}`,
       );
     }
     if (entry.category !== undefined && typeof entry.category !== "string") {
