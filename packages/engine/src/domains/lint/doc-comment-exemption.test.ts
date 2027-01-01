@@ -84,6 +84,17 @@ describe("declaration doc-comment exemption edge cases", () => {
     expect(findUnclassifiedComments(regexBraces, "c", "src/Widget.ts")).toEqual([]);
   });
 
+  test("ends decorator scanning at a same-line declaration without cutting continuations", () => {
+    const rustSameLine = "/** Docs. */\n#[cfg(test)] mod tests { fn x() {} }\n";
+    expect(findUnclassifiedComments(rustSameLine, "c", "src/lib.rs")).toEqual([]);
+
+    const tsSameLine = "/** Docs. */\n@Component() export class C { field = 1; }\n";
+    expect(findUnclassifiedComments(tsSameLine, "c", "src/C.ts")).toEqual([]);
+
+    const continued = "/** Docs. */\n@Component({\n  selector: \"x\",\n})\nexport class D {}\n";
+    expect(findUnclassifiedComments(continued, "c", "src/D.ts")).toEqual([]);
+  });
+
   test("recognizes non-ASCII Rust function names in the scope walk", () => {
     const unicodeFn = "fn 演算() {\n  /** Local note. */\n  const VALUE: u8 = 1;\n  VALUE\n}\n";
     expect(findUnclassifiedComments(unicodeFn, "c", "src/lib.rs")).toHaveLength(1);

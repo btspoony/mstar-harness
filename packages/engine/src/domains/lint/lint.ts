@@ -44,7 +44,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { VERSION_PIN_BASELINE_STALE_CODE, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinFinding, type VersionPinBaseline } from "./version-pin.js";
 import { basename, extname, join, relative, sep } from "node:path";
 import vm from "node:vm";
-import { SOURCE_CODE, SOURCE_COMMENT, maskLiterals, scanSource, templateExpressionClosers } from "./comment-scan.js";
+import { SOURCE_CODE, SOURCE_COMMENT, maskLiterals, scanSource } from "./comment-scan.js";
 import type { SourceDialect } from "./comment-scan.js";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
 import {
@@ -747,24 +747,59 @@ function commentUnits(fileText: string, scan: Uint8Array, masked: readonly strin
   }));
 }
 
-function decoratorEndLine(lines: readonly string[], startLine: number): number {
+const DECORATOR_CONTINUATION_START = ".([?:|&,+-";
+const DECLARATION_START_RE = /^(?:(?:export|class|interface|type|enum|const|let|var|function|abstract|declare|namespace|module|import|default|async|static|public|private|protected|readonly|mod|fn|pub|struct|trait|union|impl|use|extern|unsafe|def|func|fun|open|internal|data|object|sealed|final|void|val|record)\b|macro_rules!)/;
+
+function decoratorRemainder(segment: string, scan: Uint8Array, afterIndex: number, lineEnd: number): { continueDecorator: boolean; remainder: string } {
+  let position = afterIndex + 1;
+  while (position < lineEnd) {
+    while (position < lineEnd && /\s/.test(segment[position]!)) position += 1;
+    if (position >= lineEnd) return { continueDecorator: false, remainder: "" };
+    if (scan[position] === SOURCE_COMMENT) {
+      if (segment[position] === "/" && segment[position + 1] === "/") return { continueDecorator: false, remainder: "" };
+      if (segment[position] === "/" && segment[position + 1] === "*") {
+        const blockEnd = segment.indexOf("*/", position + 2);
+        if (blockEnd === -1 || blockEnd >= lineEnd) return { continueDecorator: false, remainder: "" };
+        position = blockEnd + 2;
+        continue;
+      }
+      return { continueDecorator: false, remainder: "" };
+    }
+    break;
+  }
+  const first = segment[position]!;
+  const remainder = segment.slice(position, lineEnd).trim();
+  if (DECORATOR_CONTINUATION_START.includes(first)) return { continueDecorator: true, remainder: "" };
+  if (DECLARATION_START_RE.test(remainder)) return { continueDecorator: false, remainder };
+  return { continueDecorator: true, remainder: "" };
+}
+
+function decoratorEndLine(lines: readonly string[], startLine: number): { endLine: number; remainder: string } {
   const segment = lines.slice(startLine).join("\n");
-  const scan = scanSource(segment, "c");
-  const templateClosers = templateExpressionClosers(segment, "c");
+  const templateClosers = new Set<number>();
+  const scan = scanSource(segment, "c", { onTemplateExpressionClose: (index) => templateClosers.add(index) });
   let depth = 0;
   let line = startLine;
   for (let index = 0; index < segment.length; index++) {
     const ch = segment[index]!;
     if (ch === "\n") {
-      if (scan[index] === SOURCE_CODE && depth === 0) return line;
+      if (depth === 0) return { endLine: line, remainder: "" };
       line += 1;
       continue;
     }
     if (scan[index] !== SOURCE_CODE || templateClosers.has(index)) continue;
     if (ch === "(" || ch === "[" || ch === "{") depth += 1;
-    else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) {
+        const newline = segment.indexOf("\n", index);
+        const lineEnd = newline === -1 ? segment.length : newline;
+        const next = decoratorRemainder(segment, scan, index, lineEnd);
+        if (!next.continueDecorator) return { endLine: line, remainder: next.remainder };
+      }
+    }
   }
-  return line;
+  return { endLine: line, remainder: "" };
 }
 
 /** see skills/mstar-coding-behavior/references/comments.md § MUST — the next non-blank line after skipping each complete attribute/decorator block. */
@@ -772,7 +807,12 @@ function nextContentLine(lines: readonly string[], afterLine: number, isSkipped:
   for (let index = afterLine; index < lines.length;) {
     const text = lines[index]!.trim();
     if (text === "") { index += 1; continue; }
-    if (isSkipped(text)) { index = decoratorEndLine(lines, index) + 1; continue; }
+    if (isSkipped(text)) {
+      const block = decoratorEndLine(lines, index);
+      if (block.remainder !== "") return block.remainder;
+      index = block.endLine + 1;
+      continue;
+    }
     return text;
   }
   return undefined;

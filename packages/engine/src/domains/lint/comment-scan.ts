@@ -38,7 +38,7 @@ export const SOURCE_LITERAL = 2;
 export type SourceDialect = "c" | "hash";
 
 /** see packages/engine/src/domains/lint/lint.ts decoratorEndLine — optional observers of scanner state transitions. */
-export type ScanHooks = Readonly<{ onTemplateExpressionClose?: (index: number) => void }>;
+type ScanHooks = Readonly<{ onTemplateExpressionClose?: (index: number) => void }>;
 
 /** Classify every character of `src` under `dialect`: code, comment content,
  * or string, template, or regex literal content (delimiters and escapes
@@ -263,13 +263,6 @@ export function commentMask(src: string, dialect: SourceDialect = "c"): Uint8Arr
     if (scan[i] === SOURCE_COMMENT) mask[i] = 1;
   }
   return mask;
-}
-
-/** see packages/engine/src/domains/lint/lint.ts decoratorEndLine — closing brace positions of `${...}` template expressions, whose opener the scanner marks literal. */
-export function templateExpressionClosers(src: string, dialect: SourceDialect = "c"): ReadonlySet<number> {
-  const closers = new Set<number>();
-  scanSource(src, dialect, { onTemplateExpressionClose: (index) => closers.add(index) });
-  return closers;
 }
 
 /** String, template and regex literal content blanked to spaces (newlines
