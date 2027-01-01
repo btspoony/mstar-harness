@@ -16,7 +16,7 @@ Pick one method; load `references/shared/evidence-contract.md` with the chosen c
 | Action | Load | Return |
 |---|---|---|
 | Collect observation | `## Execution` + surface practice | Producer evidence in owning report |
-| Judge observations | `## Evaluation` (+ `evaluation/visual.md` for UI) | Claim rows + optional ratings |
+| Judge observations | `## Evaluation` (+ `evaluation/visual.md` for UI) | Claim rows + optional scorecard |
 | Build blind packet | `shared/evidence-contract.md` § Blind packet | Three-input packet or gap |
 | Checkpoint pulse (`sync-checkpoint`) | `shared/evidence-contract.md` § Verification checkpoints | In-slice claims, counterexample, gap |
 | Async sidecar | `shared/async-sidecar.md` + selected practice | Base vs CP-k pair or 4-input blind return |
@@ -36,7 +36,7 @@ Done: every scenario has a reached-state observation or explicit `failed`/`block
 ### Evaluation
 
 1. Read `shared/evidence-contract.md` and `evaluation/methodology.md` (+ `evaluation/visual.md` for UI; `evaluation/blind-review.md` for blind packets).
-2. Freeze claim rows before optional ratings (`evaluation/scoring-rubric.md` only when requested).
+2. Freeze claim rows before optional scoring (`evaluation/scoring-rubric.md`); owning workflow records via `verify record --scorecard-file <abs-path>`, with optional `--min-confidence <0..100>` failing closed without persisting below the floor.
 
 Done: every goal/criterion has independent result, pointer, limitation and next check; missing stays missing.
 
@@ -45,17 +45,18 @@ Done: every goal/criterion has independent result, pointer, limitation and next 
 - Owning workflow controls authority/scope/statuses; helpers never authorize browser, device, account, deploy or artifacts.
 - Preserve evidence kind/provenance; repair or block failed capture; never substitute a still for flow video or fixture for installed product.
 - Judge goal and prototype independently; report owed/reached/compared counts. Empty probe = unknown coverage, not zero defects.
+- `verify-scorecard-v1.0-beta.1` separates anti-dilution health from independent confidence/caps. `beta / uncalibrated` scores are advisory, never auto-release or PM Acceptance; the Override Invariant rejects `on-track` with blocker mismatch.
 - Single bounded round: stop at budget or full scope; leave uncovered scope `missing`, never re-open. Model locking never skips the verifier: run one round on the host/session default model (pass it explicitly when locked).
 - **Anti-rubber-stamp:** cross-check the original request/issue (or confirmed Goal Contract) against declared `non-goals` FIRST to catch dropped core scenarios before ticking producer promises.
 - **Hard blockers:** enforce `references/shared/evidence-contract.md` § Hard blockers (never `on-track`/`match` or ad-hoc `PASS-WITH-NOTES`; emit `impl-drift`/`mismatch`/`evidence-missing` when supplied evidence exposes them; route diff-only checks omitted from blind packets to the producer/coordinator).
-- **Shell-less verifier:** if lacking shell/exec tools, stay read-only (never dispatch or run product tests/builds) and mark unrun build/test/runtime claims `missing`/unverified limitations (never `on-track`/`match` or silent `PASS`), returning the gap to the coordinator so an authorized producer runs the check.
+- **Shell-less verifier:** lacking shell/exec tools, stay read-only (never dispatch/run product tests/builds); mark unrun build/test/runtime claims `missing`/unverified (never `on-track`/`match` or silent `PASS`) and return the gap for an authorized producer.
 - `sync-checkpoint` is opt-in: judge In-slice claims only (Deferred ≠ drift); probes stay in development; PM routes the four states and `on-track` needs no human.
-- Keep source, identities, producer verdicts, prior scores and human labels out of blind packets; PM records reviewer eligibility separately.
+- Keep source, identities, producer verdicts, prior scores/scorecards and human labels out of blind packets; PM records reviewer eligibility separately.
 - Visual loop (incl. Direct Contract): producer captures prototype/base/CP stills; missing captures → `evidence-missing` (`Prototype result: missing`); unattested deviation → `impl-drift` (`Prototype result: mismatch`).
 
 ## Evidence
 
-Producers fill shared contract fields in their existing report; verifiers return one row per goal/criterion (expectation, observation, pointer, goal/prototype results, counterexample, next check, owner). Optional scores: five dimensions, no total. Prose follows `mstar-conventions` (enums/paths ASCII).
+Producers fill shared contract fields in reports; verifiers return one row per goal/criterion (expectation, observation, pointer, results, counterexample, next check, owner). Optional scorecard: five dimensions, health, confidence/caps; never replaces claim rows. Prose follows `mstar-conventions` (enums/paths ASCII).
 
 ## References
 

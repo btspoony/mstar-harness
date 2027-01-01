@@ -4,21 +4,19 @@ Runtime: `mstar verify` (`init|packet|record|status`).
 
 ## Input boundary
 
-Accept the 3-input packet — or 4-input sidecar packet (`../shared/async-sidecar.md` § Blind diff verification) — per `mstar-roles/references/verifier-methods.md` § Blind packet: Goal Contract/rev, prototype/`N/A` (`## Prototype Baseline` via `--prototype-file`/`--prototype-revision`, no raw source), locked criteria (standard) or Base + CP-k bundles plus In-slice/Deferred claims (sidecar).
+Per `mstar-roles/references/verifier-methods.md` § Blind packet: Goal Contract/rev, prototype/`N/A` (`## Prototype Baseline` via `--prototype-file`/`--prototype-revision`, no raw source), locked criteria; sidecar adds Base + CP-k bundles with In-slice/Deferred claims (`../shared/async-sidecar.md` § Blind diff verification).
 
-Exclude source, diffs, identities, plan/task narrative, self-assessments, review views, prior verdicts/scores, operator ratings and feedback; preserve decisive inputs/transitions.
+Exclude source, diffs, identities, plan/task narrative, self-assessments, review views, prior verdicts, scorecards/scores, operator ratings and feedback; keep decisive transitions. Markers: `scorecard.json`, `verify-scorecard-v<n>`, `health_pct`, `score_version`, `Health: <n>/100`.
 
 ## Eligibility
 
-Requires a fresh, uninvolved session; inherit host default model, no default cross-family switch. PM records family identity/unavailability, session independence and truncation out of band.
-
-On leaked excluded inputs or truncation, disclose reason/uncovered claims and request clean reassignment; if independence is unobservable record that limitation, never label ongoing consultation blind.
+Fresh, uninvolved session; inherit host default model, no default cross-family switch. PM records family identity/unavailability, independence and truncation out of band. On leakage/truncation, disclose reason/uncovered claims and request reassignment; unobservable independence is a limitation, never a blind label.
 
 ## Procedure
 
-1. Check completeness and contamination first; a missing criterion is `missing`, not product failure.
+1. Check completeness and contamination first; missing criteria are gaps, not product failures.
 2. State falsifiers from the confirmed contract; freeze claim rows via `methodology.md` and `visual.md`.
-3. Optional ratings follow `scoring-rubric.md` (`uncalibrated`, non-gating; offline calibration retired) only after rows freeze.
-4. Return claim rows, coverage counts, limitations, optional ratings (no total), and — for `mstar verify record` — one state: `on-track` | `impl-drift` | `prototype-drift` | `goal-or-assumption-break` | `evidence-missing` (`prototype-drift` for pre-impl prototype issues).
+3. Generate any scorecard from frozen rows (`scoring-rubric.md`); record outside the packet via `verify record --scorecard-file <abs-path>`. `--min-confidence <0..100>` fails closed below the floor; `beta / uncalibrated` scores stay advisory, never release.
+4. Return claim rows, coverage, limitations, and — for `verify record` — `on-track` | `impl-drift` | `prototype-drift` | `goal-or-assumption-break` | `evidence-missing` (`prototype-drift` for pre-impl issues).
 
-A weak/missing test is an evidence gap; a human rating may cover an `abstained` dimension on same evidence, never a missing criterion or conclusion.
+A weak test is a gap; a human rating may cover an `abstained` dimension on same evidence, never a missing conclusion.
