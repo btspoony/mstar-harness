@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter, quoteFrontmatterScalar } from "../../kernel/document-frontmatter.js";
 import { isValidSkillDraftName } from "./render.js";
@@ -37,7 +37,90 @@ function canonicalPath(target: string): string {
 
 function isAtOrBelow(dir: string, root: string): boolean {
   const rel = relative(root, dir);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+function assertDraftSourcePath(draftDir: string, relativePath: string): void {
+  const root = resolve(draftDir);
+  const rootStat = lstatOrNull(root);
+  if (rootStat === null) {
+    throw new SkillDraftError("skill-draft.draft-invalid", `draft directory not found: ${draftDir}`, { draftDir, path: relativePath });
+  }
+  if (rootStat.isSymbolicLink()) {
+    throw new SkillDraftError("skill-draft.draft-invalid", `draft directory must not be a symlink: ${draftDir}`, { draftDir, path: relativePath });
+  }
+  if (!rootStat.isDirectory()) {
+    throw new SkillDraftError("skill-draft.draft-invalid", `draft path is not a directory: ${draftDir}`, { draftDir, path: relativePath });
+  }
+  const segments = relativePath.split("/").filter((part) => part !== "");
+  let current = root;
+  for (let index = 0; index < segments.length; index += 1) {
+    current = join(current, segments[index]!);
+    const stat = lstatOrNull(current);
+    const isLeaf = index === segments.length - 1;
+    if (stat === null) {
+      throw new SkillDraftError("skill-draft.draft-invalid", `draft file could not be read: ${relativePath} (path is missing)`, { draftDir, path: relativePath });
+    }
+    if (stat.isSymbolicLink()) {
+      throw new SkillDraftError("skill-draft.draft-invalid", `draft contains a symlink, refusing to copy it: ${relativePath}`, { draftDir, path: relativePath });
+    }
+    if (isLeaf && !stat.isFile()) {
+      throw new SkillDraftError("skill-draft.draft-invalid", `draft contains a non-regular entry: ${relativePath}`, { draftDir, path: relativePath });
+    }
+    if (!isLeaf && !stat.isDirectory()) {
+      throw new SkillDraftError("skill-draft.draft-invalid", `draft parent is not a directory: ${relativePath}`, { draftDir, path: relativePath });
+    }
+  }
+}
+
+function assertDraftSourceContained(draftDir: string, sourcePath: string, relativePath: string): void {
+  let realRoot: string;
+  let realSource: string;
+  try {
+    realRoot = realpathSync(resolve(draftDir));
+    realSource = realpathSync(sourcePath);
+  } catch (error) {
+    throw new SkillDraftError(
+      "skill-draft.draft-invalid",
+      `draft file could not be resolved: ${relativePath} (${error instanceof Error ? error.message : String(error)})`,
+      { draftDir, path: relativePath },
+    );
+  }
+  if (realSource === realRoot || !isAtOrBelow(realSource, realRoot)) {
+    throw new SkillDraftError(
+      "skill-draft.draft-invalid",
+      `draft file resolves outside the draft directory: ${relativePath}`,
+      { draftDir, path: relativePath },
+    );
+  }
+}
+
+function readSkillDraftFile(draftDir: string, skillPath: string): string {
+  assertDraftSourcePath(draftDir, SKILL_DRAFT_FILE);
+  let fd: number;
+  try {
+    fd = openSync(skillPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch {
+    throw new SkillDraftError(
+      "skill-draft.draft-invalid",
+      `draft has no readable regular ${SKILL_DRAFT_FILE}: ${skillPath}`,
+      { draftDir, skillPath },
+    );
+  }
+  try {
+    if (!fstatSync(fd).isFile()) {
+      throw new SkillDraftError(
+        "skill-draft.draft-invalid",
+        `draft has no readable regular ${SKILL_DRAFT_FILE}: ${skillPath}`,
+        { draftDir, skillPath },
+      );
+    }
+    assertDraftSourcePath(draftDir, SKILL_DRAFT_FILE);
+    assertDraftSourceContained(draftDir, skillPath, SKILL_DRAFT_FILE);
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Read and validate the draft directory shape and frontmatter name of SKILL.md. */
@@ -53,15 +136,7 @@ export function readSkillDraft(draftDir: string): SkillDraftInspection {
     throw new SkillDraftError("skill-draft.draft-invalid", `draft path is not a directory: ${draftDir}`, { draftDir });
   }
   const skillPath = join(draftDir, SKILL_DRAFT_FILE);
-  const skillStat = lstatOrNull(skillPath);
-  if (skillStat === null || !skillStat.isFile()) {
-    throw new SkillDraftError(
-      "skill-draft.draft-invalid",
-      `draft has no readable regular ${SKILL_DRAFT_FILE}: ${skillPath}`,
-      { draftDir, skillPath },
-    );
-  }
-  const text = readFileSync(skillPath, "utf8");
+  const text = readSkillDraftFile(draftDir, skillPath);
   const { frontmatter, fenced } = extractFrontmatterAndBody(text);
   if (!fenced) {
     throw new SkillDraftError(
@@ -395,7 +470,7 @@ export function writePromotedDocumentFile(input: { targetFile: string; content: 
   mkdirSync(parent, { recursive: true });
   const tempFile = join(parent, `.${basename(abs)}.tmp-${randomUUID()}`);
   try {
-    writeFileSync(tempFile, input.content, "utf8");
+    writeFileSync(tempFile, input.content, { encoding: "utf8", flag: "wx" });
     renameSync(tempFile, abs);
   } catch (error) {
     try {
@@ -427,8 +502,19 @@ export function promoteSkillDraft(input: { draftDir: string; targetDir: string; 
     const segments = relativePath.split("/");
     const sourcePath = join(draft.draftDir, ...segments);
     try {
-      return { segments, bytes: readFileSync(sourcePath), mode: lstatSync(sourcePath).mode & 0o777 };
+      assertDraftSourcePath(draft.draftDir, relativePath);
+      const fd = openSync(sourcePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        const stat = fstatSync(fd);
+        if (!stat.isFile()) throw new Error("draft entry is not a regular file");
+        assertDraftSourcePath(draft.draftDir, relativePath);
+        assertDraftSourceContained(draft.draftDir, sourcePath, relativePath);
+        return { segments, bytes: readFileSync(fd), mode: stat.mode & 0o777 };
+      } finally {
+        closeSync(fd);
+      }
     } catch (error) {
+      if (error instanceof SkillDraftError) throw error;
       throw new SkillDraftError(
         "skill-draft.draft-invalid",
         `draft file could not be read: ${relativePath} (${error instanceof Error ? error.message : String(error)})`,
@@ -463,7 +549,7 @@ export function promoteSkillDraft(input: { draftDir: string; targetDir: string; 
     for (const file of staged) {
       const destination = join(tempDir, ...file.segments);
       mkdirSync(dirname(destination), { recursive: true });
-      writeFileSync(destination, file.bytes);
+      writeFileSync(destination, file.bytes, { flag: "wx" });
       chmodSync(destination, file.mode);
     }
     chmodSync(tempDir, directoryMode);

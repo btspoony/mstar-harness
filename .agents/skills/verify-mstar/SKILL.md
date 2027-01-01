@@ -1,15 +1,34 @@
 ---
 name: verify-mstar
 description: Hermetic local behavioral verification checklist and journey runner guide for mstar-harness.
-sync_commit: "c2ec7af101b928d4c6cde42a6f32cd2a8bc73cd8"
+sync_commit: "72a64b197c6855b08f558de1253bc70705f79064"
 kind: "verify"
 covered_paths:
   - "packages/cli/test/verify-mstar-hermetic.test.ts"
-  - "hooks/src/**"
-  - "packages/engine/src/domains/run/**"
-  - "packages/commands/src/families/validation.impl.ts"
-  - "packages/engine/src/domains/lint/**"
-  - "packages/commands/src/view/**"
+  - "hooks/mstar-write-gate.mjs"
+  - "hooks/src/mstar-write-gate.ts"
+  - "hooks/src/_shared.ts"
+  - "packages/commands/src/families/local.ts"
+  - "packages/commands/src/families/verify.ts"
+  - "packages/commands/src/families/validation.ts"
+  - "packages/commands/src/families/view.ts"
+  - "packages/commands/src/view/server.ts"
+  - "packages/commands/src/view/security.ts"
+  - "packages/commands/src/view/decisions.ts"
+  - "packages/commands/src/view/network.ts"
+  - "packages/cli/web-view"
+  - "design-system/tokens.css"
+  - "packages/engine/src/application/scaffold.ts"
+  - "packages/engine/src/domains/run/verification.ts"
+  - "packages/engine/src/domains/run/verification-lock.ts"
+  - "packages/engine/src/domains/run/verification-journey.ts"
+  - "packages/engine/src/domains/run/verification-shared.ts"
+  - "packages/engine/src/domains/run/verification-probe.ts"
+  - "packages/engine/src/domains/lint/test-hygiene.ts"
+  - "packages/engine/src/domains/lint/locked-paths-diff.ts"
+  - "packages/engine/src/domains/lint/arch-boundary.ts"
+  - "packages/engine/src/domains/view/packets.ts"
+  - "packages/engine/src/domains/view/decisions.ts"
 ---
 
 # verify-mstar

@@ -30,38 +30,47 @@ import { resolveReviewRunDir } from "../../kernel/path.js";
 import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_RISKS } from "./audit.js";
 import {
   CALIBRATION_STATUSES,
-  confidenceTierForPct,
-  computeDeliveryScore,
-  computeReviewConfidence,
   DELIVERY_DIMENSION_KEYS,
   DELIVERY_FACTOR_CODES,
-  DIMENSION_DETAIL_KEYS,
-  ENVELOPE_CONFIDENCE_KEYS,
-  filterTruncatedScopes,
   FINDING_CONFIDENCES,
   FINDING_EVIDENCE_TIERS,
-  isSecurityContractFinding,
-  renderScoreBreakdown,
-  resolveHighRiskUnverified,
-  resolveSensitiveSurface,
+  MERGE_CLASSES,
+  PR_SCORE_BANDS,
+  PR_VERDICTS,
   REVIEW_CONFIDENCE_TIERS,
   SCORING_V2_CAPS_MAX_ITEMS,
   SCORING_V2_CAP_CODES,
+  UNMET_AC_SURFACES,
   type CalibrationStatus,
   type DeliveryDimensionsBreakdown,
   type DeliveryFactorCode,
   type FindingConfidence,
   type FindingEvidenceTier,
+  type MergeClass,
   type MstarReviewConfidence,
+  type MstarReviewTally,
+  type PrIncomplete,
+  type PrScoreBand,
+  type PrTallyInput,
+  type PrTallyResult,
+  type PrVerdict,
   type ReviewConfidenceTier,
   type ScoringV2CapCode,
+} from "./prreview-types.js";
+import {
+  confidenceTierForPct,
+  computeDeliveryScore,
+  computeReviewConfidence,
+  DIMENSION_DETAIL_KEYS,
+  ENVELOPE_CONFIDENCE_KEYS,
+  filterTruncatedScopes,
+  isSecurityContractFinding,
+  renderScoreBreakdown,
+  resolveHighRiskUnverified,
+  resolveSensitiveSurface,
   type ScoringV2Signals,
 } from "./prreview-scoring.js";
 export * from "./prreview-scoring.js";
-
-/** Merge classes for accepted PR-review findings (pr-review.md § Merge class). */
-export const MERGE_CLASSES = ["must-fix", "should-fix", "may-fix", "nit"] as const;
-export type MergeClass = (typeof MERGE_CLASSES)[number];
 
 /** Closed lowercase category vocabulary for PR-review findings in `mstar.review/v1`. */
 export const PR_REVIEW_CATEGORIES = [
@@ -147,22 +156,6 @@ export function extractFilePathFromEvidence(
   return undefined;
 }
 
-/**
- * The four PR-review verdict tokens (pr-review.md § Verdict synthesis) —
- * `incomplete` is the neutral token of a bounded/stopped run: neither a pass
- * nor a failure, never mergeable, and it overrides the count-derived token
- * only when the caller declares the run incomplete.
- */
-export const PR_VERDICTS = ["ship it", "needs fixes", "blocked", "incomplete"] as const;
-export type PrVerdict = (typeof PR_VERDICTS)[number];
-
-/**
- * Score bands (pr-review.md § Tally and derived score) — a display
- * annotation grading the finding load. Never changes the verdict.
- */
-export const PR_SCORE_BANDS = ["mergeable", "good", "pass", "fail"] as const;
-export type PrScoreBand = (typeof PR_SCORE_BANDS)[number];
-
 /** see skills/mstar-audit/references/pr-review.md - Band floors: mergeable >= 90 · good >= 80 · pass >= 60 · else fail. */
 const BAND_MERGEABLE_MIN = 90;
 const BAND_GOOD_MIN = 80;
@@ -186,63 +179,6 @@ export const REVIEW_EMOJI: Record<MergeClass, string> = {
   "should-fix": "\u{1F7E0}", // see skills/mstar-audit/references/pr-review.md - 🟠
   "may-fix": "\u{1F7E1}", // see skills/mstar-audit/references/pr-review.md - 🟡
   nit: "\u26AA", // see skills/mstar-audit/references/pr-review.md - ⚪
-};
-
-/**
- * Why a run stopped short and what it did not cover — the fact that makes
- * {@link PrVerdict} `incomplete` meaningful instead of a bare token
- * (pr-review.md § Verdict synthesis). `reason` is the declared cause the
- * consumer reads; `unscanned` is the scope the run never reached (empty =
- * nothing left unscanned).
- */
-export type PrIncomplete = {
-  reason: string;
-  unscanned: readonly string[];
-};
-
-/** see skills/mstar-audit/references/pr-review.md - Surfaces a leftover unmet AC can carry — the vocabulary the routing and
- * the boundary guard share. Absent on the entry means `implementation`. */
-const UNMET_AC_SURFACES = ["implementation", "tests", "docs"] as const;
-
-/**
- * Input to {@link computePrTally}. `findings` are the post-vet accepted
- * findings only, each carrying a `mergeClass` from {@link MERGE_CLASSES} —
- * an off-enum value is refused with a TypeError rather than tallied;
- * `unmetAc` is the leftover
- * unmet acceptance criteria (not met, not cut) — each increments the tally
- * (§ Linked-issue hygiene), it is not a merge class and not a second
- * finding; the AC's `surface` decides which bucket it lands in, so a
- * tests/docs AC can never select a verdict. `incomplete` marks a
- * bounded/stopped run: the verdict becomes
- * `incomplete` while the score and band stay the count-derived ones.
- */
-export type PrTallyInput = {
- /** see skills/mstar-audit/references/pr-review.md - Post-vet accepted findings only. */
-  findings: readonly { mergeClass: MergeClass }[];
-  /** see skills/mstar-audit/references/pr-review.md - Leftover unmet ACs (not met, not cut). `surface` absent = `implementation`. */
-  unmetAc?: readonly { unsafeToShip: boolean; surface?: (typeof UNMET_AC_SURFACES)[number] }[];
- /** see skills/mstar-audit/references/pr-review.md - Declared cause + unscanned scope of a bounded/stopped run; absent = the run completed. */
-  incomplete?: PrIncomplete;
-};
-
-/**
- * Result of {@link computePrTally}, which always emits `band`. An
- * `mstar.review/v1` envelope tally carries this shape through
- * {@link MstarReviewTally} instead, where `band` is optional: the envelope
- * validator accepts a band-less tally as legacy-valid, so only a consumer
- * constructing an envelope tally may omit it.
- */
-export type PrTallyResult = {
-  verdict: PrVerdict;
-  /** see skills/mstar-audit/references/pr-review.md - `max(0, 100 - <class deductions>)` per the locked schedule, integer, floor 0. */
-  scorePct: number;
-  /** see skills/mstar-audit/references/pr-review.md - Display band for `scorePct` (§ Tally and derived score) — never changes the verdict. */
-  band: PrScoreBand;
-  tally: { mustFix: number; shouldFix: number; mayFix: number; nit: number };
-  /** see skills/mstar-audit/references/pr-review.md - Two-line chat display header, verbatim per pr-review.md § Display contract. */
-  chatHeader: string;
-  /** see skills/mstar-audit/references/pr-review.md - Echo of {@link PrTallyInput.incomplete}; absent when the run completed. */
-  incomplete?: PrIncomplete;
 };
 
 // see skills/mstar-audit/references/pr-review.md - ---------------------------------------------------------------------------
@@ -499,25 +435,6 @@ export type MstarReviewFinding = {
  * `category` strings normalized via {@link normalizePrReviewCategory}.
  */
 export type MstarReviewFindingInput = Omit<MstarReviewFinding, "category"> & { category?: string };
-
-/**
- * Envelope tally shape — the computed {@link PrTallyResult} with the
- * display-only `band` optional, so a band-less legacy envelope stays
- * assignable to {@link MstarReviewV1} (and valid) while a computed
- * `PrTallyResult` (band present) remains assignable too.
- */
-export type MstarReviewTally = Omit<PrTallyResult, "band" | "tally"> & {
-  band?: PrScoreBand;
-  /** see skills/mstar-audit/references/pr-review.md - `mayFix` is absent on envelopes written before the class existed; readers treat absent as 0. */
-  tally: Omit<PrTallyResult["tally"], "mayFix"> & { mayFix?: number };
-  /** see skills/mstar-audit/references/pr-review.md - scoring V2 optional axis 2 snapshot. */
-  confidence?: MstarReviewConfidence;
-  /** see skills/mstar-audit/references/pr-review.md - scoring V2 optional 4-dimension delivery breakdown. */
-  dimensions?: DeliveryDimensionsBreakdown;
-  calibration_status?: CalibrationStatus;
-  score_version?: string;
-  caps?: ScoringV2CapCode[];
-};
 
 /**
  * The `mstar.review/v1` envelope (the review envelope schema) — a parseable review
