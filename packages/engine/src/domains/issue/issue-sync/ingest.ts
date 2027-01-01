@@ -256,7 +256,7 @@ function associateMarker(
       ...entry,
       cause:
         "the remote record differs from the payload mstar last confirmed for this local issue; nothing was rewritten locally. " +
-        "Drift is informational only: change the local issue content, then run `mstar issue-sync pending` so it computes a new payload hash and pushes it",
+        "Drift is informational only: change the local issue content, run `mstar issue-sync pending` so it computes a new payload hash, send the planned payload with your own GitHub or Linear tools, then record it with `mstar issue-sync apply`",
     });
     return;
   }

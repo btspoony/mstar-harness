@@ -25,7 +25,7 @@ A check that reads the collaboration lane refuses `collaboration.not-initialized
 
 ## Command index
 
-Read-only rows are usable from a review seat. Writer rows (`run init`/`track`/`land`/`archive`, `planboard add`/`done`/`prune`, issue/milestone mutations, `store` lifecycle verbs, `audit report`, `audit decision-eval init`, `review cleanup`, `artifact pack`/`unpack`, `skill-draft generate`/`promote`) write state or files and must never be run from a read-only review seat.
+Read-only rows are usable from a review seat. Writer rows (`run init`/`track`/`land`/`archive`, `planboard add`/`done`/`prune`, issue/milestone mutations, `store` lifecycle verbs, `audit report`, `audit override-review`, `audit decision-eval init`, `review cleanup`, `artifact pack`/`unpack`, `skill-draft generate`/`promote`) write state/files and must never run from a read-only seat.
 
 | Command | What it checks / does | Owning skill (callout home) | Exit codes |
 |---|---|---|---|

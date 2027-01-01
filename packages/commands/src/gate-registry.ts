@@ -303,7 +303,7 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     trigger: "appends a review entry to {HARNESS_DIR}/decision-override-reviews.json to settle an active owner-decisions.md override/note receipt",
     protectedRisk: "settling a receipt that is not an active candidate, or overwriting an unreadable settlement ledger without a refusal",
     recovery: { registrationId: "command.invalid-input" },
-    testSelector: "packages/commands/test/audit-override-review-gate.test.ts::audit override-review refuses missing flags with command.invalid-input",
+    testSelector: "packages/commands/test/audit-override-review-hardening.test.ts::refuses whitespace-only reviewer and reason before writing the ledger",
   },
   {
     id: "harness.init",

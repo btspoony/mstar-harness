@@ -1,0 +1,57 @@
+import { describe, expect, test } from "bun:test";
+import { findCommentPointers, findUnclassifiedComments } from "./lint.js";
+
+describe("declaration doc-comment exemption edge cases", () => {
+  test("skips complete multiline decorators and Rust attributes before a declaration", () => {
+    const ts = "/** Exported widget doc. */\n@Component({\n  selector: \"demo\",\n})\nexport class Demo {}\n";
+    expect(findUnclassifiedComments(ts, "c", "src/demo.ts")).toEqual([]);
+
+    const rust = "/** Demo struct doc. */\n#[derive(\n  Debug,\n  Clone,\n)]\npub struct Demo;\n";
+    expect(findUnclassifiedComments(rust, "c", "src/lib.rs")).toEqual([]);
+
+    const java = "/** Public widget doc. */\n@SuppressWarnings({\n  \"unchecked\",\n})\npublic class Widget {}\n";
+    expect(findUnclassifiedComments(java, "c", "src/Widget.java")).toEqual([]);
+  });
+
+  test("exempts Rust declaration docs inside impl, trait, and mod bodies but not function bodies", () => {
+    const implDoc = "impl Foo {\n  /** Method doc. */\n  pub fn bar(&self) {}\n}\n";
+    expect(findUnclassifiedComments(implDoc, "c", "src/lib.rs")).toEqual([]);
+
+    const traitDoc = "trait Foo {\n  /** Trait method doc. */\n  fn bar(&self);\n}\n";
+    expect(findUnclassifiedComments(traitDoc, "c", "src/lib.rs")).toEqual([]);
+
+    const modDoc = "mod demo {\n  /** Nested struct doc. */\n  pub struct Nested;\n}\n";
+    expect(findUnclassifiedComments(modDoc, "c", "src/lib.rs")).toEqual([]);
+
+    const local = "impl Foo {\n  pub fn bar(&self) {\n    /** Local function doc. */\n    let value = 1;\n  }\n}\n";
+    expect(findUnclassifiedComments(local, "c", "src/lib.rs")).toHaveLength(1);
+  });
+
+  test("tracks Rust lifetimes and labels in the scope walk so function-local docs stay reported", () => {
+    const returned = "pub fn demo() -> &'static str {\n  /** Local function doc. */\n  const VALUE: &'static str = \"ok\";\n  VALUE\n}\n";
+    expect(findUnclassifiedComments(returned, "c", "src/lib.rs")).toHaveLength(1);
+
+    const generic = "pub fn borrow<'a>(value: &'a str) -> &'a str {\n  /** Local function doc. */\n  const VALUE: &'a str = value;\n  VALUE\n}\n";
+    expect(findUnclassifiedComments(generic, "c", "src/lib.rs")).toHaveLength(1);
+
+    const labeled = "pub fn run() -> u8 {\n  'block: loop {\n    /** Local function doc. */\n    const VALUE: u8 = 1;\n    break 'block VALUE;\n  }\n}\n";
+    expect(findUnclassifiedComments(labeled, "c", "src/lib.rs")).toHaveLength(1);
+  });
+
+  test("accepts Rust extern functions with an ABI string", () => {
+    const cAbi = "/** Callback doc. */\npub extern \"C\" fn callback() {}\n";
+    expect(findUnclassifiedComments(cAbi, "c", "src/lib.rs")).toEqual([]);
+
+    const systemAbi = "/** System callback doc. */\nextern \"system\" fn callback() {}\n";
+    expect(findUnclassifiedComments(systemAbi, "c", "src/lib.rs")).toEqual([]);
+  });
+
+  test("keeps Rust /// and //! lexically exempt even inside a function body", () => {
+    const triple = "pub fn demo() -> u8 {\n  /// Lexical doc stays exempt.\n  const VALUE: u8 = 1;\n  VALUE\n}\n";
+    expect(findUnclassifiedComments(triple, "c", "src/lib.rs")).toEqual([]);
+    expect(findCommentPointers(triple, "c", "src/lib.rs")).toEqual([]);
+
+    const inner = "//! Inner doc stays exempt.\nconst VALUE: u8 = 1;\n";
+    expect(findUnclassifiedComments(inner, "c", "src/lib.rs")).toEqual([]);
+  });
+});

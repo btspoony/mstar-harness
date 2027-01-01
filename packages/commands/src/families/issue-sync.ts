@@ -557,8 +557,9 @@ export function getIssueSyncCommandDefinitions(): readonly CommandDefinition[] {
       "title, body?, state, updatedAt, labels?, milestoneId?, name?}]. Issues are cached by identity_key <provider>:<externalId> and " +
       "milestones for `mstar milestone list` and `mstar view`; the last body line marker " +
       "`<!-- mstar:issue id=<id> [bundle=<uri> sha256=<hex>] -->` drives association, bundle pointers stay readable in the cache, and " +
-      "content drift is informational only: it never rewrites local issues, and the only repair is to change the local issue content so " +
-      "`issue-sync pending` computes a new payload hash and pushes it.",
+      "content drift is informational only: it never rewrites local issues, and the only repair is to change the local issue content, " +
+      "run `issue-sync pending` so it computes a new payload hash, send the planned payload with your own GitHub or Linear tools, " +
+      "then record it with `issue-sync apply`.",
   };
   return verbs.map((verb) => {
     const id = "issue-sync." + verb;

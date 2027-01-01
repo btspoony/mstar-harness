@@ -195,7 +195,7 @@ export function checkMarkdownLinks(
 ): MarkdownLinkResult {
   const root = realpathSync(repoRoot);
   const result: MarkdownLinkResult = { filesScanned: 0, linksChecked: 0, anchorsChecked: 0, skipped: {}, diagnostics: [], readSources: [], sourceText: new Map() };
-  const cache = new Map<string, ParsedDocument>();
+  const cache = new Map<string, { document: ParsedDocument; text?: string }>();
   const readText = (path: string): string | undefined => {
     try {
       return readFileSync(join(root, path), "utf8");
@@ -205,12 +205,15 @@ export function checkMarkdownLinks(
   };
   const parsed = (path: string): { document: ParsedDocument; text?: string } | undefined => {
     const cached = cache.get(path);
-    if (cached) return { document: cached };
+    if (cached) return cached;
     const text = readText(path);
     if (text === undefined) return undefined;
-    const document = parseMarkdown(text);
-    cache.set(path, document);
-    return { document, text };
+    const entry = {
+      document: parseMarkdown(text),
+      ...(opts.retainSourceText?.(path) === true ? { text } : {}),
+    };
+    cache.set(path, entry);
+    return entry;
   };
   const diagnostic = (source: string, line: number, rawTarget: string, kind: MarkdownLinkDiagnostic["kind"]) => {
     result.diagnostics.push({ source, line, rawTarget, kind });

@@ -241,12 +241,12 @@ function makeHealthDefinition(): CommandDefinition<HealthInput, unknown> {
 }
 
 const overrideReviewInputSchema = z.object({
-  decisionId: z.string().min(1),
-  receiptId: z.string().min(1),
-  targetRevision: z.string().min(1),
-  reviewer: z.string().min(1),
-  reason: z.string().min(1),
-  harness: z.string().min(1).optional(),
+  decisionId: z.string().trim().min(1),
+  receiptId: z.string().trim().min(1),
+  targetRevision: z.string().trim().min(1),
+  reviewer: z.string().trim().min(1),
+  reason: z.string().trim().min(1),
+  harness: z.string().trim().min(1).optional(),
 }).strict();
 export type OverrideReviewInput = z.infer<typeof overrideReviewInputSchema>;
 
