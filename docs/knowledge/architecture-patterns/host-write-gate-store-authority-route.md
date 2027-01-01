@@ -17,7 +17,7 @@ tags:
   - fail-closed
   - symlink
   - single-verdict
-sync_commit: 59ab78835253899bf08e9f39e2fafe98e62678af
+sync_commit: c717c6106a54f49f0cf0a16319b5395d2685ba05
 affected_paths:
   - packages/engine/src/domains/run/host-write-gate.ts
   - packages/engine/src/domains/run/host-gate-paths.ts

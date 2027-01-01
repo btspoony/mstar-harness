@@ -25,7 +25,7 @@ related_components:
   - packages/engine/src/domains/run/verification-journey.ts
   - packages/commands/src/effects/process.ts
   - packages/commands/test/verify.test.ts
-sync_commit: 59ab78835253899bf08e9f39e2fafe98e62678af
+sync_commit: c717c6106a54f49f0cf0a16319b5395d2685ba05
 last_updated: 2027-01-02
 affected_paths:
   - packages/engine/src/domains/run/lock.ts
