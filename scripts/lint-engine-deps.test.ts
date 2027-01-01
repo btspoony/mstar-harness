@@ -220,7 +220,7 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
     );
   });
 
-  test("scans production engine files too while the graph pass owns their violation", () => {
+  test("keeps production engine self-package imports owned by the graph pass", () => {
     withTempRepo(
       {
         "packages/engine/src/kernel/bad.ts": 'import { x } from "@mstar-harness/engine"; export const y = x;\n',
@@ -234,7 +234,6 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         expect(staged.rootBarrelImports.map((r) => [r.file, r.specifier]).sort()).toEqual([
           ["packages/cli/src/main.ts", "@mstar-harness/engine"],
           ["packages/commands/src/cmd.ts", "@mstar-harness/engine/src/audit"],
-          ["packages/engine/src/kernel/bad.ts", "@mstar-harness/engine"],
         ]);
 
         expect(staged.violations.filter((v) => v.kind === "root-barrel-import")).toHaveLength(2);
@@ -447,6 +446,116 @@ describe("analyzeEngineDeps — layer rules and SCC detection", () => {
         ]);
         // see packages/engine/package.json — test files stay out of the production graph.
         expect(report.engineFileCount).toBe(1);
+      },
+    );
+  });
+
+  test("deduplicates production engine source and does not misreport self-package imports as root-barrel imports", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/consumer.ts": 'import { core } from "@mstar-harness/engine"; export const x = core;\n',
+        "packages/engine/src/kernel/consumer.test.ts": 'import { core } from "@mstar-harness/engine"; export const c = core;\n',
+        "packages/cli/src/main.ts": 'import { core } from "@mstar-harness/engine"; export { core };\n',
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root);
+        expect(report.ok).toBe(false);
+        expect(report.rootBarrelImports.map((r) => [r.file, r.specifier]).sort()).toEqual([
+          ["packages/cli/src/main.ts", "@mstar-harness/engine"],
+          ["packages/engine/src/kernel/consumer.test.ts", "@mstar-harness/engine"],
+        ]);
+        expect(
+          report.violations
+            .filter((v) => v.kind === "self-package-import")
+            .map((v) => [v.file, v.specifier]),
+        ).toEqual([["kernel/consumer.ts", "@mstar-harness/engine"]]);
+        expect(
+          report.violations
+            .filter((v) => v.kind === "root-barrel-import")
+            .map((v) => v.file)
+            .sort(),
+        ).toEqual(["packages/cli/src/main.ts", "packages/engine/src/kernel/consumer.test.ts"]);
+      },
+    );
+  });
+
+  test("tracks @mstar-harness/engine/src/audit across consumers and colocated tests", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/legacy-audit.ts":
+          'import { scanSecrets } from "@mstar-harness/engine/src/audit"; export const y = scanSecrets;\n',
+        "packages/engine/src/kernel/legacy-audit.test.ts":
+          'import { scanSecrets } from "@mstar-harness/engine/src/audit"; export const c = scanSecrets;\n',
+        "packages/commands/src/cmd.ts":
+          'import { scanSecrets } from "@mstar-harness/engine/src/audit"; export { scanSecrets };\n',
+        "packages/dsh/src/gates/seams.ts":
+          'import type { scanSecrets } from "@mstar-harness/engine/src/audit"; export type S = typeof scanSecrets;\n',
+        "packages/cli/src/main.ts":
+          'export async function load() { return import("@mstar-harness/engine/src/audit"); }\n',
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root);
+        expect(report.ok).toBe(false);
+        const expectedBarrel = [
+          "packages/cli/src/main.ts",
+          "packages/commands/src/cmd.ts",
+          "packages/dsh/src/gates/seams.ts",
+          "packages/engine/src/kernel/legacy-audit.test.ts",
+        ];
+        expect(
+          report.rootBarrelImports
+            .filter((r) => r.specifier === "@mstar-harness/engine/src/audit")
+            .map((r) => r.file)
+            .sort(),
+        ).toEqual(expectedBarrel);
+        expect(
+          report.violations
+            .filter((v) => v.kind === "root-barrel-import")
+            .map((v) => [v.file, v.specifier])
+            .sort(),
+        ).toEqual(expectedBarrel.map((file) => [file, "@mstar-harness/engine/src/audit"]));
+        expect(
+          report.violations
+            .filter((v) => v.kind === "self-package-import")
+            .map((v) => [v.file, v.specifier]),
+        ).toEqual([["kernel/legacy-audit.ts", "@mstar-harness/engine/src/audit"]]);
+      },
+    );
+  });
+
+  test("stops forbidden-domain BFS at the domain boundary without intra-domain nodes", () => {
+    withTempRepo(
+      {
+        "packages/engine/src/kernel/uow.ts": "export const uow = 1;\n",
+        "packages/engine/src/domains/issue/index.ts": 'import { uow } from "../../kernel/uow.js"; export const i = uow;\n',
+        "packages/engine/src/domains/collaboration/index.ts": 'import { uow } from "../../kernel/uow.js"; export const c = uow;\n',
+        "packages/engine/src/domains/workflow/index.ts": [
+          'import { inner } from "./inner.js";',
+          'import { uow } from "../../kernel/uow.js";',
+          "export const wf = [inner, uow];",
+        ].join("\n"),
+        "packages/engine/src/domains/workflow/inner.ts": [
+          'import { deep } from "./deep.js";',
+          'import { b } from "../billing/index.js";',
+          "export const inner = [deep, b];",
+        ].join("\n"),
+        "packages/engine/src/domains/workflow/deep.ts": "export const deep = 1;\n",
+        "packages/engine/src/domains/billing/index.ts": 'import { nested } from "./nested.js"; export const b = nested;\n',
+        "packages/engine/src/domains/billing/nested.ts": "export const nested = 1;\n",
+        "packages/engine/src/application/helper.ts": 'import { wf } from "../domains/workflow/index.js"; export const h = wf;\n',
+        "packages/engine/src/application/issue.ts": [
+          'import { i } from "../domains/issue/index.js";',
+          'import { c } from "../domains/collaboration/index.js";',
+          'import { wf } from "../domains/workflow/index.js";',
+          'import { h } from "./helper.js";',
+          "export const out = [i, c, wf, h];",
+        ].join("\n"),
+      },
+      (root) => {
+        const report = analyzeEngineDeps(root);
+        expect(report.ok).toBe(false);
+        const forbidden = report.violations.filter((v) => v.kind === "application-issue-forbidden-domain");
+        expect(forbidden.map((v) => v.target)).toEqual(["domains/workflow/index.ts"]);
       },
     );
   });
