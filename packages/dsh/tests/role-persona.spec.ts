@@ -599,6 +599,33 @@ describe('native start boundary — DISPATCH_MATRIX / caller-scoped anti-recursi
     }))).rejects.toThrow(/dispatch\.target\.mgr-unauthorized/)
     expect(provider.starts).toHaveLength(0)
   })
+
+  it('(g1-f9) pm root with mapped leaf preset and prose Role: helper starts', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'pm' })
+    await startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      prompt: [{ type: 'text', text: '## Assignment\n\nRole: helper\n\n## Task\n\nDo it.' }],
+      agentPreset: PRESET_ID,
+      cwd: app.root,
+      parent: rootParent,
+    }))
+    expect(provider.starts).toHaveLength(1)
+    expect(provider.starts[0]!.request.agentPreset).toBe(PRESET_ID)
+  })
+
+  it('(g1-f10) pm root with mapped leaf preset and bold mgr prose starts', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, {
+      dispatchBinding: 'pm',
+      rolePresets: { [EXECUTE_AS]: PRESET_ID, mgr: PRESET_ID_ALT },
+    })
+    await startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      prompt: [{ type: 'text', text: '## Assignment\n\nYou are **mgr** for this task.\n\n## Task\n\nDo it.' }],
+      agentPreset: PRESET_ID,
+      cwd: app.root,
+      parent: rootParent,
+    }))
+    expect(provider.starts).toHaveLength(1)
+    expect(provider.starts[0]!.request.agentPreset).toBe(PRESET_ID)
+  })
 })
 
 class RecordingSubagents extends Service {

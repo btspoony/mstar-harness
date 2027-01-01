@@ -125,13 +125,14 @@ import { isAbsolute, resolve } from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { applyEnforcement, normalizeAssignmentRole, resolveHarnessDir } from '@mstar-harness/engine/kernel'
+import { applyEnforcement, CANONICAL_ROLE_IDS, normalizeAssignmentRole, resolveHarnessDir } from '@mstar-harness/engine/kernel'
 import type { ValidationResult } from '@mstar-harness/engine/kernel'
 import { composeDispatchGate, parseAssignmentFields, readAssignmentSource } from '@mstar-harness/engine/run'
 import type { AssignmentSourceResult } from '@mstar-harness/engine/run'
 import {
   formatViolation,
   isLiveConfigRef,
+  MGR_CHILD_DISPATCH_BINDING,
   packagedAgentsDir,
   sessionCwdOf,
   type Config,
@@ -1480,13 +1481,16 @@ function wrapSubagentsService(
       dispatchText = promptText(merged)
       const executeAs = (parseAssignmentFields(dispatchText).executeAs ?? '').trim()
       if (executeAs !== '') dispatchTargets.add(normalizeAssignmentRole(executeAs))
-      // Prompt role declarations are effective spawn targets even when an
-      // explicit preset exempted the role gate from rewriting the prompt.
+      // Prompt role FIELDS are effective spawn targets only when they name a
+      // dispatch-matrix role (canonical leaf role or mgr); prose tokens and
+      // non-canonical words never bind execute_as and stay ignored.
       // see skills/mstar-dispatch-gates/SKILL.md
       const declared = roleCandidates(maskFencedCodeBlocks(dispatchText), declaredRoleIds)
-      for (const role of [...declared.fields, ...declared.tokens]) {
+      for (const role of declared.fields) {
         const normalized = normalizeAssignmentRole(role)
-        if (normalized !== '') dispatchTargets.add(normalized)
+        if (normalized === MGR_CHILD_DISPATCH_BINDING || CANONICAL_ROLE_IDS.includes(normalized)) {
+          dispatchTargets.add(normalized)
+        }
       }
     } catch {
       // Prompt projection errors already degrade contained in the role gate and
