@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -216,6 +216,27 @@ describe("skill-draft negative controls", () => {
 
     expect(() => loadSkillDraftInputs([fifoInput])).toThrow(SkillDraftError);
     expect(() => readSkillDraft(fifoDraft)).toThrow(SkillDraftError);
+  });
+
+  test.skipIf(process.platform === "win32")("loadSkillDraftInputs reports an unreadable regular file without claiming it is missing", () => {
+    const root = tempDir();
+    const unreadable = join(root, "unreadable.md");
+    writeFileSync(unreadable, "# Heading\n\nReadable body.\n");
+    chmodSync(unreadable, 0o000);
+    try {
+      let error: unknown;
+      try {
+        loadSkillDraftInputs([unreadable]);
+      } catch (caught) {
+        error = caught;
+      }
+      expect(error).toBeInstanceOf(SkillDraftError);
+      const message = error instanceof Error ? error.message : "";
+      expect(message).not.toContain("not found");
+      expect(message.includes("could not be opened") || message.includes("EACCES")).toBe(true);
+    } finally {
+      chmodSync(unreadable, 0o644);
+    }
   });
 });
 

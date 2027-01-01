@@ -176,10 +176,18 @@ function readRegularFile(
   try {
     fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ELOOP") {
+    const errno = (error as NodeJS.ErrnoException).code;
+    if (errno === "ELOOP") {
       throw new SkillDraftError(errorCode, `input must be a regular file, not a symlink: ${filePath}`, { path: filePath });
     }
-    throw new SkillDraftError(errorCode, `input file not found: ${filePath}`, { path: filePath });
+    if (errno === "ENOENT") {
+      throw new SkillDraftError(errorCode, `input file not found: ${filePath}`, { path: filePath });
+    }
+    throw new SkillDraftError(
+      errorCode,
+      `input file could not be opened: ${filePath} (${errno ?? (error instanceof Error ? error.message : String(error))})`,
+      { path: filePath },
+    );
   }
   try {
     const descriptorStat = fstatSync(fd);
