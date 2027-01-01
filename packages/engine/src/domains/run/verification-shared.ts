@@ -50,6 +50,8 @@ export const VERIFICATION_ERROR_CODES = [
   "verify.memo-not-found",
   "verify.memo-already-resolved",
   "verify.recovery-invalid",
+  "verify.scorecard-invalid",
+  "verify.confidence-below-floor",
 ] as const;
 export type VerificationErrorCode = (typeof VERIFICATION_ERROR_CODES)[number];
 

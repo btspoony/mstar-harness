@@ -46,6 +46,7 @@ export {
 } from "./run-outcome.js";
 export * from "./review-selection.js";
 export * from "./verification.js";
+export * from "./verification-scorecard.js";
 export * from "./verification-journey.js";
 export * from "./drift-miner.js";
 export { writeFileAtomic } from "./verification-shared.js";
