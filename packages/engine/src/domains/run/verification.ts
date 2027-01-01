@@ -327,6 +327,21 @@ export type InspectVerificationInput = {
   planFilePath?: string;
 };
 
+export type VerificationStatusScorecard = {
+  attempt_id: string;
+  cp: string;
+  cp_sha: string;
+  score_version: string;
+  calibration_status: VerificationScorecard["calibration_status"];
+  health_pct: number;
+  limiting_dimension: VerificationScorecard["limiting_dimension"];
+  dimensions: VerificationScorecard["dimensions"];
+  confidence: { pct: number; tier: VerificationScorecard["confidence"]["tier"] };
+  caps: string[];
+  coverage: VerificationScorecard["coverage"];
+  delta: { health_delta: number; confidence_delta: number } | null;
+};
+
 export type InspectVerificationResult = {
   exists: boolean;
   evidence_root: string;
@@ -343,6 +358,7 @@ export type InspectVerificationResult = {
   paired_attempts_count: number;
   attempts_count: number;
   gate: VerificationGateResult | null;
+  scorecard: VerificationStatusScorecard | null;
   warnings: string[];
   next: string[][];
 };
@@ -389,6 +405,7 @@ const HARD_CONTAMINATED_BASENAME_PATTERNS: readonly RegExp[] = [
   /^qc-.*\.md$/i,
   /^pm-acceptance\.md$/i,
   /^code-review\.md$/i,
+  /^scorecard\.json$/i,
 ];
 const SOFT_CONTAMINATED_TEXT_MARKERS: ReadonlyArray<{ label: string; test: (text: string) => boolean }> = [
   { label: "## Findings", test: (text) => /(?:^|\r?\n)## Findings\b/.test(text) },
@@ -410,6 +427,13 @@ const HARD_PRIOR_VERDICT_TEXT_MARKERS: ReadonlyArray<{ label: string; pattern: R
   {
     label: "N/N score/verdict line",
     pattern: /^\s*(?:[-*+]\s+)?\d+(?:\.\d+)?\s*\/\s*\d+\s+(?:score|verdict|rating|on-track|impl-drift|prototype-drift|goal-or-assumption-break|evidence-missing)\s*$/im,
+  },
+  { label: "verify-scorecard-v<n>", pattern: /verify-scorecard-v\d/i },
+  { label: "health_pct/healthPct", pattern: /health[_-]?pct/i },
+  { label: "score_version/calibration_status", pattern: /score_version|calibration_status/i },
+  {
+    label: "Health: <n>/100",
+    pattern: /^\s*(?:#{1,6}\s*|[-*+]\s+)?(?:\*\*|__|\*|_)?health(?:\*\*|__|\*|_)?\s*:\s*\d+\s*\/\s*100\b/im,
   },
 ];
 const TEST_OUTPUT_EVIDENCE_PATTERNS: readonly RegExp[] = [
@@ -4517,6 +4541,7 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
   const warnings: string[] = [];
   const next: string[][] = [];
   const pairedAttemptsCount = manifest === null ? 0 : countPairedAttempts(manifest);
+  const scorecard = buildStatusScorecard(manifest);
 
   if (!exists) {
     warnings.push(`Verification manifest is not initialized for run ${input.runId}.`);
@@ -4624,8 +4649,44 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
     paired_attempts_count: pairedAttemptsCount,
     attempts_count: manifest?.attempts.length ?? 0,
     gate,
+    scorecard,
     warnings,
     next,
+  };
+}
+
+function buildStatusScorecard(manifest: VerificationManifest | null): VerificationStatusScorecard | null {
+  if (manifest === null) return null;
+  let latest: VerificationAttempt | null = null;
+  let previous: VerificationAttempt | null = null;
+  for (const attempt of manifest.attempts) {
+    const attemptScorecard = attempt.scorecard;
+    if (attemptScorecard === undefined || attemptScorecard === null) continue;
+    previous = latest;
+    latest = attempt;
+  }
+  if (latest === null || latest.scorecard === undefined) return null;
+  const current = latest.scorecard;
+  const prior = previous?.scorecard ?? null;
+  return {
+    attempt_id: latest.attempt_id,
+    cp: latest.cp,
+    cp_sha: latest.cp_sha,
+    score_version: current.score_version,
+    calibration_status: current.calibration_status,
+    health_pct: current.health_pct,
+    limiting_dimension: current.limiting_dimension,
+    dimensions: current.dimensions,
+    confidence: { pct: current.confidence.pct, tier: current.confidence.tier },
+    caps: current.caps.map((cap) => cap.code),
+    coverage: current.coverage,
+    delta:
+      prior === null
+        ? null
+        : {
+            health_delta: current.health_pct - prior.health_pct,
+            confidence_delta: current.confidence.pct - prior.confidence.pct,
+          },
   };
 }
 
