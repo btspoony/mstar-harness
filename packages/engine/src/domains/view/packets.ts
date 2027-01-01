@@ -3,7 +3,16 @@ import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { extractFrontmatterAndBody } from "../../kernel/document-frontmatter.js";
 import { isContainedPath, isSensitivePath } from "./paths.js";
-import type { ViewEvidenceSummary, ViewFile, ViewFileKind, ViewPacket, ViewRoot, ViewRoots } from "./types.js";
+import type {
+  ViewEvidenceAttempt,
+  ViewEvidenceScorecard,
+  ViewEvidenceSummary,
+  ViewFile,
+  ViewFileKind,
+  ViewPacket,
+  ViewRoot,
+  ViewRoots,
+} from "./types.js";
 
 const IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|svg|avif)$/i;
 const MARKDOWN_EXT = /\.(?:md|markdown)$/i;
@@ -243,6 +252,162 @@ function countOpenMemos(bundleDir: string, files: readonly ViewFile[], manifestM
   return openIds.size;
 }
 
+type AttemptMeta = Partial<ViewEvidenceAttempt> & { recorded_at: string | null };
+type ScorecardBody = Omit<ViewEvidenceScorecard, "attempt_id" | "cp" | "cp_sha" | "verdict" | "recorded_at" | "delta">;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isNumberOrNull(value: unknown): value is number | null {
+  return value === null || isFiniteNumber(value);
+}
+
+function hasFiniteNumberFields(record: Record<string, unknown>, keys: readonly string[]): boolean {
+  return keys.every((key) => isFiniteNumber(record[key]));
+}
+
+function isStringOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isScorecardClaim(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    isStringOrNull(value.goal_item) &&
+    typeof value.dimension === "string" &&
+    typeof value.goal_result === "string" &&
+    typeof value.prototype_result === "string" &&
+    typeof value.severity === "string" &&
+    typeof value.evidence_tier === "string" &&
+    isStringOrNull(value.pointer)
+  );
+}
+
+function isScorecardOverDesignFinding(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  return typeof value.severity === "string" && isStringOrNull(value.pointer) && isStringOrNull(value.summary);
+}
+
+function isScorecardConfidenceFactor(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  return typeof value.name === "string" && hasFiniteNumberFields(value, ["weight", "raw_pct", "weighted_points"]);
+}
+
+function isScorecardSignals(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  return (
+    typeof value.surface === "string" &&
+    typeof value.verdict === "string" &&
+    typeof value.packet_truncated === "boolean" &&
+    typeof value.shell_less === "boolean" &&
+    (value.visual_captures_paired === null || typeof value.visual_captures_paired === "boolean") &&
+    isFiniteNumber(value.design_metrics_hard_failures) &&
+    isFiniteNumber(value.design_metrics_advisories) &&
+    typeof value.has_prototype === "boolean"
+  );
+}
+
+function isShallowScorecard(value: unknown): value is ScorecardBody {
+  if (!isPlainRecord(value)) return false;
+  if (typeof value.score_version !== "string" || typeof value.calibration_status !== "string") return false;
+  if (!isFiniteNumber(value.health_pct)) return false;
+  if (!(value.limiting_dimension === null || typeof value.limiting_dimension === "string")) return false;
+  if (!isPlainRecord(value.dimensions)) return false;
+  for (const dimension of Object.values(value.dimensions)) {
+    if (!isPlainRecord(dimension)) return false;
+    if (typeof dimension.status !== "string" || !isNumberOrNull(dimension.score) || !isFiniteNumber(dimension.weight)) {
+      return false;
+    }
+  }
+  const confidence = value.confidence;
+  if (!isPlainRecord(confidence)) return false;
+  if (
+    !isFiniteNumber(confidence.pct) ||
+    typeof confidence.tier !== "string" ||
+    !isFiniteNumber(confidence.weighted_pct) ||
+    !Array.isArray(confidence.factors) ||
+    !confidence.factors.every(isScorecardConfidenceFactor)
+  ) {
+    return false;
+  }
+  if (!Array.isArray(value.caps)) return false;
+  for (const cap of value.caps) {
+    if (!isPlainRecord(cap)) return false;
+    if (typeof cap.code !== "string" || !isFiniteNumber(cap.ceiling) || typeof cap.detail !== "string") return false;
+  }
+  const coverage = value.coverage;
+  if (!isPlainRecord(coverage) || !hasFiniteNumberFields(coverage, ["owed", "reached", "compared", "pct"])) return false;
+  const diagnostics = value.diagnostics;
+  if (!isPlainRecord(diagnostics)) return false;
+  const diagnosticsNumbers = [
+    "claim_count",
+    "missing_material_count",
+    "blocker_mismatch_count",
+    "weighted_mean_pct",
+    "min_active_scored_dim",
+    "sufficiency_ceiling",
+  ];
+  if (
+    !hasFiniteNumberFields(diagnostics, diagnosticsNumbers) ||
+    typeof diagnostics.has_abstained_dimension !== "boolean"
+  ) {
+    return false;
+  }
+  const input = value.input;
+  if (!isPlainRecord(input)) return false;
+  if (
+    !Array.isArray(input.claims) ||
+    !input.claims.every(isScorecardClaim) ||
+    !isPlainRecord(input.coverage) ||
+    !hasFiniteNumberFields(input.coverage, ["owed", "reached", "compared"]) ||
+    !isScorecardSignals(input.signals) ||
+    !Array.isArray(input.over_design_findings) ||
+    !input.over_design_findings.every(isScorecardOverDesignFinding)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function projectAttemptMeta(rec: Record<string, unknown>): AttemptMeta {
+  const meta: AttemptMeta = { recorded_at: stringField(rec.recorded_at) ?? null };
+  const attemptId = stringField(rec.attempt_id);
+  if (attemptId !== undefined) meta.attempt_id = attemptId;
+  const cp = stringField(rec.cp);
+  if (cp !== undefined) meta.cp = cp;
+  const cpSha = stringField(rec.cp_sha);
+  if (cpSha !== undefined) meta.cp_sha = cpSha;
+  const verdict = stringField(rec.verdict);
+  if (verdict !== undefined) meta.verdict = verdict;
+  return meta;
+}
+
+function projectScorecard(attempts: unknown): ViewEvidenceScorecard | null {
+  if (!Array.isArray(attempts)) return null;
+  const scored: Array<{ meta: AttemptMeta; scorecard: ScorecardBody }> = [];
+  for (const entry of attempts) {
+    if (!isPlainRecord(entry)) continue;
+    if (!isShallowScorecard(entry.scorecard)) continue;
+    scored.push({ meta: projectAttemptMeta(entry), scorecard: entry.scorecard });
+  }
+  const latest = scored[scored.length - 1];
+  if (latest === undefined) return null;
+  const previous = scored[scored.length - 2];
+  const delta = previous
+    ? {
+        health_delta: latest.scorecard.health_pct - previous.scorecard.health_pct,
+        confidence_delta: latest.scorecard.confidence.pct - previous.scorecard.confidence.pct,
+      }
+    : null;
+  return { ...latest.meta, ...latest.scorecard, delta } as ViewEvidenceScorecard;
+}
+
 function parseEvidence(
   bundleDir: string,
   files: readonly ViewFile[],
@@ -262,12 +427,13 @@ function parseEvidence(
     : [];
   let verdict = stringField(data.verdict);
   let latestCheckpoint: string | undefined;
+  let latestAttempt: ViewEvidenceAttempt | undefined;
   if (Array.isArray(data.attempts) && data.attempts.length > 0) {
     const latest = data.attempts[data.attempts.length - 1];
-    if (typeof latest === "object" && latest !== null) {
-      const latestRec = latest as Record<string, unknown>;
-      if (verdict === undefined) verdict = stringField(latestRec.verdict);
-      latestCheckpoint = stringField(latestRec.cp);
+    if (isPlainRecord(latest)) {
+      if (verdict === undefined) verdict = stringField(latest.verdict);
+      latestCheckpoint = stringField(latest.cp);
+      latestAttempt = projectAttemptMeta(latest) as ViewEvidenceAttempt;
     }
   }
   const openMemoCount = countOpenMemos(bundleDir, files, data.memos);
@@ -285,6 +451,8 @@ function parseEvidence(
       goalContractRevision: stringField(data.goal_contract_revision),
       prototypeRevision: stringField(data.prototype_revision),
       planPath: stringField(data.plan_path),
+      ...(latestAttempt !== undefined ? { latestAttempt } : {}),
+      scorecard: projectScorecard(data.attempts),
     },
     updatedAt: stringField(data.updated_at),
   };

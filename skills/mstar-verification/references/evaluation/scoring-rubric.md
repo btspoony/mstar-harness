@@ -1,29 +1,29 @@
-# Dimensional scoring rubric
+# Verification scorecard
 
-Optional non-gating reference; use only when scoring is requested (never required by `mstar verify`). Report the five dimensions separately; no total, average or threshold.
+Authority: `verify-scorecard-v1.0-beta.1`; runtime SSOT: `packages/engine/src/domains/run/verification-scorecard.ts`. Semantics below; numeric constants belong to the engine. Optional `verify record` scoring is advisory, separate from verdict and PM Acceptance.
 
-## Procedure
+## Dimensions and weights
 
-1. Identify the rubric revision and applicable cases before seeing results.
-2. Freeze observations using `methodology.md`. For each dimension, report the **lowest supported anchor among material cases**, citing the limiting case and affected scope.
-3. A decisive observed failure stands even if other cases are missing. If missing evidence could change the rating, use `abstained` and name the smallest observation needed. Do not extrapolate from the checked subset.
-4. Report owed, reached and compared counts even when not scoring. Use `N/A` with a reason where a dimension does not apply, especially prototype fidelity for nonvisual work.
-5. Keep ratings subordinate to the claim rows. A missing artifact stays `missing`; a human rating cannot satisfy it.
+`goal_attainment` 30; `requirement_fidelity` 20; `prototype_fidelity` 20; `behavior_coverage` 20; `scope_discipline` 10. Freeze claim rows; every claim adds its mismatch/missing penalty by severity (engine values); material missing without mismatch yields `abstained` + smallest next check; non-applicable prototype is `na` with reason. Neither fabricates zero or satisfies missing evidence. Preserve owed/reached/compared counts and pointers.
 
-## Anchors
+## Anti-dilution health
 
-| Dimension | 4 | 3 | 2 | 1 | 0 |
-|---|---|---|---|---|---|
-| Requirement understanding | Right actor, starting state, change and exclusions | Minor wording ambiguity, same choices | One intended context misread | Only a proxy task addressed | Wrong actor or opposite outcome |
-| Prototype fidelity | Relevant states and transitions conform | Cosmetic deviation only | Changed cue requires extra effort | Key interaction replaced or hidden | Confirmed journey absent or reversed |
-| Behavior coverage | All applicable behaviors demonstrated | Minor noncritical deviation | One material branch fails | Only the simplest path works | No required path works |
-| Goal attainment | Success signal holds without forbidden effects | Success with minor friction | Success requires a workaround | Only part of the outcome achieved | Goal defeated or prohibited effect observed |
-| Over-design (higher means less excess) | All visible work serves a goal | Harmless extra detail | Unrequested choice adds effort | Extra step obstructs the task | Unrequested behavior forces a harmful outcome |
+`healthPct = min(weightedMean, minActiveScoredDim, sufficiencyCeiling)`: stronger dimensions cannot dilute the weakest scored dimension, and insufficient coverage imposes a ceiling. Abstention has its own engine ceiling. Report limiting dimension, coverage and diagnostics beside health.
 
-## Calibration
+## Independent confidence
 
-Offline rubric calibration and fixed-cohort adoption ceremonies are retired. If comparing ratings to human labels out of band, label results `uncalibrated` without measured agreement; no score decides acceptance, priority or merge.
+`confidence.{pct,tier}` combines four factors: `coverage`, `evidence_tier`, `packet_integrity`, `surface_parity`. It measures evidence adequacy, not health; tier thresholds and weights come from the engine.
 
-## Worked case
+Nine cap codes may lower confidence: `empty_claims`, `evidence_missing_verdict`, `missing_claims`, `shell_less_or_static_only`, `packet_truncated`, `visual_unpaired`, `design_metrics_hard_failure`, `abstained_dimension`, `visual_pairing_unknown`. Show every active cap with its engine-derived ceiling; do not infer confidence from health.
 
-A flow promises one booking after a timeout and retry. The confirmed prototype shows a success banner. A matching banner establishes that visual state, not persistence: the booking criterion is `missing` and goal attainment is `abstained`. Ask for a readback keyed to the same request before and after replay. Two distinct durable bookings establish goal `mismatch` and attainment `0`, even if the visible sequence matches the prototype. A separate valid request must still create a booking.
+## Override Invariant
+
+`on-track` with a blocker mismatch fails the invariant and always refuses `verify.confidence-below-floor`; `--min-confidence` additionally fails closed on low confidence or a missing scorecard. A faithful prototype cannot offset a blocker mismatch. Report the mismatch, not a compensating score.
+
+## Recording
+
+`verify record --scorecard-file <abs-path> --min-confidence <0..100>` accepts engine input JSON only: no precomputed fields, unknown enums, duplicate claim ids or non-integer counts. The engine derives and persists it additively. Invalid input refuses `verify.scorecard-invalid`; on `on-track`, blocker mismatch always refuses `verify.confidence-below-floor`; missing scorecard/low confidence refuses only under `--min-confidence` (non-`on-track` unblocked), unpersisted.
+
+## Calibration and decision boundary
+
+Scores are `beta / uncalibrated`; no measured judge agreement is claimed. Scores never auto-release, merge or replace evidence. Verdicts: `on-track`, `impl-drift`, `prototype-drift`, `goal-or-assumption-break`, `evidence-missing`. Contract → `mstar-verification/references/shared/evidence-contract.md`; blind procedure → `evaluation/blind-review.md`.

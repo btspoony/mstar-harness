@@ -28,6 +28,71 @@ export type ViewEvidenceSummary = {
   goalContractRevision?: string;
   prototypeRevision?: string;
   planPath?: string;
+  latestAttempt?: ViewEvidenceAttempt;
+  scorecard?: ViewEvidenceScorecard | null;
+};
+
+export type ViewEvidenceAttempt = {
+  attempt_id: string;
+  cp: string;
+  cp_sha: string;
+  verdict: string;
+  recorded_at: string | null;
+};
+
+export type ViewEvidenceScorecard = {
+  attempt_id: string;
+  cp: string;
+  cp_sha: string;
+  verdict: string;
+  recorded_at: string | null;
+  score_version: string;
+  calibration_status: string;
+  health_pct: number;
+  limiting_dimension: string | null;
+  dimensions: Record<string, { status: string; score: number | null; weight: number }>;
+  confidence: {
+    pct: number;
+    tier: string;
+    weighted_pct: number;
+    factors: Array<{ name: string; weight: number; raw_pct: number; weighted_points: number }>;
+  };
+  caps: Array<{ code: string; ceiling: number; detail: string }>;
+  coverage: { owed: number; reached: number; compared: number; pct: number };
+  diagnostics: {
+    claim_count: number;
+    missing_material_count: number;
+    blocker_mismatch_count: number;
+    has_abstained_dimension: boolean;
+    weighted_mean_pct: number;
+    min_active_scored_dim: number;
+    sufficiency_ceiling: number;
+  };
+  input: {
+    claims: Array<{
+      id: string;
+      goal_item: string | null;
+      dimension: string;
+      goal_result: string;
+      prototype_result: string;
+      severity: string;
+      evidence_tier: string;
+      pointer: string | null;
+    }>;
+    coverage: { owed: number; reached: number; compared: number };
+    signals: {
+      surface: string;
+      verdict: string;
+      packet_truncated: boolean;
+      shell_less: boolean;
+      visual_captures_paired: boolean | null;
+      design_metrics_hard_failures: number;
+      design_metrics_advisories: number;
+      has_prototype: boolean;
+    };
+    over_design_findings: Array<{ severity: string; pointer: string | null; summary: string | null }>;
+  };
+  delta: { health_delta: number; confidence_delta: number } | null;
 };
 
 export type ViewPacket = {

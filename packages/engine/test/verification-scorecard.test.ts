@@ -733,3 +733,22 @@ describe("normalizeScorecardInput and parseVerificationScorecardFile validation"
     expectParseFailure(computed, "computed-field-supplied");
   });
 });
+
+describe("I-001592 packet_truncated regression", () => {
+  test("packet_truncated caps confidence at the exported ceiling and records the cap", () => {
+    const scorecard = computeVerificationScorecard(
+      input({
+        claims: fullMatchClaims(),
+        coverage: { owed: 4, reached: 4, compared: 4 },
+        signals: { packet_truncated: true },
+      }),
+    );
+    expect(scorecard.confidence.pct).toBe(SCORECARD_CONFIDENCE_CAPS.packet_truncated);
+    expect(scorecard.caps).toContainEqual(
+      expect.objectContaining({
+        code: "packet_truncated",
+        ceiling: SCORECARD_CONFIDENCE_CAPS.packet_truncated,
+      }),
+    );
+  });
+});
