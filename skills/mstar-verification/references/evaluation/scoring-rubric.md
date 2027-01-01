@@ -18,7 +18,7 @@ Nine cap codes may lower confidence: `empty_claims`, `evidence_missing_verdict`,
 
 ## Override Invariant
 
-`on-track` with a blocker mismatch fails the invariant and fails closed under `--min-confidence`; a faithful prototype cannot offset it. Report the mismatch, not a compensating score.
+`on-track` with a blocker mismatch fails the invariant and always refuses `verify.confidence-below-floor`; `--min-confidence` additionally fails closed on low confidence or a missing scorecard. A faithful prototype cannot offset a blocker mismatch. Report the mismatch, not a compensating score.
 
 ## Recording
 

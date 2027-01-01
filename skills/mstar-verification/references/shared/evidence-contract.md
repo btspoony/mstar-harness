@@ -26,7 +26,7 @@ Hand-authored cells need pointers (`path:line@sha`, `URL`, artifact ID) or `unkn
 
 `mstar-roles/references/verifier-methods.md` § Blind packet owns inputs, exclusions, eligibility and missingness. Cross-check original request/issue (or confirmed Goal Contract) against `non-goals` first (anti-rubber-stamp).
 
-Exclude historical scorecards/scores and markers `scorecard.json`, `verify-scorecard-v<n>`, `health_pct`, `score_version`, `Health: <n>/100`; `verify packet`/`verify record` refuse them as `verify.packet-contaminated`. Generate scorecards from frozen blind rows after judgment, outside the packet.
+Exclude historical scorecards/scores and markers `scorecard.json`, `verify-scorecard-v<n>`, `health_pct`, `Health: <n>/100`; `verify packet`/`verify record` refuse them as `verify.packet-contaminated`. Generate scorecards from frozen blind rows after judgment, outside the packet.
 
 Owning workflow: `verify record --scorecard-file <abs-path> --min-confidence <0..100>`. Invalid input refuses `verify.scorecard-invalid`; missing scorecard, blocker mismatch or low confidence refuses `verify.confidence-below-floor` without persisting. `beta / uncalibrated` scores never auto-release work.
 
