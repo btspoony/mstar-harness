@@ -748,34 +748,22 @@ function commentUnits(fileText: string, scan: Uint8Array, masked: readonly strin
 }
 
 function decoratorEndLine(lines: readonly string[], startLine: number): number {
+  const segment = lines.slice(startLine).join("\n");
+  const scan = scanSource(segment, "c");
   let depth = 0;
-  let quote: string | null = null;
-  let escaped = false;
-  let blockComment = false;
-  for (let index = startLine; index < lines.length; index++) {
-    const text = lines[index]!;
-    for (let column = 0; column < text.length; column++) {
-      const ch = text[column]!;
-      if (blockComment) {
-        if (ch === "*" && text[column + 1] === "/") { blockComment = false; column += 1; }
-        continue;
-      }
-      if (quote !== null) {
-        if (escaped) { escaped = false; continue; }
-        if (ch === "\\") { escaped = true; continue; }
-        if (ch === quote) quote = null;
-        continue;
-      }
-      if (ch === "/" && text[column + 1] === "/") break;
-      if (ch === "/" && text[column + 1] === "*") { blockComment = true; column += 1; continue; }
-      if (ch === "\"" || ch === "'" || ch === "`") { quote = ch; continue; }
-      if (ch === "(" || ch === "[" || ch === "{") depth += 1;
-      else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
+  let line = startLine;
+  for (let index = 0; index < segment.length; index++) {
+    const ch = segment[index]!;
+    if (ch === "\n") {
+      if (scan[index] === SOURCE_CODE && depth === 0) return line;
+      line += 1;
+      continue;
     }
-    if (quote !== null && quote !== "`") { quote = null; escaped = false; }
-    if (!blockComment && depth === 0 && quote === null) return index;
+    if (scan[index] !== SOURCE_CODE) continue;
+    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+    else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
   }
-  return lines.length - 1;
+  return line;
 }
 
 /** see skills/mstar-coding-behavior/references/comments.md § MUST — the next non-blank line after skipping each complete attribute/decorator block. */

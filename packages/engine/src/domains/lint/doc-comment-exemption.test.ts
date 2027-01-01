@@ -68,6 +68,11 @@ describe("declaration doc-comment exemption edge cases", () => {
     expect(findUnclassifiedComments(multiline, "c", "src/C.ts")).toEqual([]);
   });
 
+  test("ignores regex literals inside decorators when balancing brackets", () => {
+    const regex = "/** Docs. */\n@Component({ pattern: /[/*]/ })\nexport class C {}\n";
+    expect(findUnclassifiedComments(regex, "c", "src/C.ts")).toEqual([]);
+  });
+
   test("recognizes non-ASCII Rust function names in the scope walk", () => {
     const unicodeFn = "fn 演算() {\n  /** Local note. */\n  const VALUE: u8 = 1;\n  VALUE\n}\n";
     expect(findUnclassifiedComments(unicodeFn, "c", "src/lib.rs")).toHaveLength(1);
