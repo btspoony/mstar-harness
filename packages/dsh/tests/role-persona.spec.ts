@@ -544,6 +544,29 @@ describe('native start boundary — DISPATCH_MATRIX / caller-scoped anti-recursi
     expect(provider.starts).toHaveLength(1)
     expect(provider.starts[0]!.request.agentPreset).toBe('custom-preset')
   })
+
+  it('(g1-f5) mgr root passes through an unmapped custom agentPreset', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'mgr', roleGate: 'off' })
+    await startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      ...textPrompt('Do the work directly.'),
+      agentPreset: 'custom-preset',
+      cwd: app.root,
+      parent: rootParent,
+    }))
+    expect(provider.starts).toHaveLength(1)
+    expect(provider.starts[0]!.request.agentPreset).toBe('custom-preset')
+  })
+
+  it('(g1-f6) unknown caller root with an unmapped custom agentPreset is refused', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'ghost-seat', roleGate: 'off' })
+    await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      ...textPrompt('Do the work directly.'),
+      agentPreset: 'custom-preset',
+      cwd: app.root,
+      parent: rootParent,
+    }))).rejects.toThrow(/dispatch\.caller\.unknown/)
+    expect(provider.starts).toHaveLength(0)
+  })
 })
 
 class RecordingSubagents extends Service {
