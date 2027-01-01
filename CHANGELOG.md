@@ -8,6 +8,27 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [7.1.2] - 2027-01-01
+
+### Fixed
+
+- **DSH 0.4 minor compatibility:** `engines.dsh` now accepts the whole 0.4 line, `>=0.4.0-rc.1 <0.5.0`; the skill-local subplugin is mounted through `ctx.plugin` again, because cordis 4.3.0 (DSH 0.4.0-rc.1) has no `ctx.use`.
+- **Release preparation** — documented that checks on bot-created release PRs may wait for approval (`action_required`) and must be approved and re-run before merging; a repository `RELEASE_PREP_TOKEN` secret avoids the wait.
+- **Knowledge corpus** — repaired references left by workflow-gate retirement, corrected drifted guidance, refreshed reviewed commit pins, and aligned the index and routing-eval corpus with file-native handoffs and the delete-in-Git retention rule.
+- **Engine dependency lint** — deduplicated root-barrel scanning, removed self-package false positives, tracked the engine audit entry point, and added regression coverage locking forbidden-domain traversal at domain boundaries.
+- **dsh development** — documented linked-`dist` rebuild recovery for live `dsh web` sessions and refreshed the paired README hashes.
+- **Local hygiene** — recorded the completed legacy-run/worktree cleanup and kept release surfaces unchanged.
+- **Lint declaration doc-comment exemption:** `mstar lint --type code` now exempts declaration doc comments by language: Rust `///`, `//!`, `/*! ... */` and `/** ... */` before declarations; TypeScript/JavaScript `/** ... */` before `@Decorator`-prefixed `export` and exported type/interface/class members; Java/Kotlin/Swift `/** ... */` after annotations before `public`/`open`/`internal` declarations plus Swift `///`. Local doc blocks and plain statements still report `unclassified comment`.
+- **Override settlement audit:** `mstar audit override-review` records append-only settlements; settled override/note receipts no longer count as pending in `audit health` and `audit drift --include-decisions`, while new or revised receipts still warn and historical `owner-decisions.md` content stays unchanged.
+- **Markdown scan single-read:** `mstar lint --type markdown [--wrap]` retains source text only for selected sources, reuses the link-scan text for version-pin and paragraph-wrapping checks, and opens each selected source once.
+- **Issue-sync drift help:** `issue-sync ingest` help and drift reports state that content drift is informational only and is repaired by changing the local issue content so `issue-sync pending` computes and pushes a new payload hash.
+- **PR review suggestion comment:** clarified the inline suggestion-folding rationale in `pr review post` without changing behavior.
+- **Path tests split:** split the oversized engine path contract test file into focused suites with no test or assertion loss.
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 7.1.2**
+
 ## [7.1.1] - 2027-01-01
 
 ### Changed
