@@ -6,6 +6,19 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.1.1] - 2027-01-01
+
+### Fixed
+
+- Narrowed the **`verify-mstar` covered paths** to the files exercised by its three hermetic journeys and refreshed decision-doc sync pins, so verification drift reflects real surface changes.
+- Hardened **`skill-draft` input reads and draft promotion**: reads and writes bind to verified regular-file descriptors, refusing symlinked or non-regular inputs and staged files.
+- Extracted shared **PR-review base types** into a dependency-free `prreview-types` module as the single source for verdict, merge-class, scoring-vocabulary, and envelope-tally types.
+- Isolated the **`MSTAR_SESSION_IDENTITY`** environment channel in the CLI spawn test harness so ambient leaf identities no longer leak into CLI test suites.
+
+- Version alignment with harness **7.1.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.1.1**.
+
 ## [7.1.0] - 2026-12-31
 
 ### Added

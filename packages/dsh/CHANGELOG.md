@@ -6,6 +6,18 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.1.1] - 2027-01-01
+
+### Fixed
+
+- **Native subagent start dispatch gate:** `startActivation` now validates every effective spawn target (mapped tool-default/role preset and prompt-derived `execute_as`, including plain prompts) against `DISPATCH_MATRIX` / caller-scoped anti-recursion before calling the provider, while preserving pass-through for unmapped custom `agent_preset` values.
+- **Plain-prompt dead branch removed:** dropped the unreachable `enforceCallerOnPlainPrompt = false` parameter/branch in `gateAssignmentText`; plain-prompt behavior is unchanged.
+- **Deny reason deduplication:** `DshHostAdapter.dispatchGate` now merges `extraViolations` by violation `code`, so each `dispatch.*` code appears once in a denial reason.
+
+- Version alignment with harness **7.1.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.1.1**.
+
 ## [7.1.0] - 2026-12-31
 
 ### Added
