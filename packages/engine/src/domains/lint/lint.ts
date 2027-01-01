@@ -44,7 +44,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { VERSION_PIN_BASELINE_STALE_CODE, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinFinding, type VersionPinBaseline } from "./version-pin.js";
 import { basename, extname, join, relative, sep } from "node:path";
 import vm from "node:vm";
-import { SOURCE_CODE, SOURCE_COMMENT, maskLiterals, scanSource } from "./comment-scan.js";
+import { SOURCE_CODE, SOURCE_COMMENT, maskLiterals, scanSource, templateExpressionClosers } from "./comment-scan.js";
 import type { SourceDialect } from "./comment-scan.js";
 import type { GateResult, Severity, ValidationResult } from "../../kernel/core.js";
 import {
@@ -750,6 +750,7 @@ function commentUnits(fileText: string, scan: Uint8Array, masked: readonly strin
 function decoratorEndLine(lines: readonly string[], startLine: number): number {
   const segment = lines.slice(startLine).join("\n");
   const scan = scanSource(segment, "c");
+  const templateClosers = templateExpressionClosers(segment, "c");
   let depth = 0;
   let line = startLine;
   for (let index = 0; index < segment.length; index++) {
@@ -759,7 +760,7 @@ function decoratorEndLine(lines: readonly string[], startLine: number): number {
       line += 1;
       continue;
     }
-    if (scan[index] !== SOURCE_CODE) continue;
+    if (scan[index] !== SOURCE_CODE || templateClosers.has(index)) continue;
     if (ch === "(" || ch === "[" || ch === "{") depth += 1;
     else if (ch === ")" || ch === "]" || ch === "}") depth = Math.max(0, depth - 1);
   }

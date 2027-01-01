@@ -73,6 +73,17 @@ describe("declaration doc-comment exemption edge cases", () => {
     expect(findUnclassifiedComments(regex, "c", "src/C.ts")).toEqual([]);
   });
 
+  test("balances template expression braces and braces inside regex decorations", () => {
+    const templateExpr = "/** Docs. */\n@Component({\n  template: `${name}`,\n}\n)\nexport class Widget {}\n";
+    expect(findUnclassifiedComments(templateExpr, "c", "src/Widget.ts")).toEqual([]);
+
+    const nestedTemplate = "/** Docs. */\n@Component({\n  template: `${`x${y}`}`,\n}\n)\nexport class Widget {}\n";
+    expect(findUnclassifiedComments(nestedTemplate, "c", "src/Widget.ts")).toEqual([]);
+
+    const regexBraces = "/** Docs. */\n@Component({\n  pattern: /\\{x\\}/,\n}\n)\nexport class Widget {}\n";
+    expect(findUnclassifiedComments(regexBraces, "c", "src/Widget.ts")).toEqual([]);
+  });
+
   test("recognizes non-ASCII Rust function names in the scope walk", () => {
     const unicodeFn = "fn 演算() {\n  /** Local note. */\n  const VALUE: u8 = 1;\n  VALUE\n}\n";
     expect(findUnclassifiedComments(unicodeFn, "c", "src/lib.rs")).toHaveLength(1);
