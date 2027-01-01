@@ -426,7 +426,7 @@ function findApplicationIssueTransitiveViolations(
   return violations;
 }
 
-function scanRootBarrelImports(repoRoot: string): RootBarrelFinding[] {
+function scanRootBarrelImports(repoRoot: string, productionEngineFiles: Set<string>): RootBarrelFinding[] {
   const roots = ["packages", "scripts", "hooks", ".qoder-plugin"];
   const files: string[] = [];
   for (const dir of roots) {
@@ -434,6 +434,14 @@ function scanRootBarrelImports(repoRoot: string): RootBarrelFinding[] {
   }
   const findings: RootBarrelFinding[] = [];
   for (const relFile of files) {
+    // see docs/specs/architecture/overview.md — the graph pass owns production
+    // engine files; this scan owns every file that pass skips.
+    if (
+      relFile.startsWith("packages/engine/src/") &&
+      productionEngineFiles.has(relFile.slice("packages/engine/src/".length))
+    ) {
+      continue;
+    }
     const content = readFileSync(join(repoRoot, relFile), "utf8");
     for (const imp of extractImportSpecifiers(content, relFile)) {
       if (LEGACY_BARREL_SPECIFIERS.has(imp.specifier)) {
@@ -571,13 +579,8 @@ export function analyzeEngineDeps(repoRoot: string): EngineDepsReport {
     });
   }
 
-  const rootBarrelImports = scanRootBarrelImports(repoRoot);
+  const rootBarrelImports = scanRootBarrelImports(repoRoot, knownFiles);
   for (const finding of rootBarrelImports) {
-    // see docs/specs/architecture/overview.md — the graph pass owns production
-    // engine files; this scan owns every file that pass skips.
-    if (finding.file.startsWith("packages/engine/src/") && knownFiles.has(finding.file.slice("packages/engine/src/".length))) {
-      continue;
-    }
     const barrelViolation: DepViolation = {
       kind: "root-barrel-import",
       file: finding.file,

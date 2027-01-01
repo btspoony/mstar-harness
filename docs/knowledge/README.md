@@ -1,6 +1,6 @@
 # Knowledge Index
 
-> Prose index, not a register: documents are discovered from their tracked paths and frontmatter (`listDocuments` / `getDocument`). Retired docs live under `{HARNESS_DIR}/archived/knowledge/` and are cited in live docs as `(archived)`.
+> Prose index, not a register: documents are discovered from their tracked paths and frontmatter (`listDocuments` / `getDocument`). Retired documents are deleted from the tracked corpus; Git history is the archive. During an active iteration only, the iteration corpus-hygiene workflow may move superseded documents under `{HARNESS_DIR}/archived/knowledge/`.
 
 | Document | Source | Description | Status |
 |----------|--------|-------------|--------|

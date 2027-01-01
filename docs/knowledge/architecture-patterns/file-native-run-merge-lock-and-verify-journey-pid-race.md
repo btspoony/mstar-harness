@@ -25,7 +25,8 @@ related_components:
   - packages/engine/src/domains/run/verification-journey.ts
   - packages/commands/src/effects/process.ts
   - packages/commands/test/verify.test.ts
-sync_commit: df2acb7716f286fb6ae131c306e695099d9d4c15
+sync_commit: 383d0e0de034aba1dd61affa5290587af78dd70b
+last_updated: 2027-01-02
 affected_paths:
   - packages/engine/src/domains/run/lock.ts
   - packages/engine/src/domains/run/land.ts
@@ -65,7 +66,7 @@ Pitfalls and rules around this:
 - `landRunTrack` acquires with `trackId` (`acquireMergeLock(runDirOf(...), input.trackId, ...)`), runs inside `try { ... } finally { releaseMergeLock(lock) }`, and checks: run ledger status is `active` (`run.archived` otherwise), track is active (`requireActiveTrack`), zero open Steering Memos (`assertNoOpenSteeringMemos` enforces zero open Steering Memos as a hard landing refusal), stacked predecessor tracks already landed (`assertPredecessorsLanded`), branch recorded (`run.branch-missing` otherwise), and Git checkout/target/commit refs readable (`run.target-missing` when `mergeCommit` or branch target cannot be resolved via `gitObjectExists`).
 - `proveLandedDeliveryOutcome` (and its thin wrapper `proveLandedDelivery` returning `ValidationResult[]` — `[]` iff `kind === "proven"`) in `packages/engine/src/kernel/delivery-proof.ts` proves landing **purely from local Git object/graph reads** (`rev-parse`, `merge-base`, `rev-list`, `gitAncestry`, `treeEntryAt`), never from a merge label or provider UI state. Only `outcome.kind === "proven"` allows writing `status: "landed"` to the ledger; `unproven` and `hard` both throw `RunError("run.land-unproven", ...)` ("Nothing was written.").
 - **Routes and content checks in `proveLandedDeliveryOutcome`:**
-  - Local delivery ref must exist (`localLayerRefCommit`) — otherwise `unproven` with recovery to restore the local ref in the recorded checkout.
+  - A resolvable local delivery ref supplies the delivery tip. When the branch was deleted after merge, landing may instead use the recorded head if its commit object exists, or an explicit landing commit strictly after the ledger base that touches an owned path; the resolved tip is passed to the proof as `deliveryTip`. Never fabricate a branch ref or accept a pre-base/no-owned-path landing commit.
   - If delivery tip does not contain `accepted` in ancestry: if the tip's tree equals `accepted`'s tree, treat as a `rewritten` equivalent tip; otherwise inspect `merge-base` and accepted-range entries for content-carriage checks rather than assuming rewrite.
   - Accepted-content check (`acceptedContentOnTarget`) walks each entry in the accepted range (`acceptedRangeEntries`): a deleted path (`status === "D"`) must be absent on target, and every modified/added file's mode AND blob object on target must equal those at the accepted commit. Tree equality alone is not enough — a branch can carry the exact tree of a squash commit (`same-tree`, `squash` first-parent non-merge commit carrying `tip` tree) and still be `unproven` if `acceptedContentOnTarget` reports dropped files. Proven routes recorded on the track include `ancestor`, `merge`, `squash`, `content`, `same-tree` or `rewritten` (returned landed.route uses `outcome.route ?? "ancestor"`).
   - **Unreadable Git history is `hard`, never a pass or silent fallback:** when `gitAncestry` or `rev-parse` returns `undefined` (e.g. shallow clone missing objects, unfetched refs), `proveLandedDeliveryOutcome` returns `kind: "hard"` with `fetch` recovery instructions instead of guessing landed/not-landed. Fetch full history into the track's recorded checkout before retrying.

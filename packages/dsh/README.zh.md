@@ -167,6 +167,8 @@ bun run build
 
 构建把 `src/` 打包进 `dist/`（engine 内联；`@deepseek-ai/*` 运行时 seam 外置），通过 `packages/dsh/scripts/build-client-bundle.ts` 构建 `dist/client.js`，并产出声明文件。`harness-skills/` 与 `harness-commands/` 由 `bundle-assets` 在构建时同步（已 gitignore）。
 
+运行中的 `dsh web` 会监视 linked `dist` 文件。运行期间重建 `packages/{engine,commands,cli,dsh}/dist` 会触发插件重新加载，可能使插件处于未挂载状态，而配置行仍然保留。重建前先停止 `dsh web`，或重建后重启 `dsh web`。配置行仍然存在并不代表插件已挂载。
+
 ## 已知限制与延后项
 
 - **开发期 seam 从 npm 注册表解析**——`@deepseek-ai/dsh-*` 是可选 peer；运行时 seam 导入在构建时外置。

@@ -3,7 +3,7 @@ module: dsh-workflow-gate
 date: 2026-08-15
 problem_type: architecture_pattern
 category: architecture-patterns
-last_updated: 2026-11-09
+last_updated: 2027-01-02
 severity: high
 tags:
   - dsh
@@ -13,9 +13,8 @@ tags:
   - lease-attribution
   - policy-composition
 related_components:
-  - packages/dsh/src/gates/workflow-policy.ts
+  - packages/dsh/src/gates/_shared.ts
   - packages/dsh/src/gates/dispatch.ts
-  - upstream deepseek-harness `tools` package
 applies_when:
   - implementing a PreToolDecision gate over workflow/ralph or non-prompt-args tools
   - designing human-in-the-loop ask tiers with observation-based answer caching
@@ -26,6 +25,8 @@ applies_when:
 ## Context
 
 > Historical: DSH removed the `workflow` and `ralph` tools; mstar deleted the workflow gate, ask cache and scripts in the host-alignment change. The composition lessons below still generalize to other non-prompt-args gates.
+
+The former policy and test modules no longer exist. Do not cite their old paths as live evidence; Git history retains the implementation, while `packages/dsh/tests/role-gate.spec.ts` covers the surviving role gate.
 
 W-B3 (iter-<plan-id>, plan `<plan-id>`) implemented the four-tier `workflowGate` (off/warn/ask/hard) with P-a name allowlist, P-b lease attribution, P-c first-seen ask. Three composed-behavior defects survived task review and were only caught at plan QC — each is a pattern-level lesson. Capability model (what channels exist): `docs/knowledge/architecture-patterns/dsh-workflow-composition-gate-coverage.md`; this doc is the implementation-pattern companion.
 
@@ -57,6 +58,6 @@ Defects 1 and 2 are structurally invisible: single-seam tests pass, positive con
 
 ## Examples
 
-- `packages/dsh/src/gates/workflow-policy.ts` (four-tier policy, `WorkflowAskCache` with `markAsked`/`wasAsked`/normalized record, `WORKFLOW_LEASE_UNCOVERED_CODE` / `WORKFLOW_NAME_UNKNOWN_CODE`).
-- Deleted historical test file (no longer on disk): packages/dsh/tests/workflow-gate.spec.ts (former tests 13-18 for control-char congruence, uncapped identity, ask-deny fail-closed and un-asked-run no-bypass). Live policy tests for the surviving gate live in `packages/dsh/tests/workflow-policy.spec.ts` and `packages/dsh/tests/role-gate.spec.ts`.
+- Historical four-tier policy and `WorkflowAskCache` behavior (`markAsked`/`wasAsked`, normalized identity, `WORKFLOW_LEASE_UNCOVERED_CODE` / `WORKFLOW_NAME_UNKNOWN_CODE`) is available only from Git history after the workflow-gate retirement.
+- Deleted historical test files: the former workflow-gate and workflow-policy specs covered control-char congruence, uncapped identity, ask-deny fail-closed and un-asked-run no-bypass. Live tests for the surviving role gate live in `packages/dsh/tests/role-gate.spec.ts`.
 - QC evidence: `{HARNESS_DIR}/sdd/<plan-id>/review/qc2.md` (W-1/W-2) + qc-consolidated.md.

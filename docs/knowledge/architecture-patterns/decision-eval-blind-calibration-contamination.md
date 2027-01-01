@@ -22,7 +22,8 @@ related_components:
   - packages/commands/src/families/audit.ts
   - packages/engine/src/domains/lint/decisions.ts
   - packages/engine/src/kernel/path.ts
-sync_commit: df2acb7716f286fb6ae131c306e695099d9d4c15
+sync_commit: 383d0e0de034aba1dd61affa5290587af78dd70b
+last_updated: 2027-01-02
 affected_paths:
   - packages/engine/src/domains/run/decision-eval.ts
   - packages/engine/src/domains/run/drift-miner.ts
@@ -38,6 +39,8 @@ affected_paths:
 Decision OS v2 makes `{DECISIONS_DIR}` a tracked decision corpus (resolved by `resolveDecisionsDir` in `packages/engine/src/kernel/path.ts`, declared via `decisions_dir` in `.mstarc`, checked by `packages/engine/src/domains/lint/decisions.ts`, with fixed core files and router rules in [2026-12-30-decisions-corpus-and-fixed-router-skill.md](../../adr/implemented/architecture/2026-12-30-decisions-corpus-and-fixed-router-skill.md)). Alongside it, `mstar audit decision-eval` (`packages/engine/src/domains/run/decision-eval.ts`, command definition `makeDecisionEvalDefinition` in `packages/commands/src/families/audit.ts`) measures whether a decision router/method (Arm B) beats a baseline (Arm A) on close-call cases without letting the evaluated model read the answers.
 
 The default eval directory is `{HARNESS_DIR}/evals/decisions` (an explicit `--dir <abs>` overrides it). Unlike the tracked `{DECISIONS_DIR}` corpus, the eval cohort lives in a filesystem harness directory and separates public blind inputs from sealed ground truth on disk.
+
+The kernel's directory override loader accepts an optional config root so a delivery worktree can resolve the main checkout's declared corpus layout. This changes resolution plumbing only: decision-eval packet, sealing and scoring rules below are unchanged, and the audit command drift reviewed here was help-text clarification.
 
 ## Guidance
 

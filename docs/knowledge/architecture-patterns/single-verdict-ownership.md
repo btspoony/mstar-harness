@@ -1,7 +1,7 @@
 ---
 module: host write gate evaluator and host adapters
 date: 2026-12-10
-last_updated: 2026-12-31
+last_updated: 2027-01-02
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
@@ -23,7 +23,7 @@ related_components:
   - packages/dsh/src/gates/status.ts
   - packages/omp/src/hooks/pre/mstar-gates.ts
   - hooks/src/mstar-write-gate.ts
-sync_commit: df2acb7716f286fb6ae131c306e695099d9d4c15
+sync_commit: 383d0e0de034aba1dd61affa5290587af78dd70b
 affected_paths:
   - packages/engine/src/domains/run/host-write-gate.ts
   - packages/engine/src/domains/run/host-gate-paths.ts
@@ -68,7 +68,7 @@ Inside the evaluator, three seams keep all policy in one place:
 
 - **Post-state synthesis belongs to the evaluator, not each host.** For an `edit` without precomputed post-edit `content`, `provisionalEdit` applies the edit to the current file bytes inside `evaluateHostWriteGate`, so every host validates the same post-edit document instead of re-implementing string replacement (and getting `replaceAll` wrong differently). If synthesis throws, the evaluator emits a `warn` log and validates pre-edit disk state — an explicit, logged degradation rather than silent divergence.
 - **Enforcement mode is applied once, inside the evaluator.** Document findings from `validateStatusWriteDoc` are passed through `applyEnforcement` with `resolveRepoEnforcement(validationTarget.harnessDir)`. Only the evaluator inspects result.hardBlocked to call `block(...)`; soft-mode findings become `logs` entries on a `blocked: false` decision. A caller that tried to recompute blocking from violations.length would wrongly block soft-mode writes.
-- **Refusal presentation is the caller's job — selection over the verdict, not recomputation of it.** OpenCode's `refusalFor` maps known decision codes (`STORE_DIRECT_WRITE_CODE`, `write.symlink-resolution-refused`, or the general case) to Tool.Error instances whose message embeds decision.code and recovery instructions. It never flips a `blocked: true` into an allow or a `blocked: false` into an error. Similarly, `writeBefore` wraps unexpected thrown exceptions (not domain refusals) into `write.gate-failed` — failing closed on infrastructure failure without inventing a second policy verdict.
+- **Refusal presentation is the caller's job — selection over the verdict, not recomputation of it.** OpenCode's `refusalFor` maps known decision codes (`STORE_DIRECT_WRITE_CODE`, `write.symlink-resolution-refused`, or the general case) to Tool.Error instances whose message embeds decision.code and recovery instructions. It never flips a `blocked: true` into an allow or a `blocked: false` into an error. Similarly, `writeBefore` wraps unexpected thrown exceptions (not domain refusals) into `write.gate-failed` — failing closed on infrastructure failure without inventing a second policy verdict. Recovery prose is presentation too: current store-recovery messages name `mstar store upgrade --operator <name>`, while snapshot coordination paths use the legacy workflows layout.
 
 ### Why caller-side recomputation fails even when the rule looks obvious
 

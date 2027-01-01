@@ -20,7 +20,8 @@ related_components:
   - packages/engine/src/domains/review-qc/prreview.ts
   - skills/mstar-audit/references/pr-review.md
   - docs/adr/implemented/architecture/2026-12-28-pr-review-scoring-v2.md
-sync_commit: df2acb7716f286fb6ae131c306e695099d9d4c15
+sync_commit: 383d0e0de034aba1dd61affa5290587af78dd70b
+last_updated: 2027-01-02
 affected_paths:
   - packages/engine/src/domains/review-qc/prreview-scoring.ts
   - packages/engine/src/domains/review-qc/prreview.ts
@@ -92,7 +93,7 @@ Two non-negotiable properties:
 ### 4. Extending or bumping Scoring V2 without breaking invariants
 
 - **Bump procedure for `score_version`:** change `SCORING_V2_SCORE_VERSION` (and `DELIVERY_CAPPED_SCORE_VERSIONS` append — never replace) in `packages/engine/src/domains/review-qc/prreview-scoring.ts`, update any schema max-length expectations (`SCORE_VERSION_MAX_LENGTH = 32` — verify new version strings fit), update `skills/mstar-audit/references/pr-review.md` scoring reference and [2026-12-28-pr-review-scoring-v2.md](../../adr/implemented/architecture/2026-12-28-pr-review-scoring-v2.md) (that ADR explicitly requires recording version bumps in the ADR), and validate against calibration replays before claiming fewer false caps.
-- **Changing cap codes or ceilings:** update `ScoringV2CapCode`/`SCORING_V2_CAP_CODES`, both ceiling tables, `activeSufficiencyCaps` and `CAP_LABELS` together so every emitted code has a label and both ceilings. Derive `ceiling` via min-reduce over canonical `SCORING_V2_CAP_CODES` filtering so `caps` order stays canonical regardless of insertion order in the `Set`.
+- **Changing cap codes or ceilings:** update `ScoringV2CapCode`/`SCORING_V2_CAP_CODES`, both ceiling tables, `activeSufficiencyCaps` and `CAP_LABELS` together so every emitted code has a label and both ceilings. Derive `ceiling` via min-reduce over canonical `SCORING_V2_CAP_CODES` filtering so `caps` order stays canonical regardless of insertion order in the `Set`. Shared scoring/renderer vocabularies and envelope types now live in `packages/engine/src/domains/review-qc/prreview-types.ts`; change the shared declaration rather than reintroducing local mirrors in `packages/engine/src/domains/review-qc/prreview-scoring.ts`.
 - **Never render `Gate N passed` from a separate caller string template** bypassing `renderVerdictHead` — thread lifecycle candidate sets parse `## <emoji> Verdict: \`<token>\`` from `renderVerdictHead` (comment above the function documents this), so an ad-hoc heading format can also break thread-lifecycle recognition.
 
 ## Why This Matters

@@ -1,7 +1,7 @@
 ---
 module: @mstar-harness/dsh
 date: 2026-10-22
-last_updated: 2026-12-31
+last_updated: 2027-01-02
 problem_type: architecture_pattern
 category: architecture-patterns
 severity: high
@@ -14,7 +14,7 @@ tags:
   - "iframe"
   - "typed-absence"
   - "thin-shell"
-sync_commit: df2acb7716f286fb6ae131c306e695099d9d4c15
+sync_commit: 383d0e0de034aba1dd61affa5290587af78dd70b
 affected_paths:
   - packages/dsh/src/panel/view-mount-endpoint.ts
   - packages/dsh/src/engine-status-endpoint.ts
@@ -33,7 +33,7 @@ affected_paths:
 
 The dsh sidebar used to compose a store-backed multi-view dashboard snapshot over its own RPC panel surface. That panel-era RPC surface, its per-view readers and the execution projection layer are retired. Today the DSH right sidebar is a **thin iframe shell**: the host service answers one mstar/viewMount request with a workbench URL, and `packages/dsh/src/client/panel/PanelView.tsx` renders `mstar view serve --embed=sidebar` inside an iframe (see `packages/dsh/README.md` and the single-UI clean-cut ADR [2026-12-27-single-ui-clean-cut.md](../../adr/implemented/architecture/2026-12-27-single-ui-clean-cut.md)).
 
-The panel-specific snapshot machinery is gone, but the reusable transport-composition lessons survived and are visible in the current mount endpoint (`packages/dsh/src/panel/view-mount-endpoint.ts`).
+The panel-specific snapshot machinery is gone, but the reusable transport-composition lessons survived and are visible in the current mount endpoint (`packages/dsh/src/panel/view-mount-endpoint.ts`). Workflow-gate configuration keys were removed from the shared plugin config; `normalizeWorkflowName` remains there as the display-name sanitizer, not as a live workflow authorization policy.
 
 ## Guidance
 
