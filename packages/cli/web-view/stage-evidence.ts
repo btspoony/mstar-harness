@@ -264,7 +264,6 @@ export function renderEvidenceScorecardHtml(evidence: ViewEvidenceSummary, local
       </div>`
     : "";
 
-  // Non-scored dimensions render no fill so abstained (dash) and na never read as zero.
   const dimensionRowsHtml = SCORECARD_DIMENSION_ORDER.flatMap((key) => {
     const entry = dimensions[key];
     if (!entry) return [];

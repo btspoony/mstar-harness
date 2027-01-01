@@ -1115,7 +1115,7 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
 .scorecard-dimension-score .status { font-size: var(--ms-fs-11); }
 .scorecard-cap-row { display: flex; align-items: baseline; gap: var(--ms-space-2); flex-wrap: wrap; padding-top: var(--ms-space-2); border-top: var(--ms-hairline); }
 .scorecard-cap-label { color: var(--ms-text-muted); }
-.scorecard-chip { display: inline-flex; align-items: center; gap: var(--ms-space-1); min-height: 20px; max-width: 100%; padding: 0 var(--ms-space-1); border: 1px solid var(--ms-border-hairline); border-radius: var(--ms-radius-xs); background: var(--ms-bg-inset); color: var(--ms-text-secondary); font-family: var(--ms-font-mono); font-size: var(--ms-fs-11); line-height: var(--ms-lh-11); overflow-wrap: anywhere; }
+.scorecard-chip { display: inline-flex; align-items: center; gap: var(--ms-space-1); min-height: calc(var(--ms-space-4) + var(--ms-space-1)); max-width: 100%; padding: 0 var(--ms-space-1); border: 1px solid var(--ms-border-hairline); border-radius: var(--ms-radius-xs); background: var(--ms-bg-inset); color: var(--ms-text-secondary); font-family: var(--ms-font-mono); font-size: var(--ms-fs-11); line-height: var(--ms-lh-11); overflow-wrap: anywhere; }
 .scorecard-cap { color: var(--ms-warning); border-color: var(--ms-warning); background: var(--ms-bg-surface); }
 .scorecard-beta { color: var(--ms-text-secondary); }
 .scorecard-disclosure { border-top: var(--ms-hairline); }
