@@ -4,8 +4,7 @@ Authority: `verify-scorecard-v1.0-beta.1`; runtime SSOT: `packages/engine/src/do
 
 ## Dimensions and weights
 
-`goal_attainment` 30; `requirement_fidelity` 20; `prototype_fidelity` 20; `behavior_coverage` 20; `scope_discipline` 10.
-Freeze claim rows; use each dimension's lowest supported material case. Missing evidence that could change a rating yields `abstained` plus the smallest next check; non-applicable prototype work is `na` with a reason. Neither fabricates zero or satisfies missing evidence. Preserve owed/reached/compared counts and pointers.
+`goal_attainment` 30; `requirement_fidelity` 20; `prototype_fidelity` 20; `behavior_coverage` 20; `scope_discipline` 10. Freeze claim rows; use each dimension's lowest supported material case. Missing evidence that could change a rating yields `abstained` plus the smallest next check; non-applicable prototype work is `na` with a reason. Neither fabricates zero or satisfies missing evidence. Preserve owed/reached/compared counts and pointers.
 
 ## Anti-dilution health
 
