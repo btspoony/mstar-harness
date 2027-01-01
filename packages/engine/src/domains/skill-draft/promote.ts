@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync, type Stats } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { extractFrontmatterAndBody, parseDocumentFrontmatter, quoteFrontmatterScalar } from "../../kernel/document-frontmatter.js";
 import { isValidSkillDraftName } from "./render.js";
@@ -40,6 +40,31 @@ function isAtOrBelow(dir: string, root: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
 }
 
+function readSkillDraftFile(draftDir: string, skillPath: string): string {
+  let fd: number;
+  try {
+    fd = openSync(skillPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch {
+    throw new SkillDraftError(
+      "skill-draft.draft-invalid",
+      `draft has no readable regular ${SKILL_DRAFT_FILE}: ${skillPath}`,
+      { draftDir, skillPath },
+    );
+  }
+  try {
+    if (!fstatSync(fd).isFile()) {
+      throw new SkillDraftError(
+        "skill-draft.draft-invalid",
+        `draft has no readable regular ${SKILL_DRAFT_FILE}: ${skillPath}`,
+        { draftDir, skillPath },
+      );
+    }
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Read and validate the draft directory shape and frontmatter name of SKILL.md. */
 export function readSkillDraft(draftDir: string): SkillDraftInspection {
   const draftStat = lstatOrNull(draftDir);
@@ -53,15 +78,7 @@ export function readSkillDraft(draftDir: string): SkillDraftInspection {
     throw new SkillDraftError("skill-draft.draft-invalid", `draft path is not a directory: ${draftDir}`, { draftDir });
   }
   const skillPath = join(draftDir, SKILL_DRAFT_FILE);
-  const skillStat = lstatOrNull(skillPath);
-  if (skillStat === null || !skillStat.isFile()) {
-    throw new SkillDraftError(
-      "skill-draft.draft-invalid",
-      `draft has no readable regular ${SKILL_DRAFT_FILE}: ${skillPath}`,
-      { draftDir, skillPath },
-    );
-  }
-  const text = readFileSync(skillPath, "utf8");
+  const text = readSkillDraftFile(draftDir, skillPath);
   const { frontmatter, fenced } = extractFrontmatterAndBody(text);
   if (!fenced) {
     throw new SkillDraftError(
@@ -395,7 +412,7 @@ export function writePromotedDocumentFile(input: { targetFile: string; content: 
   mkdirSync(parent, { recursive: true });
   const tempFile = join(parent, `.${basename(abs)}.tmp-${randomUUID()}`);
   try {
-    writeFileSync(tempFile, input.content, "utf8");
+    writeFileSync(tempFile, input.content, { encoding: "utf8", flag: "wx" });
     renameSync(tempFile, abs);
   } catch (error) {
     try {
@@ -427,7 +444,14 @@ export function promoteSkillDraft(input: { draftDir: string; targetDir: string; 
     const segments = relativePath.split("/");
     const sourcePath = join(draft.draftDir, ...segments);
     try {
-      return { segments, bytes: readFileSync(sourcePath), mode: lstatSync(sourcePath).mode & 0o777 };
+      const fd = openSync(sourcePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        const stat = fstatSync(fd);
+        if (!stat.isFile()) throw new Error("draft entry is not a regular file");
+        return { segments, bytes: readFileSync(fd), mode: stat.mode & 0o777 };
+      } finally {
+        closeSync(fd);
+      }
     } catch (error) {
       throw new SkillDraftError(
         "skill-draft.draft-invalid",
@@ -463,7 +487,7 @@ export function promoteSkillDraft(input: { draftDir: string; targetDir: string; 
     for (const file of staged) {
       const destination = join(tempDir, ...file.segments);
       mkdirSync(dirname(destination), { recursive: true });
-      writeFileSync(destination, file.bytes);
+      writeFileSync(destination, file.bytes, { flag: "wx" });
       chmodSync(destination, file.mode);
     }
     chmodSync(tempDir, directoryMode);

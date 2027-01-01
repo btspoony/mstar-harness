@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { extractFrontmatterAndBody, fencedCodeTracker, parseDocumentFrontmatter } from "../../kernel/document-frontmatter.js";
 import {
@@ -114,23 +114,12 @@ export function loadSkillDraftInputs(filePaths: readonly string[]): { samples: S
   }
   const samples: SkillDraftSample[] = [];
   for (const filePath of filePaths) {
-    let stat;
-    try {
-      stat = lstatSync(filePath);
-    } catch {
-      throw new SkillDraftError("skill-draft.draft-invalid", `input file not found: ${filePath}`, { path: filePath });
-    }
-    if (stat.isSymbolicLink()) {
-      throw new SkillDraftError("skill-draft.draft-invalid", `input must be a regular file, not a symlink: ${filePath}`, { path: filePath });
-    }
-    if (stat.isDirectory()) {
-      throw new SkillDraftError("skill-draft.draft-invalid", `input must be a regular file, not a directory: ${filePath}`, { path: filePath });
-    }
-    if (!stat.isFile()) {
-      throw new SkillDraftError("skill-draft.draft-invalid", `input must be a regular file: ${filePath}`, { path: filePath });
-    }
+    const text = readRegularFile(
+      filePath,
+      "skill-draft.draft-invalid",
+      `input must be a regular file, not a directory: ${filePath}`,
+    );
     const kind = inputKindOf(filePath);
-    const text = readFileSync(filePath, "utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
     const source = basename(filePath);
     const parts = kind === "jsonl"
       ? jsonlSamples(filePath, text)
@@ -163,20 +152,32 @@ function stringArrayOf(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter((item) => item !== "");
 }
 
-function readRegularFile(filePath: string, errorCode: SkillDraftError["code"] = "skill-draft.draft-invalid"): string {
-  let stat;
+function readRegularFile(
+  filePath: string,
+  errorCode: SkillDraftError["code"] = "skill-draft.draft-invalid",
+  directoryMessage?: string,
+): string {
+  let fd: number;
   try {
-    stat = lstatSync(filePath);
-  } catch {
+    fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ELOOP") {
+      throw new SkillDraftError(errorCode, `input must be a regular file, not a symlink: ${filePath}`, { path: filePath });
+    }
     throw new SkillDraftError(errorCode, `input file not found: ${filePath}`, { path: filePath });
   }
-  if (stat.isSymbolicLink()) {
-    throw new SkillDraftError(errorCode, `input must be a regular file, not a symlink: ${filePath}`, { path: filePath });
+  try {
+    const stat = fstatSync(fd);
+    if (stat.isDirectory() && directoryMessage !== undefined) {
+      throw new SkillDraftError(errorCode, directoryMessage, { path: filePath });
+    }
+    if (!stat.isFile()) {
+      throw new SkillDraftError(errorCode, `input must be a regular file: ${filePath}`, { path: filePath });
+    }
+    return readFileSync(fd, "utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  } finally {
+    closeSync(fd);
   }
-  if (!stat.isFile()) {
-    throw new SkillDraftError(errorCode, `input must be a regular file: ${filePath}`, { path: filePath });
-  }
-  return readFileSync(filePath, "utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 }
 
 function extractLocationFromTargetSketch(sketch: string): string | undefined {
