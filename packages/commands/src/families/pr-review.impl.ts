@@ -96,10 +96,10 @@ function parseFinding(entry: unknown, index: number): ReviewPostPlan["inlineComm
 /**
  * see skills/mstar-audit/references/pr-review.md — a folded inline body drops
  * its trailing suggestion block because the summary carries no line anchor.
- * CommonMark closes a backtick fence at the first bare fence of at least the
- * opening length; a replacement that itself contains triple backticks uses a
- * longer outer fence. Only a trailing block (only blank lines after its close)
- * is removed, so quoted examples and prose after a fence survive unchanged.
+ * An opener is 3+ backticks with the exact `suggestion` info string; its
+ * closer is the first bare line of at least that many backticks, so a blank
+ * line or a fence carrying an info string is rejected as a closer. Only a
+ * block followed by blank lines alone after its close is removed.
  */
 function withoutSuggestion(body: string): string {
   const lines = body.split(/\r?\n/);

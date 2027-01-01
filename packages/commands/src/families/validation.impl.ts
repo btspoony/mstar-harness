@@ -2348,6 +2348,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
             .filter((source) => prefix === "" || source.startsWith(prefix))
             .filter(touchedSource)
             .sort();
+          const keptSet = new Set(kept);
           const codes: Record<MarkdownLinkDiagnostic["kind"], string> = {
             "missing-target": "lint.markdown.link-missing-target",
             "escapes-root": "lint.markdown.link-escapes-root",
@@ -2361,7 +2362,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           // exemption is a NOTICE, not a violation: it rides the row's markers so
           // the run says why a document was not judged.
           const markers = new Map<string, string[]>(kept.map((source) => [source, []]));
-          const links = checkMarkdownLinks(root, read.tracked);
+          const links = checkMarkdownLinks(root, read.tracked, { retainSourceText: (source) => keptSet.has(source) });
           for (const diagnostic of links.diagnostics) {
             const row = rows.get(diagnostic.source);
             if (row === undefined) continue;
@@ -2376,12 +2377,22 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           }
           const readSources = new Set(links.readSources);
           // see packages/engine/src/domains/lint/version-pin.ts — the link scan
-          // already read each accepted source, so the pin scan reuses that text:
-          // no file is opened twice and no directory is walked again. Released
-          // changelogs are out of scope by plan, and they are skipped explicitly
-          // rather than silently.
+          // accepted each source once, so the pin scan reuses retained text or
+          // reads an accepted source once instead of walking the directory again.
+          // Released changelogs are out of scope by plan, and they are skipped
+          // explicitly rather than silently.
+          const acceptedText = (source: string): string | undefined => {
+            const retained = links.sourceText.get(source);
+            if (retained !== undefined) return retained;
+            if (!readSources.has(source)) return undefined;
+            try {
+              return readFileSync(path.join(root, source), "utf8");
+            } catch {
+              return undefined;
+            }
+          };
           for (const source of kept) {
-            const text = links.sourceText.get(source);
+            const text = acceptedText(source);
             if (text === undefined) continue;
             if (/^(?:.*\/)?CHANGELOG(?:_CN)?\.md$/i.test(source) || source.startsWith(".changes/")) continue;
             const row = rows.get(source);
@@ -2432,7 +2443,7 @@ export async function executeValidation(id: string, input: Input, context: Invoc
           // file) is never opened a second time.
           if (input.wrap === true) {
             const readable = kept.filter((source) => readSources.has(source));
-            for (const violation of checkParagraphAnchoring(root, readable).violations) {
+            for (const violation of checkParagraphAnchoring(root, readable, links.sourceText).violations) {
               rows.get(violation.file)?.push({
                 ok: false,
                 severity: "low",

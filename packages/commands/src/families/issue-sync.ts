@@ -557,7 +557,8 @@ export function getIssueSyncCommandDefinitions(): readonly CommandDefinition[] {
       "title, body?, state, updatedAt, labels?, milestoneId?, name?}]. Issues are cached by identity_key <provider>:<externalId> and " +
       "milestones for `mstar milestone list` and `mstar view`; the last body line marker " +
       "`<!-- mstar:issue id=<id> [bundle=<uri> sha256=<hex>] -->` drives association, bundle pointers stay readable in the cache, and " +
-      "content drift is reported without rewriting local issues.",
+      "content drift is informational only: it never rewrites local issues, and the only repair is to change the local issue content so " +
+      "`issue-sync pending` computes a new payload hash and pushes it.",
   };
   return verbs.map((verb) => {
     const id = "issue-sync." + verb;
