@@ -513,12 +513,16 @@ describe('native start boundary — DISPATCH_MATRIX / caller-scoped anti-recursi
   })
 
   it('(g1-f4) unknown caller root is refused on a plain prompt', async () => {
-    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'ghost-seat', roleGate: 'off' })
-    await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'ghost-seat', enforcement: 'hard', roleGate: 'off' })
+    const error = await startActivationViaNativeChannel(app, specFor('fake-spawn', {
       ...textPrompt('Do the work directly.'),
       cwd: app.root,
       parent: rootParent,
-    }))).rejects.toThrow(/dispatch\.caller\.unknown/)
+    })).then(() => undefined, (thrown: unknown) => thrown as Error)
+    expect(error).toBeInstanceOf(Error)
+    expect(error!.message).toContain('dispatch.caller.unknown')
+    expect(error!.message).toContain('declare a valid caller identity')
+    expect(error!.message).not.toContain('spawn target')
     expect(provider.starts).toHaveLength(0)
   })
 
@@ -558,7 +562,7 @@ describe('native start boundary — DISPATCH_MATRIX / caller-scoped anti-recursi
   })
 
   it('(g1-f6) unknown caller root with an unmapped custom agentPreset is refused', async () => {
-    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'ghost-seat', roleGate: 'off' })
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'ghost-seat', enforcement: 'hard', roleGate: 'off' })
     await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', {
       ...textPrompt('Do the work directly.'),
       agentPreset: 'custom-preset',
@@ -566,6 +570,23 @@ describe('native start boundary — DISPATCH_MATRIX / caller-scoped anti-recursi
       parent: rootParent,
     }))).rejects.toThrow(/dispatch\.caller\.unknown/)
     expect(provider.starts).toHaveLength(0)
+  })
+
+  it('(g1-f7) soft-mode unknown caller logs a warning and starts', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'ghost-seat', roleGate: 'off' })
+    await withCapturedLogs(async (captured) => {
+      await startActivationViaNativeChannel(app, specFor('fake-spawn', {
+        ...textPrompt('Do the work directly.'),
+        cwd: app.root,
+        parent: rootParent,
+      }))
+      expect(provider.starts).toHaveLength(1)
+      const warns = captured.filter(([level]) => level === 'warn')
+      expect(warns).toHaveLength(1)
+      expect(warns[0]![1]).toContain('dispatch.caller.unknown')
+      expect(warns[0]![1]).toContain('declare a valid caller identity')
+      expect(warns[0]![1]).not.toContain('spawn target')
+    })
   })
 })
 

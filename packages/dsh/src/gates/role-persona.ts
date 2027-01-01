@@ -125,7 +125,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { normalizeAssignmentRole, resolveHarnessDir } from '@mstar-harness/engine/kernel'
+import { applyEnforcement, normalizeAssignmentRole, resolveHarnessDir } from '@mstar-harness/engine/kernel'
 import type { ValidationResult } from '@mstar-harness/engine/kernel'
 import { composeDispatchGate, parseAssignmentFields, readAssignmentSource } from '@mstar-harness/engine/run'
 import type { AssignmentSourceResult } from '@mstar-harness/engine/run'
@@ -138,7 +138,8 @@ import {
   type LiveConfigRef,
 } from './_shared.ts'
 import { ROLE_ID_PATTERN, subagentRoleIds } from './agent-personas.ts'
-import { dispatchCallerOf, resolveAgentPresetRoles } from './dispatch-core.ts'
+import { resolveDispatchHard } from './dispatch-assignment.ts'
+import { dispatchCallerOf, hasTerminalRefusal, resolveAgentPresetRoles } from './dispatch-core.ts'
 import { fallbacksMounted } from './fallbacks-probe.ts'
 import { legacyAssignmentShape } from '@mstar-harness/engine/run'
 
@@ -1380,6 +1381,7 @@ function wrapSubagentsService(
     let roleGateError: unknown
     let bridgeContext = false
     let canonicalBridge = false
+    let dispatchHarnessDir: string | null = null
     try {
       // The child's EFFECTIVE start directory — an omitted/relative cwd
       // inherits the parent's CURRENT directory (the working-directory
@@ -1387,6 +1389,8 @@ function wrapSubagentsService(
       // the harness predicate (an omitted cwd is never a non-harness
       // exemption).
       const startDirectory = effectiveStartDirectory(spec, currentDirectoryOf(spec.parent, ctx))
+      const harnessDir = harnessRootFor(startDirectory)
+      dispatchHarnessDir = harnessDir
       // compass D14 — ONE assignment-source resolution for this start: the
       // pre-execution gate's own resolution when THIS call traversed it
       // (`handOffResolvedCarrier`), else this seam resolves against the
@@ -1398,7 +1402,7 @@ function wrapSubagentsService(
       // see docs/knowledge/architecture-patterns/assignment-file-carrier.md
       const carrierText = promptText(spec)
       const assignmentSource = takeResolvedCarrier()
-        ?? readAssignmentSource(carrierText, { harnessDir: harnessRootFor(startDirectory) })
+        ?? readAssignmentSource(carrierText, { harnessDir })
       carrier = assignmentSource.ok && assignmentSource.text !== carrierText
         ? foldPromptText(spec, assignmentSource.text)
         : spec
@@ -1466,11 +1470,15 @@ function wrapSubagentsService(
     // role gate repair / carrier fold — must pass the shared dispatch matrix
     // and caller-scoped anti-recursion gate before the provider is called.
     // Unmapped custom presets resolve to no target and pass through. A plain
-    // prompt with no target still passes the empty/leaf caller check.
+    // prompt with no target still passes the empty/leaf caller check. Terminal
+    // violations refuse in every mode; non-terminal violations (caller.unknown)
+    // refuse under hard enforcement and warn when soft.
     // see skills/mstar-dispatch-gates/SKILL.md
     const dispatchTargets = new Set<string>(resolveAgentPresetRoles(config, merged.agentPreset) ?? [])
+    let dispatchText = ''
     try {
-      const executeAs = (parseAssignmentFields(promptText(merged)).executeAs ?? '').trim()
+      dispatchText = promptText(merged)
+      const executeAs = (parseAssignmentFields(dispatchText).executeAs ?? '').trim()
       if (executeAs !== '') dispatchTargets.add(normalizeAssignmentRole(executeAs))
     } catch {
       // Prompt projection errors already degrade contained in the role gate and
@@ -1495,9 +1503,14 @@ function wrapSubagentsService(
       }
     }
     if (dispatchViolations.length > 0) {
-      throw new Error(
-        `subagent dispatch refused at native start — spawn target not authorized by DISPATCH_MATRIX:\n${dispatchViolations.map(formatViolation).join('\n')}`,
-      )
+      const dispatchHard = resolveDispatchHard(dispatchHarnessDir, config, dispatchText)
+      const terminal = hasTerminalRefusal(dispatchViolations)
+      const verdict = applyEnforcement({ ok: false, violations: dispatchViolations }, { hard: dispatchHard })
+      const formatted = dispatchViolations.map(formatViolation).join('\n')
+      if (terminal || verdict.hardBlocked === true) {
+        throw new Error(`subagent dispatch refused at native start — dispatch gate refused it:\n${formatted}`)
+      }
+      log('warn', `subagent dispatch advisory at native start (dispatch proceeded):\n${formatted}`)
     }
     // The optional fallbacks plugin reads its role from the body-label header,
     // not from front matter — bridge the declaration it cannot see; the
