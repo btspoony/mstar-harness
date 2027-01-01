@@ -3453,6 +3453,17 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       true,
     );
     packetMeta = parsePacketHeaderMetadata(inspectedPacket.content);
+    if (packetMeta.attemptId !== null) {
+      try {
+        safeComponent(packetMeta.attemptId, "packet attempt_id");
+      } catch {
+        throw new VerificationError(
+          "verify.packet-contaminated",
+          `Packet header attempt_id is not a safe path component. ${packetRecovery}`,
+          { field: "packetPath", path: packetPath, attempt_id: packetMeta.attemptId, recovery: packetRecovery },
+        );
+      }
+    }
     const requestedPlanId = input.planId?.trim() ?? "";
     const packetTargetMatches =
       packetMeta.runId !== null &&
@@ -3732,7 +3743,7 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       }
       const normalizedInput: VerificationScorecardInput = normalized.input;
       if (manifest.verification_surface === "visual") {
-        const metricsAttemptId = packetMeta?.attemptId ?? attemptId;
+        const metricsAttemptId = packetMeta?.attemptId ? safeComponent(packetMeta.attemptId, "packet attempt_id") : attemptId;
         const prototypeCaptureCandidates = [
           join(paths.evidenceRoot, "prototype", metricsAttemptId, "captures"),
           join(paths.evidenceRoot, "prototype", "captures"),

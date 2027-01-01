@@ -732,3 +732,34 @@ describe("recordVerification scorecard confidence gate", () => {
   });
 });
 
+describe("recordVerification packet attempt_id validation", () => {
+  test("rejects a tampered packet header attempt_id path traversal with verify.packet-contaminated", () => {
+    const f = freshHarness("packet-attempt-traversal");
+    initVerification({ harnessRoot: f.harness, runId: "wf-scorecard", goal: "Synthetic goal." });
+    const packet = buildVerificationPacket({
+      harnessRoot: f.harness,
+      runId: "wf-scorecard",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\n",
+    });
+    const original = readFileSync(packet.packet_path, "utf8");
+    expect(original).toContain("- attempt_id: att-001");
+    writeText(packet.packet_path, original.replace("- attempt_id: att-001", "- attempt_id: ../.."));
+    const err = expectVerificationError(
+      () =>
+        recordVerification({
+          harnessRoot: f.harness,
+          runId: "wf-scorecard",
+          cp: "CP1",
+          cpSha: "sha-1",
+          verdict: "on-track",
+          packetPath: packet.packet_path,
+        }),
+      "verify.packet-contaminated",
+    );
+    expect(err.message).toContain("attempt_id");
+    expect(err.details.recovery).toBeTruthy();
+    expect(inspectVerification({ harnessRoot: f.harness, runId: "wf-scorecard" }).attempts_count).toBe(0);
+  });
+});
+
