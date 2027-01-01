@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -173,6 +174,24 @@ describe("skill-draft negative controls", () => {
       writePromotedDocumentFile({ targetFile: directoryTarget, content: "content\n", rootDir: root }),
     ).toThrow(SkillDraftError);
     expect(() => promoteSkillDraft({ draftDir, targetDir: fileTargetDir, rootDir: root })).toThrow(SkillDraftError);
+  });
+
+  test.skipIf(process.platform === "win32")("FIFO inputs and SKILL.md are refused synchronously", () => {
+    const root = tempDir();
+    const fifoInput = join(root, "pipe.md");
+    const fifoDraft = join(root, "fifo-draft");
+    const mkfifoInput = spawnSync("mkfifo", [fifoInput]);
+    if (mkfifoInput.error !== undefined || mkfifoInput.status !== 0) {
+      throw new Error(`mkfifo unavailable for FIFO negative control: ${mkfifoInput.error?.message ?? mkfifoInput.stderr?.toString() ?? ""}`);
+    }
+    mkdirSync(fifoDraft);
+    const mkfifoSkill = spawnSync("mkfifo", [join(fifoDraft, "SKILL.md")]);
+    if (mkfifoSkill.error !== undefined || mkfifoSkill.status !== 0) {
+      throw new Error(`mkfifo unavailable for FIFO SKILL.md negative control: ${mkfifoSkill.error?.message ?? mkfifoSkill.stderr?.toString() ?? ""}`);
+    }
+
+    expect(() => loadSkillDraftInputs([fifoInput])).toThrow(SkillDraftError);
+    expect(() => readSkillDraft(fifoDraft)).toThrow(SkillDraftError);
   });
 });
 
