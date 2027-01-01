@@ -95,6 +95,20 @@ describe("declaration doc-comment exemption edge cases", () => {
     expect(findUnclassifiedComments(continued, "c", "src/D.ts")).toEqual([]);
   });
 
+  test("consumes trailing comments and chained decorators before the declaration", () => {
+    const inlineBlock = "/** Docs. */\n@Component() /* see docs/commands.md note */ export class C {}\n";
+    expect(findUnclassifiedComments(inlineBlock, "c", "src/C.ts")).toEqual([]);
+
+    const multilineBlock = "/** Docs. */\n@Component() /* see docs/commands.md\n */\nexport class Widget {}\n";
+    expect(findUnclassifiedComments(multilineBlock, "c", "src/Widget.ts")).toEqual([]);
+
+    const lineComment = "/** Docs. */\n@Component() // see docs/commands.md\nexport class D {}\n";
+    expect(findUnclassifiedComments(lineComment, "c", "src/D.ts")).toEqual([]);
+
+    const chained = "/** Docs. */\n@A()\n@B()\nexport class E {}\n";
+    expect(findUnclassifiedComments(chained, "c", "src/E.ts")).toEqual([]);
+  });
+
   test("recognizes non-ASCII Rust function names in the scope walk", () => {
     const unicodeFn = "fn 演算() {\n  /** Local note. */\n  const VALUE: u8 = 1;\n  VALUE\n}\n";
     expect(findUnclassifiedComments(unicodeFn, "c", "src/lib.rs")).toHaveLength(1);

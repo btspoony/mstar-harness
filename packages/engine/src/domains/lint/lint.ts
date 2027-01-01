@@ -750,28 +750,14 @@ function commentUnits(fileText: string, scan: Uint8Array, masked: readonly strin
 const DECORATOR_CONTINUATION_START = ".([?:|&,+-";
 const DECLARATION_START_RE = /^(?:(?:export|class|interface|type|enum|const|let|var|function|abstract|declare|namespace|module|import|default|async|static|public|private|protected|readonly|mod|fn|pub|struct|trait|union|impl|use|extern|unsafe|def|func|fun|open|internal|data|object|sealed|final|void|val|record)\b|macro_rules!)/;
 
-function decoratorRemainder(segment: string, scan: Uint8Array, afterIndex: number, lineEnd: number): { continueDecorator: boolean; remainder: string } {
-  let position = afterIndex + 1;
-  while (position < lineEnd) {
-    while (position < lineEnd && /\s/.test(segment[position]!)) position += 1;
-    if (position >= lineEnd) return { continueDecorator: false, remainder: "" };
-    if (scan[position] === SOURCE_COMMENT) {
-      if (segment[position] === "/" && segment[position + 1] === "/") return { continueDecorator: false, remainder: "" };
-      if (segment[position] === "/" && segment[position + 1] === "*") {
-        const blockEnd = segment.indexOf("*/", position + 2);
-        if (blockEnd === -1 || blockEnd >= lineEnd) return { continueDecorator: false, remainder: "" };
-        position = blockEnd + 2;
-        continue;
-      }
-      return { continueDecorator: false, remainder: "" };
-    }
-    break;
+function nextDecoratorContent(segment: string, scan: Uint8Array, afterIndex: number): number {
+  for (let position = afterIndex + 1; position < segment.length; position++) {
+    if (scan[position] === SOURCE_COMMENT) continue;
+    const ch = segment[position]!;
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") continue;
+    return position;
   }
-  const first = segment[position]!;
-  const remainder = segment.slice(position, lineEnd).trim();
-  if (DECORATOR_CONTINUATION_START.includes(first)) return { continueDecorator: true, remainder: "" };
-  if (DECLARATION_START_RE.test(remainder)) return { continueDecorator: false, remainder };
-  return { continueDecorator: true, remainder: "" };
+  return -1;
 }
 
 function decoratorEndLine(lines: readonly string[], startLine: number): { endLine: number; remainder: string } {
@@ -792,10 +778,14 @@ function decoratorEndLine(lines: readonly string[], startLine: number): { endLin
     else if (ch === ")" || ch === "]" || ch === "}") {
       depth = Math.max(0, depth - 1);
       if (depth === 0) {
-        const newline = segment.indexOf("\n", index);
+        const nextPosition = nextDecoratorContent(segment, scan, index);
+        if (nextPosition === -1) return { endLine: line, remainder: "" };
+        const first = segment[nextPosition]!;
+        const newline = segment.indexOf("\n", nextPosition);
         const lineEnd = newline === -1 ? segment.length : newline;
-        const next = decoratorRemainder(segment, scan, index, lineEnd);
-        if (!next.continueDecorator) return { endLine: line, remainder: next.remainder };
+        const remainder = segment.slice(nextPosition, lineEnd).trim();
+        if (DECORATOR_CONTINUATION_START.includes(first)) continue;
+        if (DECLARATION_START_RE.test(remainder)) return { endLine: line, remainder };
       }
     }
   }
