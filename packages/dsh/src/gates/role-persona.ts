@@ -1480,6 +1480,14 @@ function wrapSubagentsService(
       dispatchText = promptText(merged)
       const executeAs = (parseAssignmentFields(dispatchText).executeAs ?? '').trim()
       if (executeAs !== '') dispatchTargets.add(normalizeAssignmentRole(executeAs))
+      // Prompt role declarations are effective spawn targets even when an
+      // explicit preset exempted the role gate from rewriting the prompt.
+      // see skills/mstar-dispatch-gates/SKILL.md
+      const declared = roleCandidates(maskFencedCodeBlocks(dispatchText), declaredRoleIds)
+      for (const role of [...declared.fields, ...declared.tokens]) {
+        const normalized = normalizeAssignmentRole(role)
+        if (normalized !== '') dispatchTargets.add(normalized)
+      }
     } catch {
       // Prompt projection errors already degrade contained in the role gate and
       // preset merge; keep the original degraded-to-pass-through contract.

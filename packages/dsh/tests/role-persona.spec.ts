@@ -588,6 +588,17 @@ describe('native start boundary — DISPATCH_MATRIX / caller-scoped anti-recursi
       expect(warns[0]![1]).not.toContain('spawn target')
     })
   })
+
+  it('(g1-f8) pm root with a mapped leaf preset and a Role: mgr prompt is refused', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'pm' })
+    await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      prompt: [{ type: 'text', text: '## Assignment\n\nRole: `mgr`\n\n## Task\n\nDo it.' }],
+      agentPreset: PRESET_ID,
+      cwd: app.root,
+      parent: rootParent,
+    }))).rejects.toThrow(/dispatch\.target\.mgr-unauthorized/)
+    expect(provider.starts).toHaveLength(0)
+  })
 })
 
 class RecordingSubagents extends Service {
