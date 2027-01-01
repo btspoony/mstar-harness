@@ -582,7 +582,7 @@ describe("renderEvidenceScorecardHtml state A (clean on-track)", () => {
     const na = dimensionRow(cardA, "prototype_fidelity");
     expect(na).toContain('data-status="na"');
     expect(na).toContain("is-na");
-    expect(na).not.toContain("score-fill");
+    expect(na).not.toContain("scorecard-fill");
     expect(na).not.toMatch(/width\s*:/);
     expect(na).not.toMatch(/>\s*0\s*</);
     expect(na).toMatch(/>\s*na\s*</);
@@ -694,7 +694,7 @@ describe("renderEvidenceScorecardHtml state C (evidence-missing and abstained)",
     expect(abstained).toContain('data-status="abstained"');
     expect(abstained).toContain("is-abstained");
     expect(abstained).toContain("\u2014");
-    expect(abstained).not.toContain("score-fill");
+    expect(abstained).not.toContain("scorecard-fill");
     expect(abstained).not.toMatch(/width\s*:/);
     expect(abstained).not.toMatch(/>\s*0\s*</);
     expect(hasStatus(abstained, "abstained", "warning")).toBe(true);
@@ -702,7 +702,7 @@ describe("renderEvidenceScorecardHtml state C (evidence-missing and abstained)",
     const na = dimensionRow(cardC, "prototype_fidelity");
     expect(na).toContain('data-status="na"');
     expect(na).toContain("is-na");
-    expect(na).not.toContain("score-fill");
+    expect(na).not.toContain("scorecard-fill");
     expect(na).not.toMatch(/width\s*:/);
     expect(na).not.toMatch(/>\s*0\s*</);
     expect(hasStatus(na, "na", "neutral")).toBe(true);
@@ -744,7 +744,7 @@ describe("renderEvidenceScorecardHtml state D (legacy absence)", () => {
     expect(cardD).toContain("--scorecard-file");
 
     expect(cardD).not.toContain("data-dimension=");
-    expect(cardD).not.toContain("score-fill");
+    expect(cardD).not.toContain("scorecard-fill");
     expect(cardD).not.toContain("scorecard-summary");
     expect(cardD).not.toContain("score-summary");
     expect(cardD).not.toContain("width:");
