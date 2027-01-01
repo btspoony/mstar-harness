@@ -271,6 +271,48 @@ function hasFiniteNumberFields(record: Record<string, unknown>, keys: readonly s
   return keys.every((key) => isFiniteNumber(record[key]));
 }
 
+function isStringOrNull(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isScorecardClaim(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  return (
+    typeof value.id === "string" &&
+    isStringOrNull(value.goal_item) &&
+    typeof value.dimension === "string" &&
+    typeof value.goal_result === "string" &&
+    typeof value.prototype_result === "string" &&
+    typeof value.severity === "string" &&
+    typeof value.evidence_tier === "string" &&
+    isStringOrNull(value.pointer)
+  );
+}
+
+function isScorecardOverDesignFinding(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  return typeof value.severity === "string" && isStringOrNull(value.pointer) && isStringOrNull(value.summary);
+}
+
+function isScorecardConfidenceFactor(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  return typeof value.name === "string" && hasFiniteNumberFields(value, ["weight", "raw_pct", "weighted_points"]);
+}
+
+function isScorecardSignals(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  return (
+    typeof value.surface === "string" &&
+    typeof value.verdict === "string" &&
+    typeof value.packet_truncated === "boolean" &&
+    typeof value.shell_less === "boolean" &&
+    (value.visual_captures_paired === null || typeof value.visual_captures_paired === "boolean") &&
+    isFiniteNumber(value.design_metrics_hard_failures) &&
+    isFiniteNumber(value.design_metrics_advisories) &&
+    typeof value.has_prototype === "boolean"
+  );
+}
+
 function isShallowScorecard(value: unknown): value is ScorecardBody {
   if (!isPlainRecord(value)) return false;
   if (typeof value.score_version !== "string" || typeof value.calibration_status !== "string") return false;
@@ -289,7 +331,8 @@ function isShallowScorecard(value: unknown): value is ScorecardBody {
     !isFiniteNumber(confidence.pct) ||
     typeof confidence.tier !== "string" ||
     !isFiniteNumber(confidence.weighted_pct) ||
-    !Array.isArray(confidence.factors)
+    !Array.isArray(confidence.factors) ||
+    !confidence.factors.every(isScorecardConfidenceFactor)
   ) {
     return false;
   }
@@ -318,12 +361,18 @@ function isShallowScorecard(value: unknown): value is ScorecardBody {
   }
   const input = value.input;
   if (!isPlainRecord(input)) return false;
-  return (
-    Array.isArray(input.claims) &&
-    isPlainRecord(input.coverage) &&
-    isPlainRecord(input.signals) &&
-    Array.isArray(input.over_design_findings)
-  );
+  if (
+    !Array.isArray(input.claims) ||
+    !input.claims.every(isScorecardClaim) ||
+    !isPlainRecord(input.coverage) ||
+    !hasFiniteNumberFields(input.coverage, ["owed", "reached", "compared"]) ||
+    !isScorecardSignals(input.signals) ||
+    !Array.isArray(input.over_design_findings) ||
+    !input.over_design_findings.every(isScorecardOverDesignFinding)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function projectAttemptMeta(rec: Record<string, unknown>): AttemptMeta {

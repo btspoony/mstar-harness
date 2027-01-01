@@ -511,4 +511,94 @@ describe("view evidence scorecard projection", () => {
     expect(projected.health_pct).toBe(LATEST_SCORECARD.health_pct);
     expect(projected.delta).toEqual(EXPECTED_DELTA);
   });
+
+  test("nested input malformation (claims [null], invalid signals) is skipped safely without throwing", async () => {
+    const harnessDir = makeHarnessDir("mstar-view-scorecard-nested-", cleanup);
+    writeFile(harnessDir, "evidence/ev-nested/digest.md", "# Nested Digest\n");
+    const nullClaim = scorecard({
+      input: {
+        claims: [null],
+        coverage: { owed: 10, reached: 8, compared: 8 },
+        signals: { ...SIGNALS },
+        over_design_findings: [],
+      },
+    });
+    const badSignals = scorecard({
+      input: {
+        claims: claimsFixture(),
+        coverage: { owed: 10, reached: 8, compared: 8 },
+        signals: { ...SIGNALS, visual_captures_paired: "yes" },
+        over_design_findings: [],
+      },
+    });
+    writeFile(
+      harnessDir,
+      "evidence/ev-nested/manifest.json",
+      JSON.stringify(
+        {
+          version: 1,
+          run_id: "ev-nested",
+          plan_id: "plan-nested",
+          verification_surface: "visual",
+          verification_cadence: "async-sidecar",
+          verdict: "on-track",
+          base_sha: "8888def",
+          base_status: "captured",
+          declared_checkpoints: ["CP1", "CP2", "CP3"],
+          attempts: [
+            {
+              attempt_id: "att-1",
+              cp: "CP1",
+              cp_sha: "eee5555",
+              verdict: "on-track",
+              recorded_at: "2027-01-01T01:00:00Z",
+              scorecard: PREVIOUS_SCORECARD,
+            },
+            {
+              attempt_id: "att-2",
+              cp: "CP2",
+              cp_sha: "bad1111",
+              verdict: "on-track",
+              recorded_at: "2027-01-01T02:00:00Z",
+              scorecard: nullClaim,
+            },
+            {
+              attempt_id: "att-3",
+              cp: "CP3",
+              cp_sha: "fff6666",
+              verdict: "evidence-missing",
+              recorded_at: "2027-01-01T03:00:00Z",
+              scorecard: badSignals,
+            },
+          ],
+          memos: [{ memo_id: "memo-nested-open", status: "open" }],
+          updated_at: "2027-01-01T03:00:00Z",
+        },
+        null,
+        2,
+      ),
+    );
+
+    const packets = await fetchPackets(harnessDir);
+    const evidence = evidenceOf(packetByBundle(packets, "evidence:ev-nested"));
+    expect(evidence.verdict).toBe("on-track");
+    expect(evidence.latestCheckpoint).toBe("CP3");
+    expect(evidence.baseStatus).toBe("captured");
+    expect(evidence.baseSha).toBe("8888def");
+    expect(evidence.openMemoCount).toBe(1);
+    expect(evidence.checkpoints).toEqual(["CP1", "CP2", "CP3"]);
+    expect(evidence.latestAttempt).toEqual({
+      attempt_id: "att-3",
+      cp: "CP3",
+      cp_sha: "fff6666",
+      verdict: "evidence-missing",
+      recorded_at: "2027-01-01T03:00:00Z",
+    });
+    const projected = asRecord(evidence.scorecard, "evidence.scorecard");
+    expect(projected.attempt_id).toBe("att-1");
+    expect(projected.cp).toBe("CP1");
+    expect(projected.health_pct).toBe(PREVIOUS_HEALTH);
+    expect(projected.input).toEqual(PREVIOUS_SCORECARD.input);
+    expect(projected.delta).toBeNull();
+  });
 });
