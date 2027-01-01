@@ -33,6 +33,13 @@ const FALLBACKS_SPEC = `dsh-llm-fallbacks@${dshFallbacksVersion()}`
 const SYNTHETIC_DRIFT_VERSION = '0.0.0-drifted'
 const ROLE_PRESET = 'mstar-execute'
 
+// see docs/knowledge/architecture-patterns/dsh-corridor-upgrade-adaptation-seams.md — DSH evaluates engines.dsh with includePrerelease: true; Bun.semver gates prereleases, so compare the interval bounds
+function dshEnginesAllow(version: string, range: string): boolean {
+  const bounds = /^>=\s*(\S+)\s+<\s*(\S+)$/.exec(range.trim())
+  if (bounds === null) throw new Error(`unsupported engines.dsh range for the install-doctor-e2e guard: ${range}`)
+  return Bun.semver.order(version, bounds[1]) >= 0 && Bun.semver.order(version, bounds[2]) < 0
+}
+
 const skipReason = await (async (): Promise<string | undefined> => {
   let dshProbe: { exitCode: number | null; stdout: Uint8Array } | undefined
   try {
@@ -45,7 +52,7 @@ const skipReason = await (async (): Promise<string | undefined> => {
   const dshEngines = (JSON.parse(readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')) as {
     engines?: { dsh?: string }
   }).engines?.dsh
-  if (dshVersion !== '' && dshEngines !== undefined && !Bun.semver.satisfies(dshVersion, dshEngines)) {
+  if (dshVersion !== '' && dshEngines !== undefined && !dshEnginesAllow(dshVersion, dshEngines)) {
     return `dsh CLI ${dshVersion} is outside this package's engines.dsh range (${dshEngines})`
   }
   try {
