@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -62,6 +62,30 @@ function armSymlinkSwap(targetPath: string, linkTarget: string): { swapped: () =
       readSpy.mockRestore();
     },
   };
+}
+
+function armDirectorySwap(
+  watchedPath: string,
+  draftDir: string,
+  directoryName: string,
+  outsideDir: string,
+): { swapped: () => boolean; restore: () => void } {
+  const realOpen = fs.openSync;
+  let swapped = false;
+  const swap = (): void => {
+    if (swapped) return;
+    swapped = true;
+    const target = join(draftDir, directoryName);
+    renameSync(target, `${target}-orig`);
+    symlinkSync(outsideDir, target);
+  };
+  const openSpy = spyOn(fs, "openSync").mockImplementation(((path: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode) => {
+    if (String(path) === watchedPath) swap();
+    return mode === undefined
+      ? (realOpen as (...args: unknown[]) => number)(path, flags)
+      : (realOpen as (...args: unknown[]) => number)(path, flags, mode);
+  }) as unknown as typeof fs.openSync);
+  return { swapped: () => swapped, restore: () => openSpy.mockRestore() };
 }
 
 describe("skill-draft normal paths", () => {
@@ -274,6 +298,34 @@ describe("skill-draft symlink-swap regressions", () => {
       expect(armed.swapped()).toBe(true);
       expect(copiedText).not.toContain("attacker note");
       expect(error).toBeInstanceOf(SkillDraftError);
+    } finally {
+      armed.restore();
+    }
+  });
+
+  test("promoteSkillDraft refuses a draft subdirectory swapped to a symlink after scanning", () => {
+    const root = tempDir();
+    const draftDir = join(root, "draft");
+    const targetDir = join(root, "target");
+    const outsideDir = join(root, "outside");
+    mkdirSync(join(draftDir, "references"), { recursive: true });
+    mkdirSync(outsideDir);
+    writeFileSync(join(draftDir, "SKILL.md"), skillText("dir-swap-skill", "Body line."));
+    writeFileSync(join(draftDir, "references", "extra.md"), "legit reference.\n");
+    writeFileSync(join(outsideDir, "extra.md"), "outside secret\n");
+    const watched = join(draftDir, "references", "extra.md");
+
+    const armed = armDirectorySwap(watched, draftDir, "references", outsideDir);
+    try {
+      let error: unknown;
+      try {
+        promoteSkillDraft({ draftDir, targetDir, rootDir: root });
+      } catch (caught) {
+        error = caught;
+      }
+      expect(armed.swapped()).toBe(true);
+      expect(error).toBeInstanceOf(SkillDraftError);
+      expect(existsSync(join(targetDir, "references", "extra.md"))).toBe(false);
     } finally {
       armed.restore();
     }

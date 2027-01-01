@@ -1,4 +1,4 @@
-import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { extractFrontmatterAndBody, fencedCodeTracker, parseDocumentFrontmatter } from "../../kernel/document-frontmatter.js";
 import {
@@ -157,6 +157,21 @@ function readRegularFile(
   errorCode: SkillDraftError["code"] = "skill-draft.draft-invalid",
   directoryMessage?: string,
 ): string {
+  let stat;
+  try {
+    stat = lstatSync(filePath);
+  } catch {
+    throw new SkillDraftError(errorCode, `input file not found: ${filePath}`, { path: filePath });
+  }
+  if (stat.isSymbolicLink()) {
+    throw new SkillDraftError(errorCode, `input must be a regular file, not a symlink: ${filePath}`, { path: filePath });
+  }
+  if (stat.isDirectory() && directoryMessage !== undefined) {
+    throw new SkillDraftError(errorCode, directoryMessage, { path: filePath });
+  }
+  if (!stat.isFile()) {
+    throw new SkillDraftError(errorCode, `input must be a regular file: ${filePath}`, { path: filePath });
+  }
   let fd: number;
   try {
     fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
@@ -167,11 +182,8 @@ function readRegularFile(
     throw new SkillDraftError(errorCode, `input file not found: ${filePath}`, { path: filePath });
   }
   try {
-    const stat = fstatSync(fd);
-    if (stat.isDirectory() && directoryMessage !== undefined) {
-      throw new SkillDraftError(errorCode, directoryMessage, { path: filePath });
-    }
-    if (!stat.isFile()) {
+    const descriptorStat = fstatSync(fd);
+    if (!descriptorStat.isFile()) {
       throw new SkillDraftError(errorCode, `input must be a regular file: ${filePath}`, { path: filePath });
     }
     return readFileSync(fd, "utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
