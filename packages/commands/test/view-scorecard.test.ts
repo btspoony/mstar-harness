@@ -23,7 +23,6 @@ afterEach(async () => {
     try {
       await view.close();
     } catch {
-      // ignore teardown failures so cleanup still removes temp dirs
     }
   }
   for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true });
