@@ -167,6 +167,8 @@ bun run build
 
 The build bundles `src/` into `dist/` (engine inlined; `@deepseek-ai/*` runtime seams external), builds `dist/client.js` through `packages/dsh/scripts/build-client-bundle.ts`, and emits declarations. `harness-skills/` and `harness-commands/` are synced by `bundle-assets` at build time (gitignored).
 
+A live `dsh web` watches linked `dist` files. Rebuilding `packages/{engine,commands,cli,dsh}/dist` mid-run reloads the plugin and can leave it unmounted while its config row stays intact. Stop `dsh web` before rebuilding, or restart `dsh web` after rebuilding. A remaining config row alone does not prove the plugin is mounted.
+
 ## Known Limitations and Deferred Work
 
 - **Dev-time seams resolve from the npm registry** — the `@deepseek-ai/dsh-*` seams are optional peers; runtime seam imports are externalized at build time.
