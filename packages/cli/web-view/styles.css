@@ -1065,7 +1065,7 @@ svg.icon { width: 15px; height: 15px; flex: none; display: block; fill: none; st
 }
 
 /* Verification scorecard card */
-.scorecard-card { min-width: 0; max-width: 100%; }
+.scorecard-card { flex: 0 0 auto; min-width: 0; max-width: 100%; }
 .scorecard-head { justify-content: space-between; align-items: center; }
 .scorecard-title { display: flex; align-items: center; gap: var(--ms-space-2); flex-wrap: wrap; min-width: 0; }
 .scorecard-title-text { margin: 0; font-size: var(--ms-fs-14); line-height: var(--ms-lh-14); font-weight: var(--ms-fw-semibold); color: var(--ms-text-primary); }

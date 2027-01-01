@@ -257,9 +257,10 @@ export function renderEvidenceScorecardHtml(evidence: ViewEvidenceSummary, local
   </section>`;
 
   const overrideNeeded = scorecard.verdict !== "on-track" || diagnostics.blocker_mismatch_count > 0;
+  const overrideBadge = diagnostics.blocker_mismatch_count > 0 ? dict.scorecardOverrideBlocker : dict.scorecardOverrideVerdict;
   const overrideHtml = overrideNeeded
     ? `<div class="scorecard-alert" role="note">
-        <h3 class="scorecard-alert-title">${scorecardStatusHtml(dict.scorecardOverrideBlocker, "warning")} ${esc(dict.scorecardOverrideTitle)}</h3>
+        <h3 class="scorecard-alert-title">${scorecardStatusHtml(overrideBadge, "warning")} ${esc(dict.scorecardOverrideTitle)}</h3>
         <p class="scorecard-alert-body">${esc(dict.scorecardOverrideBody)}</p>
       </div>`
     : "";
