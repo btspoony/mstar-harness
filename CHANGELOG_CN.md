@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [7.1.1] - 2027-01-01
+
+### Changed
+
+- 将 omp 宿主基线升至 @oh-my-pi/pi-coding-agent 19.9.1（根与 @mstar-harness/omp 开发依赖），并把可选 omp peer 升至 ^19.9.1。bun.lock 将 @oh-my-pi/* 栈重新解析到 19.9.1。无需适配层改动。
+
+### Fixed
+
+- **`design-md` `consumerMode`：** 当 `DESIGN.md` 未声明 `designSystem.consumerRoots` 时，`lint --type design-md` 现返回 `singleSource.consumerMode: "skipped-no-consumer-roots"`（不再误报 `"skipped-no-diff-base"`），跳过 consumer 扫描，并在传入 `--diff-base` 时输出 stderr 提示，点名缺失的 `designSystem.consumerRoots` 键。
+- **`decisionsScanned` 口径：** `audit drift --include-decisions` 与 `audit health` 的帮助/描述及文档现已明确 `decisionsScanned` 仅统计 active（未被取代，且同 `bundleId + decisionKey` 取最新一条）决策回执，`skippedDecisionBlocks` 统计无法解析或不完整的 fenced YAML 块；planboard 候选项理由文案改为 `active decision(s)`。字段名与数值逻辑保持不变。
+- 将 **`verify-mstar` 的覆盖路径**收敛到三个 hermetic journey 实际覆盖的文件，并刷新决策文档的 sync 提交锚点，使验证漂移只反映真实受测面变化。
+- 加固 **`skill-draft` 的输入读取与草稿晋级**：读写绑定到已校验的普通文件描述符，拒绝符号链接与非普通文件。
+- 将共享 **PR 评审基础类型**抽离到零依赖的 `prreview-types` 模块，作为判定、合并等级、评分配置与信封统计类型的唯一权威来源。
+- 在 CLI 测试夹具中统一隔离 **`MSTAR_SESSION_IDENTITY`** 环境通道，避免外部 leaf 身份泄漏进 CLI 测试套件。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.1.1**。
+
 ## [7.1.0] - 2026-12-31
 
 ### Added

@@ -6,6 +6,21 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.1.1] - 2027-01-01
+
+### Fixed
+
+- **`design-md` `consumerMode`:** `lint --type design-md` now reports `singleSource.consumerMode: "skipped-no-consumer-roots"` when `DESIGN.md` declares no `designSystem.consumerRoots` (instead of `"skipped-no-diff-base"`), skips consumer scanning in that case, and writes a stderr hint naming the missing `designSystem.consumerRoots` key when `--diff-base` is passed.
+- **`decisionsScanned` wording:** `audit drift --include-decisions` and `audit health` now state in help/descriptions and docs that `decisionsScanned` counts only active (non-superseded, newest per `bundleId + decisionKey`) decision receipts, while `skippedDecisionBlocks` counts unparseable or incomplete fenced YAML blocks; the planboard candidate reason now says `active decision(s)`. Field names and numeric logic are unchanged.
+- Narrowed the **`verify-mstar` covered paths** to the files exercised by its three hermetic journeys and refreshed decision-doc sync pins, so verification drift reflects real surface changes.
+- Hardened **`skill-draft` input reads and draft promotion**: reads and writes bind to verified regular-file descriptors, refusing symlinked or non-regular inputs and staged files.
+- Extracted shared **PR-review base types** into a dependency-free `prreview-types` module as the single source for verdict, merge-class, scoring-vocabulary, and envelope-tally types.
+- Isolated the **`MSTAR_SESSION_IDENTITY`** environment channel in the CLI spawn test harness so ambient leaf identities no longer leak into CLI test suites.
+
+- Version alignment with harness **7.1.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.1.1**.
+
 ## [7.1.0] - 2026-12-31
 
 ### Added

@@ -6,6 +6,17 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.1.1] - 2027-01-01
+
+### Fixed
+
+- **`design-md` `consumerMode`:** `lint --type design-md` now reports `singleSource.consumerMode: "skipped-no-consumer-roots"` when `DESIGN.md` declares no `designSystem.consumerRoots` (instead of `"skipped-no-diff-base"`), skips consumer scanning in that case, and writes a stderr hint naming the missing `designSystem.consumerRoots` key when `--diff-base` is passed.
+- **`decisionsScanned` wording:** `audit drift --include-decisions` and `audit health` now state in help/descriptions and docs that `decisionsScanned` counts only active (non-superseded, newest per `bundleId + decisionKey`) decision receipts, while `skippedDecisionBlocks` counts unparseable or incomplete fenced YAML blocks; the planboard candidate reason now says `active decision(s)`. Field names and numeric logic are unchanged.
+
+- Version alignment with harness **7.1.1**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.1.1**.
+
 ## [7.1.0] - 2026-12-31
 
 ### Added
