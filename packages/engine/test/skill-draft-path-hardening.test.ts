@@ -218,7 +218,7 @@ describe("skill-draft negative controls", () => {
     expect(() => readSkillDraft(fifoDraft)).toThrow(SkillDraftError);
   });
 
-  test.skipIf(process.platform === "win32")("loadSkillDraftInputs reports an unreadable regular file without claiming it is missing", () => {
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("loadSkillDraftInputs reports an unreadable regular file without claiming it is missing", () => {
     const root = tempDir();
     const unreadable = join(root, "unreadable.md");
     writeFileSync(unreadable, "# Heading\n\nReadable body.\n");
