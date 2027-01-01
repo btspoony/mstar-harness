@@ -430,7 +430,6 @@ const HARD_PRIOR_VERDICT_TEXT_MARKERS: ReadonlyArray<{ label: string; pattern: R
   },
   { label: "verify-scorecard-v<n>", pattern: /verify-scorecard-v\d/i },
   { label: "health_pct/healthPct", pattern: /health[_-]?pct/i },
-  { label: "score_version/calibration_status", pattern: /score_version|calibration_status/i },
   {
     label: "Health: <n>/100",
     pattern: /^\s*(?:#{1,6}\s*|[-*+]\s+)?(?:\*\*|__|\*|_)?health(?:\*\*|__|\*|_)?\s*:\s*\d+\s*\/\s*100\b/im,
@@ -1876,6 +1875,7 @@ type PacketHeaderMetadata = {
   runId: string | null;
   planId: string | null;
   cp: string | null;
+  attemptId: string | null;
   goalContractRevision: string | null;
   prototypeRevision: string | null;
 };
@@ -1886,6 +1886,7 @@ function parsePacketHeaderMetadata(content: string): PacketHeaderMetadata {
     runId: parseHeaderField(header, "run_id"),
     planId: parseHeaderField(header, "plan_id"),
     cp: parseHeaderField(header, "cp"),
+    attemptId: parseHeaderField(header, "attempt_id"),
     goalContractRevision: parseHeaderField(header, "goal_contract_revision"),
     prototypeRevision: parseHeaderField(header, "prototype_revision"),
   };
@@ -3731,13 +3732,14 @@ export function recordVerification(input: RecordVerificationInput): RecordVerifi
       }
       const normalizedInput: VerificationScorecardInput = normalized.input;
       if (manifest.verification_surface === "visual") {
+        const metricsAttemptId = packetMeta?.attemptId ?? attemptId;
         const prototypeCaptureCandidates = [
-          join(paths.evidenceRoot, "prototype", attemptId, "captures"),
+          join(paths.evidenceRoot, "prototype", metricsAttemptId, "captures"),
           join(paths.evidenceRoot, "prototype", "captures"),
         ];
-        const baseCaptureCandidates = [join(paths.evidenceRoot, "base", attemptId, "captures")];
+        const baseCaptureCandidates = [join(paths.evidenceRoot, "base", metricsAttemptId, "captures")];
         const cpMetricsPath = findDesignMetricsFile(
-          cpCaptureDirs(paths.evidenceRoot, cp, attemptId, input.cpObservationPath),
+          cpCaptureDirs(paths.evidenceRoot, cp, metricsAttemptId, input.cpObservationPath),
         );
         const prototypeMetricsPath = findDesignMetricsFile(prototypeCaptureCandidates);
         const baseMetricsPath = findDesignMetricsFile(baseCaptureCandidates);
@@ -4655,6 +4657,31 @@ export function inspectVerification(input: InspectVerificationInput): InspectVer
   };
 }
 
+function isValidStoredScorecard(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const scorecard = value as Record<string, unknown>;
+  if (typeof scorecard.score_version !== "string" || scorecard.score_version.trim() === "") return false;
+  if (typeof scorecard.calibration_status !== "string") return false;
+  if (!Number.isInteger(scorecard.health_pct)) return false;
+  if (scorecard.limiting_dimension !== null && typeof scorecard.limiting_dimension !== "string") return false;
+  if (typeof scorecard.dimensions !== "object" || scorecard.dimensions === null || Array.isArray(scorecard.dimensions)) {
+    return false;
+  }
+  const confidence = scorecard.confidence;
+  if (typeof confidence !== "object" || confidence === null || Array.isArray(confidence)) return false;
+  const confidenceRecord = confidence as Record<string, unknown>;
+  if (!Number.isInteger(confidenceRecord.pct) || typeof confidenceRecord.tier !== "string") return false;
+  if (!Array.isArray(scorecard.caps)) return false;
+  for (const cap of scorecard.caps) {
+    if (typeof cap !== "object" || cap === null || Array.isArray(cap)) return false;
+    if (typeof (cap as Record<string, unknown>).code !== "string") return false;
+  }
+  if (typeof scorecard.coverage !== "object" || scorecard.coverage === null || Array.isArray(scorecard.coverage)) {
+    return false;
+  }
+  return true;
+}
+
 function buildStatusScorecard(manifest: VerificationManifest | null): VerificationStatusScorecard | null {
   if (manifest === null) return null;
   let latest: VerificationAttempt | null = null;
@@ -4662,6 +4689,13 @@ function buildStatusScorecard(manifest: VerificationManifest | null): Verificati
   for (const attempt of manifest.attempts) {
     const attemptScorecard = attempt.scorecard;
     if (attemptScorecard === undefined || attemptScorecard === null) continue;
+    if (!isValidStoredScorecard(attemptScorecard)) {
+      throw new VerificationError(
+        "verify.invalid-input",
+        `Verification attempt ${attempt.attempt_id} has a malformed scorecard in the verification manifest.`,
+        { field: "attempt.scorecard", attempt_id: attempt.attempt_id },
+      );
+    }
     previous = latest;
     latest = attempt;
   }

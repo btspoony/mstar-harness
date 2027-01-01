@@ -250,6 +250,31 @@ describe("verify.status scorecard CLI contract", () => {
     expect(readFileSync(manifestPath, "utf8")).toBe(before);
   });
 
+  test("refuses a malformed stored scorecard with verify.invalid-input instead of crashing", async () => {
+    const f = fixture();
+    const ctx = invocation(f.root);
+    const run = "wf-scorecard-malformed";
+    const scorecardFile = writeScorecard(f.root, "scorecard.json", scorecardBody());
+    const recorded = await executeCommand("verify.record", {
+      run,
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "on-track",
+      scorecardFile,
+      harness: f.harness,
+    }, ctx);
+    expect(recorded.status).toBe("ok");
+    const manifestPath = path.join(f.harness, "evidence", run, "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      attempts: Array<{ attempt_id: string; scorecard?: unknown }>;
+    };
+    manifest.attempts[0]!.scorecard = {};
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+
+    const malformedStatus = await executeCommand("verify.status", { run, harness: f.harness }, ctx);
+    expectRefusal(malformedStatus, "verify.invalid-input");
+  });
+
   test("refuses blind packet observations and scorecard.json files carrying scorecard markers", async () => {
     const f = fixture();
     const ctx = invocation(f.root);
@@ -257,8 +282,6 @@ describe("verify.status scorecard CLI contract", () => {
       "verify-scorecard-v1.0-beta.1",
       "health_pct: 90",
       "Health: 90/100",
-      "score_version: check",
-      "calibration_status: beta",
     ];
     for (const [index, marker] of markers.entries()) {
       const res = await executeCommand("verify.packet", {
@@ -270,6 +293,14 @@ describe("verify.status scorecard CLI contract", () => {
       expectRefusal(res, "verify.packet-contaminated", ["mstar verify packet"]);
       expect(typeof detailsOf(res).matched_marker).toBe("string");
     }
+
+    const benignRes = await executeCommand("verify.packet", {
+      run: "wf-scorecard-packet-benign",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\nscore_version: check\ncalibration_status: beta\n",
+      harness: f.harness,
+    }, ctx);
+    expect(benignRes.status).toBe("ok");
 
     const scorecardBasename = writeText(
       path.join(f.root, "scorecard.json"),

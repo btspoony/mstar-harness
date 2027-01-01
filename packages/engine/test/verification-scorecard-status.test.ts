@@ -229,6 +229,34 @@ describe("inspectVerification scorecard summary", () => {
     expect(readFileSync(manifestPath, "utf8")).toBe(manifestBefore);
     expect(readFileSync(digestPath, "utf8")).toBe(digestBefore);
   });
+
+  test("refuses a malformed stored scorecard with verify.invalid-input instead of a TypeError", () => {
+    const f = freshHarness("malformed-scorecard");
+    initVerification({ harnessRoot: f.harness, runId: "wf-scorecard", goal: "Synthetic goal." });
+    const scorecardFile = writeScorecard(f.root, "scorecard.json", staticOnlyScorecard());
+    recordVerification({
+      harnessRoot: f.harness,
+      runId: "wf-scorecard",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "on-track",
+      scorecardFile,
+    });
+    const manifestPath = join(f.harness, "evidence", "wf-scorecard", "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      attempts: Array<{ attempt_id: string; scorecard?: unknown }>;
+    };
+    manifest.attempts[0]!.scorecard = {};
+    writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+
+    const err = expectVerificationError(
+      () => inspectVerification({ harnessRoot: f.harness, runId: "wf-scorecard" }),
+      "verify.invalid-input",
+    );
+    expect(err.message).toContain("attempt att-001");
+    expect(err.message).toContain("malformed scorecard");
+    expect(err.details.field).toBe("attempt.scorecard");
+  });
 });
 
 describe("blind packet scorecard contamination guards", () => {
@@ -239,8 +267,6 @@ describe("blind packet scorecard contamination guards", () => {
       "verify-scorecard-v1.0-beta.1",
       "health_pct: 90",
       "Health: 90/100",
-      "score_version: check",
-      "calibration_status: beta",
     ];
     for (const marker of markers) {
       const err = expectVerificationError(
@@ -256,6 +282,14 @@ describe("blind packet scorecard contamination guards", () => {
       expect(recoveryText(err)).toContain("mstar verify packet");
       expect(typeof err.details.matched_marker).toBe("string");
     }
+
+    const benign = buildVerificationPacket({
+      harnessRoot: f.harness,
+      runId: "wf-scorecard",
+      cp: "CP1",
+      observationText: "12 pass\n0 fail\nexit code 0\nscore_version: check\ncalibration_status: beta\n",
+    });
+    expect(benign.packet_path).toContain("CP1");
 
     const scorecardBasename = writeText(
       join(f.root, "scorecard.json"),

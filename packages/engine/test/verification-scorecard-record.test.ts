@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   VerificationError,
+  buildVerificationPacket,
   initVerification,
   inspectVerification,
   recordVerification,
@@ -36,6 +37,17 @@ function freshHarness(label: string): { root: string; harness: string } {
 function writeText(filePath: string, content: string): string {
   mkdirSync(dirname(filePath), { recursive: true });
   writeFileSync(filePath, content, "utf8");
+  return filePath;
+}
+
+const PNG_1X1 = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
+
+function writePng(filePath: string): string {
+  mkdirSync(dirname(filePath), { recursive: true });
+  writeFileSync(filePath, PNG_1X1);
   return filePath;
 }
 
@@ -442,6 +454,109 @@ describe("recordVerification scorecard design-metrics fusion", () => {
     expect(maxed.attempt.scorecard?.input.signals.design_metrics_hard_failures).toBe(2);
     expect(maxed.attempt.scorecard?.input.signals.design_metrics_advisories).toBe(2);
     expect(maxed.attempt.scorecard?.dimensions.prototype_fidelity.score).toBe(100 - 2 * 40);
+  });
+
+  test("looks up design-metrics.json under the packet attempt id when recording without --attempt-id", () => {
+    const cpMetrics = {
+      overflow: { scrollWidth: 120, innerWidth: 100 },
+      body: { fontSize: 20 },
+    };
+    const prototypeMetrics = { body: { fontSize: 16 } };
+    const baseClaims = [
+      claim({ dimension: "goal_attainment" }, "G1"),
+      claim({ dimension: "requirement_fidelity" }, "R1"),
+      claim(
+        {
+          dimension: "prototype_fidelity",
+          goal_result: "na",
+          prototype_result: "match",
+          evidence_tier: "visual-paired",
+        },
+        "P1",
+      ),
+      claim({ dimension: "behavior_coverage" }, "B1"),
+      claim({ dimension: "scope_discipline" }, "S1"),
+    ];
+    const scorecardBody = {
+      claims: baseClaims,
+      coverage: { owed: 5, reached: 5, compared: 5 },
+      signals: {
+        visual_captures_paired: true,
+        design_metrics_hard_failures: 0,
+        design_metrics_advisories: 0,
+      },
+      over_design_findings: [],
+    };
+
+    const buildPacket = (harness: string, root: string, label: string): string => {
+      initVerification({ harnessRoot: harness, runId: "wf-scorecard", surface: "visual", goal: "Synthetic goal." });
+      const observation = writeText(join(root, "obs.txt"), "12 pass\n0 fail\nexit code 0\n");
+      const prototypeFile = writeText(join(root, "prototype.html"), "<html>prototype</html>");
+      const evidenceRoot = join(harness, "evidence", "wf-scorecard");
+      writePng(join(evidenceRoot, "cp-1", "att-002", "captures", "cp.png"));
+      writePng(join(evidenceRoot, "prototype", "att-002", "captures", "p1.png"));
+      return buildVerificationPacket({
+        harnessRoot: harness,
+        runId: "wf-scorecard",
+        cp: "CP1",
+        observationPath: observation,
+        attemptId: "att-002",
+        prototypeFile,
+        prototypeRevision: "p1",
+        baseStatus: "feature-absent",
+        baseReason: `New UI ${label}`,
+      }).packet_path;
+    };
+
+    const stale = freshHarness("design-metrics-packet-attempt-stale");
+    const stalePacketPath = buildPacket(stale.harness, stale.root, "stale");
+    const staleEvidenceRoot = join(stale.harness, "evidence", "wf-scorecard");
+    writeText(
+      join(staleEvidenceRoot, "cp-1", "att-001", "captures", "design-metrics.json"),
+      JSON.stringify(cpMetrics, null, 2),
+    );
+    writeText(
+      join(staleEvidenceRoot, "prototype", "att-001", "captures", "design-metrics.json"),
+      JSON.stringify(prototypeMetrics, null, 2),
+    );
+    const staleScorecard = writeScorecard(stale.root, "scorecard-stale.json", scorecardBody);
+    const recorded = recordVerification({
+      harnessRoot: stale.harness,
+      runId: "wf-scorecard",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "impl-drift",
+      packetPath: stalePacketPath,
+      scorecardFile: staleScorecard,
+    });
+    expect(recorded.attempt.attempt_id).toBe("att-001");
+    expect(recorded.attempt.scorecard?.input.signals.design_metrics_hard_failures).toBe(0);
+    expect(recorded.attempt.scorecard?.caps.map((cap) => cap.code)).not.toContain("design_metrics_hard_failure");
+
+    const hit = freshHarness("design-metrics-packet-attempt-hit");
+    const hitPacketPath = buildPacket(hit.harness, hit.root, "hit");
+    const hitEvidenceRoot = join(hit.harness, "evidence", "wf-scorecard");
+    writeText(
+      join(hitEvidenceRoot, "cp-1", "att-002", "captures", "design-metrics.json"),
+      JSON.stringify(cpMetrics, null, 2),
+    );
+    writeText(
+      join(hitEvidenceRoot, "prototype", "att-002", "captures", "design-metrics.json"),
+      JSON.stringify(prototypeMetrics, null, 2),
+    );
+    const hitScorecard = writeScorecard(hit.root, "scorecard-hit.json", scorecardBody);
+    const hitRecorded = recordVerification({
+      harnessRoot: hit.harness,
+      runId: "wf-scorecard",
+      cp: "CP1",
+      cpSha: "sha-1",
+      verdict: "impl-drift",
+      packetPath: hitPacketPath,
+      scorecardFile: hitScorecard,
+    });
+    expect(hitRecorded.attempt.attempt_id).toBe("att-001");
+    expect(hitRecorded.attempt.scorecard?.input.signals.design_metrics_hard_failures).toBe(1);
+    expect(hitRecorded.attempt.scorecard?.caps.map((cap) => cap.code)).toContain("design_metrics_hard_failure");
   });
 });
 
