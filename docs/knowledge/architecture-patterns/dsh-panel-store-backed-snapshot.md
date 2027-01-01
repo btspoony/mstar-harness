@@ -14,7 +14,7 @@ tags:
   - "iframe"
   - "typed-absence"
   - "thin-shell"
-sync_commit: c717c6106a54f49f0cf0a16319b5395d2685ba05
+sync_commit: 383d0e0de034aba1dd61affa5290587af78dd70b
 affected_paths:
   - packages/dsh/src/panel/view-mount-endpoint.ts
   - packages/dsh/src/engine-status-endpoint.ts

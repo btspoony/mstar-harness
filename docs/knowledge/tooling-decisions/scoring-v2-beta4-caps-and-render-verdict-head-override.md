@@ -20,7 +20,7 @@ related_components:
   - packages/engine/src/domains/review-qc/prreview.ts
   - skills/mstar-audit/references/pr-review.md
   - docs/adr/implemented/architecture/2026-12-28-pr-review-scoring-v2.md
-sync_commit: c717c6106a54f49f0cf0a16319b5395d2685ba05
+sync_commit: 383d0e0de034aba1dd61affa5290587af78dd70b
 last_updated: 2027-01-02
 affected_paths:
   - packages/engine/src/domains/review-qc/prreview-scoring.ts
