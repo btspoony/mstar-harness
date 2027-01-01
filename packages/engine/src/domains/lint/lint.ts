@@ -42,7 +42,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { VERSION_PIN_BASELINE_STALE_CODE, scanVersionPins, staleVersionPinRows, versionPinFix, versionPinMessage, versionPinMigrationNotice, versionPinRepoPath, versionPinStaleFix, versionPinStaleMessage, type VersionPinFinding, type VersionPinBaseline } from "./version-pin.js";
-import { basename, join, relative, sep } from "node:path";
+import { basename, extname, join, relative, sep } from "node:path";
 import vm from "node:vm";
 import { SOURCE_CODE, SOURCE_COMMENT, maskLiterals, scanSource } from "./comment-scan.js";
 import type { SourceDialect } from "./comment-scan.js";
@@ -747,16 +747,260 @@ function commentUnits(fileText: string, scan: Uint8Array, masked: readonly strin
   }));
 }
 
-/** see skills/mstar-coding-behavior/references/comments.md - this is the only exemption, recognized structurally because the
- * repository ships no doc generator. Blank lines do not break it; the next
- * line that carries anything must be the export, so an intervening comment or
- * another statement is not exempt. */
+const DECORATOR_CONTINUATION_START = ".([?:|&,+-";
+const DECLARATION_START_RE = /^(?:(?:export|class|interface|type|enum|const|let|var|function|abstract|declare|namespace|module|import|default|async|static|public|private|protected|readonly|mod|fn|pub|struct|trait|union|impl|use|extern|unsafe|def|func|fun|open|internal|data|object|sealed|final|void|val|record)\b|macro_rules!)/;
+
+function nextDecoratorContent(segment: string, scan: Uint8Array, afterIndex: number): number {
+  for (let position = afterIndex + 1; position < segment.length; position++) {
+    if (scan[position] === SOURCE_COMMENT) continue;
+    const ch = segment[position]!;
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") continue;
+    return position;
+  }
+  return -1;
+}
+
+function decoratorEndLine(lines: readonly string[], startLine: number): { endLine: number; remainder: string } {
+  const segment = lines.slice(startLine).join("\n");
+  const templateClosers = new Set<number>();
+  const scan = scanSource(segment, "c", { onTemplateExpressionClose: (index) => templateClosers.add(index) });
+  let depth = 0;
+  let line = startLine;
+  for (let index = 0; index < segment.length; index++) {
+    const ch = segment[index]!;
+    if (ch === "\n") {
+      if (depth === 0) return { endLine: line, remainder: "" };
+      line += 1;
+      continue;
+    }
+    if (scan[index] !== SOURCE_CODE || templateClosers.has(index)) continue;
+    if (ch === "(" || ch === "[" || ch === "{") depth += 1;
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) {
+        const nextPosition = nextDecoratorContent(segment, scan, index);
+        if (nextPosition === -1) return { endLine: line, remainder: "" };
+        const first = segment[nextPosition]!;
+        const newline = segment.indexOf("\n", nextPosition);
+        const lineEnd = newline === -1 ? segment.length : newline;
+        const remainder = segment.slice(nextPosition, lineEnd).trim();
+        if (DECORATOR_CONTINUATION_START.includes(first)) continue;
+        if (DECLARATION_START_RE.test(remainder)) return { endLine: line, remainder };
+      }
+    }
+  }
+  return { endLine: line, remainder: "" };
+}
+
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — the next non-blank line after skipping each complete attribute/decorator block. */
+function nextContentLine(lines: readonly string[], afterLine: number, isSkipped: (text: string) => boolean): string | undefined {
+  for (let index = afterLine; index < lines.length;) {
+    const text = lines[index]!.trim();
+    if (text === "") { index += 1; continue; }
+    if (isSkipped(text)) {
+      const block = decoratorEndLine(lines, index);
+      if (block.remainder !== "") return block.remainder;
+      index = block.endLine + 1;
+      continue;
+    }
+    return text;
+  }
+  return undefined;
+}
+
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — blank lines do not break the legacy export doc block. */
 function documentsExport(lines: readonly string[], afterLine: number): boolean {
   for (let index = afterLine; index < lines.length; index++) {
     const text = lines[index]!.trim();
     if (text !== "") return /^export\b/.test(text);
   }
   return false;
+}
+
+const TS_JS_DOC_EXTENSIONS: Readonly<Record<string, true>> = {
+  ".ts": true, ".tsx": true, ".mts": true, ".cts": true, ".js": true, ".jsx": true, ".mjs": true, ".cjs": true,
+};
+const JVM_SWIFT_DOC_EXTENSIONS: Readonly<Record<string, true>> = { ".java": true, ".kt": true, ".swift": true };
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — Rust doc blocks apply to the item declaration below them. */
+const RUST_DECLARATION_RE = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:unsafe|async|const|default)\s+)*(?:extern(?:\s+"[^"]*")?\s+)?(?:(?:fn|struct|enum|trait|type|const|static|mod|union|impl|use)\b|macro_rules!)/;
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — the `{` that opens an exported interface/type/class body. */
+const EXPORTED_TYPE_SCOPE_RE = /\bexport\s+(?:(?:default|declare|abstract)\s+)*(?:interface|type|class)\b/;
+const TRIPLE_SLASH_RE = /^\/\/\/(?!\/)/;
+
+type DocBlockStructure = Readonly<{
+  braceDepthAtLine: readonly number[];
+  exportedTypeBodyAtLine: readonly boolean[];
+  rustInsideFunctionAtLine: readonly boolean[];
+}>;
+
+function rustCodeMask(fileText: string): string {
+  const chars = fileText.split("");
+  const length = chars.length;
+  const blank = (from: number, to: number): void => {
+    for (let index = from; index < to && index < length; index++) {
+      if (chars[index] !== "\n") chars[index] = " ";
+    }
+  };
+  let i = 0;
+  while (i < length) {
+    const ch = fileText[i]!;
+    const next = fileText[i + 1];
+    if (ch === "/" && next === "/") {
+      let end = i;
+      while (end < length && fileText[end] !== "\n") end += 1;
+      blank(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      let depth = 1;
+      let end = i + 2;
+      while (end < length && depth > 0) {
+        if (fileText[end] === "/" && fileText[end + 1] === "*") { depth += 1; end += 2; }
+        else if (fileText[end] === "*" && fileText[end + 1] === "/") { depth -= 1; end += 2; }
+        else end += 1;
+      }
+      blank(i, end);
+      i = end;
+      continue;
+    }
+    const rawPrefix = ch === "r" ? 1 : ch === "b" && next === "r" ? 2 : 0;
+    if (rawPrefix > 0) {
+      let cursor = i + rawPrefix;
+      let hashes = 0;
+      while (fileText[cursor] === "#") { hashes += 1; cursor += 1; }
+      if (fileText[cursor] === "\"") {
+        const closing = `"${"#".repeat(hashes)}`;
+        const end = fileText.indexOf(closing, cursor + 1);
+        const stop = end === -1 ? length : end + closing.length;
+        blank(i, stop);
+        i = stop;
+        continue;
+      }
+    }
+    if (ch === "\"") {
+      let end = i + 1;
+      while (end < length) {
+        if (fileText[end] === "\\") { end += 2; continue; }
+        if (fileText[end] === "\"") { end += 1; break; }
+        end += 1;
+      }
+      blank(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === "'") {
+      let end = i + 1;
+      if (fileText[end] === "\\") {
+        let cursor = end + 1;
+        if (fileText[cursor] === "u" && fileText[cursor + 1] === "{") {
+          const close = fileText.indexOf("}", cursor + 2);
+          cursor = close === -1 ? cursor + 1 : close + 1;
+        } else if (fileText[cursor] === "x") {
+          cursor += 3;
+        } else {
+          cursor += 1;
+        }
+        if (fileText[cursor] === "'") end = cursor + 1;
+      } else if (end + 1 < length && fileText[end] !== "'" && fileText[end] !== "\n" && fileText[end + 1] === "'") {
+        end += 2;
+      }
+      if (end > i + 1 && fileText[end - 1] === "'") {
+        blank(i, end);
+        i = end;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  return chars.join("");
+}
+
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — line-start brace depth, exported-type-body membership, and Rust function-body scope, read from code only. */
+function docBlockStructure(fileText: string, scan: Uint8Array, lineCount: number, rust: boolean): DocBlockStructure {
+  const braceDepthAtLine = new Array<number>(lineCount).fill(0);
+  const exportedTypeBodyAtLine = new Array<boolean>(lineCount).fill(false);
+  const rustInsideFunctionAtLine = new Array<boolean>(lineCount).fill(false);
+  let code = "";
+  if (rust) {
+    code = rustCodeMask(fileText);
+  } else {
+    for (let index = 0; index < fileText.length; index++) {
+      code += fileText[index] === "\n" || scan[index] === SOURCE_CODE ? fileText[index] : " ";
+    }
+  }
+  const stack: { exportedType: boolean; functionBody: boolean }[] = [];
+  let statementStart = 0;
+  let line = 0;
+  for (let index = 0; index < code.length; index++) {
+    const ch = code[index]!;
+    if (ch === "\n") {
+      line += 1;
+      if (line < lineCount) {
+        braceDepthAtLine[line] = stack.length;
+        exportedTypeBodyAtLine[line] = stack.length === 1 && stack[0]!.exportedType === true;
+        rustInsideFunctionAtLine[line] = stack.some((entry) => entry.functionBody);
+      }
+    } else if (ch === "{") {
+      const prefix = code.slice(statementStart, index);
+      stack.push({
+        exportedType: EXPORTED_TYPE_SCOPE_RE.test(prefix),
+        functionBody: rust && /\bfn\s+[^\s(]/.test(prefix),
+      });
+      statementStart = index + 1;
+    } else if (ch === "}") {
+      stack.pop();
+      statementStart = index + 1;
+    } else if (ch === ";") {
+      statementStart = index + 1;
+    }
+  }
+  return { braceDepthAtLine, exportedTypeBodyAtLine, rustInsideFunctionAtLine };
+}
+
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — the one language-scoped declaration doc-block exemption shared by both comment finders. */
+function docBlockExempt(
+  unit: CommentUnit,
+  lines: readonly string[],
+  filePath: string | undefined,
+  structure: DocBlockStructure | undefined,
+): boolean {
+  const ext = filePath === undefined ? "" : extname(filePath).toLowerCase();
+  const firstLine = lines[unit.line - 1]!.trimStart();
+  if (ext === ".rs") {
+    if (unit.singleLine && (TRIPLE_SLASH_RE.test(firstLine) || /^\/\/!/.test(firstLine))) return true;
+    if (firstLine.startsWith("/*!")) return true;
+    if (!unit.doc || structure === undefined || structure.rustInsideFunctionAtLine[unit.line - 1] === true) return false;
+    const next = nextContentLine(lines, unit.endLine, (text) => text.startsWith("#["));
+    return next !== undefined && RUST_DECLARATION_RE.test(next);
+  }
+  if (TS_JS_DOC_EXTENSIONS[ext] === true) {
+    if (!unit.doc) return false;
+    const next = nextContentLine(lines, unit.endLine, (text) => text.startsWith("@"));
+    if (next === undefined) return false;
+    if (/^export\b/.test(next)) return true;
+    if (structure === undefined) return false;
+    return structure.braceDepthAtLine[unit.line - 1] === 1
+      && structure.exportedTypeBodyAtLine[unit.line - 1] === true
+      && !next.startsWith("}")
+      && !next.startsWith(")");
+  }
+  if (JVM_SWIFT_DOC_EXTENSIONS[ext] === true) {
+    if (ext === ".swift" && unit.singleLine && TRIPLE_SLASH_RE.test(firstLine)) return true;
+    if (!unit.doc) return false;
+    const next = nextContentLine(lines, unit.endLine, (text) => text.startsWith("@"));
+    return next !== undefined && /^(?:public|open|internal)\b/.test(next);
+  }
+  return unit.doc && documentsExport(lines, unit.endLine);
+}
+
+/** see skills/mstar-coding-behavior/references/comments.md § MUST — only extensions whose exemption reads code structure pay for the brace walk. */
+function docBlockStructureFor(fileText: string, scan: Uint8Array, lines: readonly string[], filePath: string | undefined): DocBlockStructure | undefined {
+  const ext = filePath === undefined ? "" : extname(filePath).toLowerCase();
+  if (ext !== ".rs" && TS_JS_DOC_EXTENSIONS[ext] !== true) return undefined;
+  return docBlockStructure(fileText, scan, lines.length, ext === ".rs");
 }
 
 /** see skills/mstar-coding-behavior/references/comments.md - a TODO/FIXME is a shape only with a tracking reference, and only when
@@ -776,10 +1020,8 @@ function hasCommentShape(line: string, unit: CommentUnit, markers: readonly RegE
  * promise). The verdict is advisory: the caller decides the severity, and the
  * gate reads only the lines a change touches.
  *
- * A `/**` block whose next non-empty line starts with `export` is exempt:
- * that is where the repository's public API documentation lives. A block that
- * documents a non-exported symbol is not exempt, because the plan exempts the
- * declaration form, not the block style.
+ * Declaration doc blocks are exempt per comments.md § MUST (language-scoped
+ * predicate shared with `findCommentPointers`); local doc blocks are not.
  *
  * shortcut: only C-family comment runs and line-leading non-C introducers are
  * read, so a trailing `#`/`;`/`--` comment (`x = 1 # note`) is unreported.
@@ -793,9 +1035,10 @@ export function findUnclassifiedComments(fileText: string, dialect: SourceDialec
   const offsets = lineOffsets(fileText);
   const findings: UnclassifiedComment[] = [];
   const markers = markerShapesFor(filePath);
+  const structure = docBlockStructureFor(fileText, scan, lines, filePath);
   for (const unit of commentUnits(fileText, scan, masked, offsets, dialect)) {
     if (unit.body.trim() === "") continue;
-    if (unit.doc && documentsExport(lines, unit.endLine)) continue;
+    if (docBlockExempt(unit, lines, filePath, structure)) continue;
     if (unit.body.split("\n").some((text) => hasCommentShape(text, unit, markers))) continue;
     findings.push({ line: unit.line, endLine: unit.endLine, text: lines[unit.line - 1]!.trim() });
   }
@@ -821,18 +1064,19 @@ const URL_SPAN_RE = new RegExp(POINTER_URL_SOURCE, "gi");
 /**
  * Find path pointers in comment text (comments.md § MUST: a contract pointer,
  * or its target alone). The shared literal mask means a path inside a string is
- * never read as a comment claim, and an exported API doc block is exempt — the
- * same carve-out `findUnclassifiedComments` applies.
+ * never read as a comment claim, and a declaration doc block is exempt by the
+ * same language-scoped predicate `findUnclassifiedComments` applies.
  */
-export function findCommentPointers(fileText: string, dialect: SourceDialect = "c"): CommentPointer[] {
+export function findCommentPointers(fileText: string, dialect: SourceDialect = "c", filePath?: string): CommentPointer[] {
   if (fileText === "") return [];
   const lines = fileText.split(/\r?\n/);
   const masked = maskLiterals(fileText, dialect).split(/\r?\n/);
   const scan = scanSource(fileText, dialect);
   const offsets = lineOffsets(fileText);
   const pointers: CommentPointer[] = [];
+  const structure = docBlockStructureFor(fileText, scan, lines, filePath);
   for (const unit of commentUnits(fileText, scan, masked, offsets, dialect)) {
-    if (unit.doc && documentsExport(lines, unit.endLine)) continue;
+    if (docBlockExempt(unit, lines, filePath, structure)) continue;
     unit.body.split("\n").forEach((text, index) => {
       const line = unit.line + index;
       for (const match of text.replace(URL_SPAN_RE, " ").matchAll(POINTER_PATH_RE)) {

@@ -1,20 +1,20 @@
 import { execFileSync } from "node:child_process";
 import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { pageAuditValidate, REVIEW_RUN_LEVELS, resolveKnowledgeDir, resolveReviewDir, validateAuditDoc } from "@mstar-harness/engine/kernel";
+import { pageAuditValidate, REVIEW_RUN_LEVELS, resolveKnowledgeDir, resolveReviewDir, validateAuditDoc, withFileLockSync } from "@mstar-harness/engine/kernel";
 import { scanIssueOccurrencesLocal } from "@mstar-harness/engine/application/issue";
 import { parsePlanboard, PLANBOARD_FILE } from "@mstar-harness/engine/collaboration";
 import { AUDIT_CATEGORIES, AUDIT_CONFIDENCES, AUDIT_EFFORTS, AUDIT_PRIORITIES, AUDIT_RISKS, scanSecrets, scaffoldAuditReport, supplyChainChecks } from "@mstar-harness/engine/review-qc";
 import type { AuditFinding } from "@mstar-harness/engine/review-qc";
-import { checkCompassHealth, CompassHealthError, DecisionEvalError, DriftMinerError, initDecisionEval, lintDecisionEval, mineDriftCandidates, readPrFindings, scoreDecisionEval } from "@mstar-harness/engine/run";
+import { checkCompassHealth, CompassHealthError, DecisionEvalError, DECISION_OVERRIDE_REVIEWS_FILE, DriftMinerError, initDecisionEval, lintDecisionEval, mineDriftCandidates, readDecisionOverrideReviewLedger, readPrFindings, scanDecisionOverrides, scoreDecisionEval, writeFileAtomic } from "@mstar-harness/engine/run";
 import { SddScriptError } from "@mstar-harness/engine/kernel";
-import type { CompassPlanboardSummary, DriftIssueOccurrence, DriftPrFinding } from "@mstar-harness/engine/run";
+import type { CompassPlanboardSummary, DecisionOverrideReviewRecord, DriftIssueOccurrence, DriftPrFinding } from "@mstar-harness/engine/run";
 import { resolveCliPath } from "../host-health.js";
 import { refusalEnvelope, refusalMessageBody, refusalSuffix } from "../envelope.js";
 import { engineErrorFacts, unexpectedThrowFailure } from "./family-refusal.js";
 import { launchDirectoryRefusal } from "./launch-workspace.js";
 import type { CommandEnvelope, InvocationContext } from "../types.js";
-import { idFor, type DecisionEvalInput, type DriftInput, type HealthInput, type Input, type ValidateInput, type Verb } from "./audit.js";
+import { idFor, type DecisionEvalInput, type DriftInput, type HealthInput, type Input, type OverrideReviewInput, type ValidateInput, type Verb } from "./audit.js";
 
 /**
  * see skills/mstar-audit/SKILL.md
@@ -422,6 +422,145 @@ export async function executeAuditHealth(
       message: error instanceof Error ? error.message : String(error),
       details: facts.details ?? {},
       recovery: "Correct the reported decisions or harness condition, then rerun mstar audit health.",
+    });
+  }
+}
+
+class OverrideReviewLockedError extends Error {
+  readonly code = "audit.override-review.locked";
+  readonly details: Readonly<Record<string, unknown>>;
+
+  constructor(lockPath: string, holder: string) {
+    super(`Another writer holds the override-review ledger lock at ${lockPath} (${holder}). Nothing was written.`);
+    this.name = "OverrideReviewLockedError";
+    this.details = { lock_path: lockPath, holder };
+  }
+}
+
+export async function executeAuditOverrideReview(
+  input: OverrideReviewInput,
+  context: InvocationContext,
+  commandId: string = "audit.override-review",
+): Promise<CommandEnvelope> {
+  const id = commandId;
+  const decisionId = input.decisionId.trim();
+  const receiptId = input.receiptId.trim();
+  const targetRevision = input.targetRevision.trim();
+  const reviewer = input.reviewer.trim();
+  const reason = input.reason.trim();
+  if ([decisionId, receiptId, targetRevision, reviewer, reason].some((value) => value === "")) {
+    return refusalEnvelope({
+      command: id,
+      status: "usage",
+      code: "command.invalid-input",
+      exitCode: 2,
+      message: "decision-id, receipt-id, target-revision, reviewer and reason must be non-empty after trimming.",
+    });
+  }
+  const explicitHarness = input.harness !== undefined && input.harness.trim() !== "" ? input.harness : undefined;
+  const unnamedInputs = launchDirectoryRefusal(id, context, {
+    fields: [{ field: "harness", subject: "the harness root to write the review ledger to", value: explicitHarness, optional: true }],
+  });
+  if (unnamedInputs !== undefined) return unnamedInputs;
+  try {
+    const harnessRoot = explicitHarness !== undefined ? resolvePath(context.cwd, explicitHarness) : context.controlRoot ?? context.cwd;
+    let harnessStat;
+    try {
+      harnessStat = lstatSync(harnessRoot);
+    } catch {
+      harnessStat = undefined;
+    }
+    if (harnessStat === undefined || !harnessStat.isDirectory() || harnessStat.isSymbolicLink()) {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: "audit.override-review.harness-missing",
+        exitCode: 1,
+        message: `harness root not found or not a regular directory: ${harnessRoot}`,
+        recovery: "Pass --harness <abs> with an existing non-symlink harness root, then rerun mstar audit override-review --decision-id <id> --receipt-id <id> --target-revision <rev> --reviewer <name> --reason \"<why>\" --harness <abs>.",
+      });
+    }
+    const ledgerPath = path.join(harnessRoot, DECISION_OVERRIDE_REVIEWS_FILE);
+    const lockPath = path.join(harnessRoot, ".decision-override-reviews.lock");
+    const holderLabel = (owner: { pid: number; host: string; startedAt: string } | null): string =>
+      owner === null ? "an unreadable lock owner" : `pid ${owner.pid} on ${owner.host}, started at ${owner.startedAt}`;
+    return withFileLockSync(
+      lockPath,
+      {
+        heldError: (lockedPath, owner) => new OverrideReviewLockedError(lockedPath, holderLabel(owner)),
+        recoveryError: (_recoveryPath, owner) => new OverrideReviewLockedError(lockPath, holderLabel(owner)),
+        wait: { maxAttempts: 20, minDelayMs: 10, maxDelayMs: 20 },
+      },
+      () => {
+        const ledger = readDecisionOverrideReviewLedger(harnessRoot);
+        if (ledger.status === "corrupt") {
+          return refusalEnvelope({
+            command: id,
+            status: "refused",
+            code: "audit.override-review.ledger-corrupt",
+            exitCode: 1,
+            message: `${DECISION_OVERRIDE_REVIEWS_FILE} under ${harnessRoot} is unreadable or malformed; refusing to overwrite unreadable settlement history.`,
+            recovery: `Repair decision-override-reviews.json to {"version":1,"reviews":[...]} or view active receipts with mstar audit drift --include-decisions --harness <abs>, then rerun mstar audit override-review --decision-id <id> --receipt-id <id> --target-revision <rev> --reviewer <name> --reason "<why>".`,
+          });
+        }
+        const matches = (record: { decisionId: string; receiptId: string; targetRevision: string }): boolean =>
+          record.decisionId === decisionId
+          && record.receiptId === receiptId
+          && record.targetRevision === targetRevision;
+        const existing = ledger.reviews.find(matches);
+        if (existing !== undefined) {
+          const pending = scanDecisionOverrides(harnessRoot).decisionOverrides.length;
+          return ok(id, { settled: existing, pending });
+        }
+        const candidate = scanDecisionOverrides(harnessRoot).decisionOverrides.find(matches);
+        if (candidate === undefined) {
+          return refusalEnvelope({
+            command: id,
+            status: "refused",
+            code: "audit.override-review.receipt-unknown",
+            exitCode: 1,
+            message: `No unsettled active owner-decisions.md override/note receipt matches decisionId=${decisionId}, receiptId=${receiptId}, targetRevision=${targetRevision}.`,
+            recovery: "Run mstar audit drift --include-decisions --harness <abs> to list active owner-decisions.md receipts and their decisionId, receiptId and targetRevision, then rerun mstar audit override-review --decision-id <id> --receipt-id <id> --target-revision <rev> --reviewer <name> --reason \"<why>\".",
+          });
+        }
+        const settled: DecisionOverrideReviewRecord = {
+          decisionId: candidate.decisionId,
+          receiptId: candidate.receiptId,
+          bundleId: candidate.bundleId,
+          decisionKey: candidate.decisionKey,
+          targetRevision: candidate.targetRevision,
+          reviewer,
+          reason,
+          reviewedAt: new Date().toISOString(),
+        };
+        const nextReviews = [...ledger.reviews, settled];
+        writeFileAtomic(ledgerPath, `${JSON.stringify({ version: 1, reviews: nextReviews }, null, 2)}\n`);
+        const pending = scanDecisionOverrides(harnessRoot).decisionOverrides.length;
+        return ok(id, { settled, pending });
+      },
+    );
+  } catch (error) {
+    if (error instanceof OverrideReviewLockedError) {
+      return refusalEnvelope({
+        command: id,
+        status: "refused",
+        code: error.code,
+        exitCode: 1,
+        message: error.message,
+        details: error.details,
+        recovery: "Wait for the active audit override-review writer to finish, then rerun mstar audit override-review --decision-id <id> --receipt-id <id> --target-revision <rev> --reviewer <name> --reason \"<why>\" --harness <abs>; if no writer is active, remove the stale lock file named by details.lock_path and rerun.",
+      });
+    }
+    const facts = engineErrorFacts(error);
+    if (facts.code === undefined) return unexpectedThrowFailure(id, error, context);
+    return refusalEnvelope({
+      command: id,
+      status: "refused",
+      code: facts.code,
+      exitCode: 1,
+      message: error instanceof Error ? error.message : String(error),
+      details: facts.details ?? {},
+      recovery: "Correct the reported harness or ledger condition, then rerun mstar audit override-review --decision-id <id> --receipt-id <id> --target-revision <rev> --reviewer <name> --reason \"<why>\".",
     });
   }
 }

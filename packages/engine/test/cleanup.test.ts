@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { planWorktreeCleanup, type CleanupFacts, type CleanupTarget } from "../src/domains/run/cleanup.js";
 import type { WorkflowSnapshot } from "../src/domains/run/workflow.js";
+import { recoveryFor } from "../src/kernel/refusal-recovery.js";
 
 const TIP_MERGED = "1111111111111111111111111111111111111111";
 const TIP_OTHER = "2222222222222222222222222222222222222222";
@@ -610,5 +611,26 @@ describe("recorded checkout retention", () => {
       { kind: "worktree", ref: OP_WT, verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" },
       { kind: "local-branch", ref: "iteration-stack/iter-op/s01", verdict: "refuse", reason: "cleanup.refuse.non-terminal" },
     ]);
+  });
+});
+
+describe("detached delivery tip retention", () => {
+  test("a terminal delivery workflow's detached tip no ref holds refuses unreferenced-commit and names its recovery", () => {
+    const done = iterDone({
+      branch: { base: "main", target: "main" },
+      delivery: { head_ref: "iteration/iter-done" },
+      delivery_worktree_path: "/repo/.worktrees/iter-done",
+    });
+    const facts = factsOf(
+      [target({ kind: "worktree", ref: "/repo/.worktrees/iter-done", branch: "", owner: { workflowId: "iter-done" } })],
+      { snapshots: [done] },
+      [worktree("/repo/.worktrees/iter-done", null, { detachedTipProven: false })],
+    );
+    expect(planWorktreeCleanup(done, facts)).toEqual([
+      { kind: "worktree", ref: "/repo/.worktrees/iter-done", verdict: "refuse", reason: "cleanup.refuse.unreferenced-commit" },
+    ]);
+    const recovery = recoveryFor("cleanup.refuse.unreferenced-commit");
+    expect(recovery).toBeDefined();
+    expect(recovery?.intent).toBe("cleanup.git-branch");
   });
 });

@@ -37,10 +37,13 @@ export const SOURCE_LITERAL = 2;
  */
 export type SourceDialect = "c" | "hash";
 
+/** see packages/engine/src/domains/lint/lint.ts decoratorEndLine — optional observers of scanner state transitions. */
+type ScanHooks = Readonly<{ onTemplateExpressionClose?: (index: number) => void }>;
+
 /** Classify every character of `src` under `dialect`: code, comment content,
  * or string, template, or regex literal content (delimiters and escapes
  * included). */
-export function scanSource(src: string, dialect: SourceDialect = "c"): Uint8Array {
+export function scanSource(src: string, dialect: SourceDialect = "c", hooks?: ScanHooks): Uint8Array {
   const scan = new Uint8Array(src.length);
   let state: "code" | "line" | "block" | "sq" | "dq" | "tpl" | "regex" = "code";
   const exprStack: Array<"expr" | "brace"> = [];
@@ -223,6 +226,7 @@ export function scanSource(src: string, dialect: SourceDialect = "c"): Uint8Arra
         continue;
       }
       if (top === "expr") {
+        hooks?.onTemplateExpressionClose?.(i);
         exprStack.pop();
         state = "tpl";
         prevSig = c;

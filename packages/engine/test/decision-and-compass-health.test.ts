@@ -28,6 +28,10 @@ function receiptBlock(fields: Record<string, string>): string {
   ].join("\n");
 }
 
+function writeOverrideReviewLedger(harness: string, reviews: readonly Record<string, unknown>[]): void {
+  writeFileSync(path.join(harness, "decision-override-reviews.json"), JSON.stringify({ version: 1, reviews }));
+}
+
 describe("scanDecisionOverrides", () => {
   test("reads sibling delivery-compass.md, resolves latest chronological receipt, and skips symlinked notes dir", () => {
     const harness = tempDir("decision-miner-");
@@ -333,6 +337,95 @@ describe("scanDecisionOverrides", () => {
     expect(result.skippedDecisionBlocks).toBe(2);
     expect(result.decisionOverrides.map((item) => item.receiptId)).toEqual(["OD-001"]);
   });
+
+  test("filters a settled decisionId/receiptId/targetRevision triple and reports settledCount", () => {
+    const harness = tempDir("decision-settlement-filter-");
+    const bundle = path.join(harness, "notes", "2026-12-30", "bundle-demo");
+    mkdirSync(bundle, { recursive: true });
+    writeFileSync(path.join(bundle, "owner-decisions.md"), [
+      "# Owner Decisions",
+      "",
+      receiptBlock({
+        decision_id: "dec-demo-1",
+        receipt_id: "OD-001",
+        bundle_id: "bundle-demo",
+        decision_key: "approve",
+        target_revision: "r1",
+        action: "revise",
+        note: "Tighten the demo guardrail.",
+        decided_at: "2026-12-30T01:00:00.000Z",
+      }),
+      receiptBlock({
+        decision_id: "dec-demo-2",
+        receipt_id: "OD-002",
+        bundle_id: "bundle-demo",
+        decision_key: "merge-policy",
+        target_revision: "r1",
+        action: "revise",
+        note: "Review the merge policy.",
+        decided_at: "2026-12-30T01:05:00.000Z",
+      }),
+    ].join("\n"));
+    writeOverrideReviewLedger(harness, [
+      {
+        decisionId: "dec-demo-1",
+        receiptId: "OD-001",
+        bundleId: "bundle-demo",
+        decisionKey: "approve",
+        targetRevision: "r1",
+        reviewer: "reviewer-a",
+        reason: "reviewed",
+        reviewedAt: "2026-12-30T02:00:00.000Z",
+      },
+      {
+        decisionId: "dec-demo-2",
+        receiptId: "OD-002",
+        bundleId: "bundle-demo",
+        decisionKey: "merge-policy",
+        targetRevision: "r0",
+        reviewer: "reviewer-a",
+        reason: "reviewed",
+        reviewedAt: "2026-12-30T02:00:00.000Z",
+      },
+    ]);
+
+    const scan = scanDecisionOverrides(harness) as unknown as {
+      decisionOverrides: readonly { receiptId: string }[];
+      settledCount?: number;
+    };
+    expect(scan.decisionOverrides.map((item) => item.receiptId)).toEqual(["OD-002"]);
+    expect(scan.settledCount).toBe(1);
+  });
+
+  test("fails open when the settlement ledger is missing or corrupt", () => {
+    for (const ledger of [undefined, "{ corrupt"] as const) {
+      const harness = tempDir("decision-settlement-open-");
+      const bundle = path.join(harness, "notes", "2026-12-30", "bundle-demo");
+      mkdirSync(bundle, { recursive: true });
+      writeFileSync(path.join(bundle, "owner-decisions.md"), [
+        "# Owner Decisions",
+        "",
+        receiptBlock({
+          decision_id: "dec-demo-1",
+          receipt_id: "OD-001",
+          bundle_id: "bundle-demo",
+          decision_key: "approve",
+          target_revision: "r1",
+          action: "revise",
+          note: "Tighten the demo guardrail.",
+          decided_at: "2026-12-30T01:00:00.000Z",
+        }),
+      ].join("\n"));
+      if (ledger !== undefined) writeFileSync(path.join(harness, "decision-override-reviews.json"), ledger);
+
+      const scan = scanDecisionOverrides(harness) as unknown as {
+        decisionOverrides: readonly { receiptId: string }[];
+        settledCount?: number;
+      };
+      expect(scan.decisionOverrides.map((item) => item.receiptId), String(ledger)).toEqual(["OD-001"]);
+      expect(scan.settledCount, String(ledger)).toBe(0);
+    }
+  });
 });
 
 describe("checkCompassHealth", () => {
@@ -527,5 +620,85 @@ describe("checkCompassHealth", () => {
       recommendedOption: "A",
       selectedOption: "a",
     });
+  });
+
+  test("reports the override-review recovery in pending findings and planboard candidates", () => {
+    const project = tempDir("decisions-override-pending-");
+    mkdirSync(path.join(project, ".agents", "decisions"), { recursive: true });
+    writeFileSync(
+      path.join(project, ".agents", "decisions", "principles.md"),
+      "---\nkind: \"principles\"\n---\n\n# Principles\n\n## P1\n",
+    );
+    const harness = tempDir("decisions-override-harness-");
+    const bundle = path.join(harness, "notes", "2026-12-30", "bundle-demo");
+    mkdirSync(bundle, { recursive: true });
+    writeFileSync(path.join(bundle, "owner-decisions.md"), [
+      "# Owner Decisions",
+      "",
+      receiptBlock({
+        decision_id: "dec-demo-1",
+        receipt_id: "OD-001",
+        bundle_id: "bundle-demo",
+        decision_key: "approve",
+        target_revision: "r1",
+        action: "revise",
+        note: "Tighten the demo guardrail.",
+        decided_at: "2026-12-30T01:00:00.000Z",
+      }),
+    ].join("\n"));
+
+    const result = checkCompassHealth({ projectDir: project, harnessRoot: harness });
+    const finding = result.findings.find((entry) => entry.code === "decisions.decision-overrides-pending");
+    expect(finding?.message).toContain("mstar audit override-review");
+    const candidate = result.planboardCandidates.find((entry) => entry.reason.includes("mstar audit override-review"));
+    expect(candidate?.reason).toContain("active decision(s)");
+    for (const flag of ["--decision-id", "--receipt-id", "--target-revision", "--reviewer", "--reason"]) {
+      expect(finding?.message).toContain(flag);
+      expect(candidate?.reason).toContain(flag);
+    }
+    expect(candidate?.suggestedCommand.startsWith("mstar planboard add ")).toBe(true);
+  });
+
+  test("drops a settled override from findings, summary count, and planboard candidates", () => {
+    const project = tempDir("decisions-override-settled-");
+    mkdirSync(path.join(project, ".agents", "decisions"), { recursive: true });
+    writeFileSync(
+      path.join(project, ".agents", "decisions", "principles.md"),
+      "---\nkind: \"principles\"\n---\n\n# Principles\n\n## P1\n",
+    );
+    const harness = tempDir("decisions-override-settled-harness-");
+    const bundle = path.join(harness, "notes", "2026-12-30", "bundle-demo");
+    mkdirSync(bundle, { recursive: true });
+    writeFileSync(path.join(bundle, "owner-decisions.md"), [
+      "# Owner Decisions",
+      "",
+      receiptBlock({
+        decision_id: "dec-demo-1",
+        receipt_id: "OD-001",
+        bundle_id: "bundle-demo",
+        decision_key: "approve",
+        target_revision: "r1",
+        action: "revise",
+        note: "Tighten the demo guardrail.",
+        decided_at: "2026-12-30T01:00:00.000Z",
+      }),
+    ].join("\n"));
+    writeOverrideReviewLedger(harness, [
+      {
+        decisionId: "dec-demo-1",
+        receiptId: "OD-001",
+        bundleId: "bundle-demo",
+        decisionKey: "approve",
+        targetRevision: "r1",
+        reviewer: "reviewer-a",
+        reason: "reviewed",
+        reviewedAt: "2026-12-30T02:00:00.000Z",
+      },
+    ]);
+
+    const result = checkCompassHealth({ projectDir: project, harnessRoot: harness });
+    expect(result.findings.some((entry) => entry.code === "decisions.decision-overrides-pending")).toBe(false);
+    expect(result.decisionOverrideSummary.overrideCount).toBe(0);
+    expect(result.planboardCandidates.some((entry) => entry.reason.includes("mstar audit override-review") || entry.suggestedCommand.includes("mstar audit override-review"))).toBe(false);
   });
 });

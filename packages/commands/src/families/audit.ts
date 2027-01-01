@@ -218,11 +218,11 @@ function makeHealthDefinition(): CommandDefinition<HealthInput, unknown> {
       arguments: [],
       options: [
         { key: "projectDir", flags: "--project-dir <abs>", required: false, help: "Absolute project root holding {DECISIONS_DIR}/{principles.md,goals.md,autonomy.md} and .agents/skills/project-decision/SKILL.md; defaults to the invocation workspace." },
-        { key: "harness", flags: "--harness <abs>", required: false, help: "Absolute harness root holding notes/, evidence/, and planboard.md; defaults to the resolved control root or <project-dir>/.mstar when present. decisionOverrideSummary.decisionsScanned counts only active (non-superseded, newest per bundleId + decisionKey) decision receipts." },
+        { key: "harness", flags: "--harness <abs>", required: false, help: "Absolute harness root holding notes/, evidence/, and planboard.md; defaults to the resolved control root or <project-dir>/.mstar when present. decisionOverrideSummary.decisionsScanned counts only active (non-superseded, newest per bundleId + decisionKey) decision receipts. Settle reviewed receipts with mstar audit override-review (appends to decision-override-reviews.json); health stays read-only." },
       ],
     },
     input, output: commandEnvelopeSchema, effects: ["read"],
-    description: "Read-only decision corpus health miner: checks {DECISIONS_DIR}/{principles.md,goals.md,autonomy.md} and active precedents/*.md for sync_commit drift, line budget, Autonomy Tiers, and subsystem goals, advises when the fixed .agents/skills/project-decision/SKILL.md router is missing, summarizes active owner-decisions.md overrides (decisionsScanned counts only active non-superseded decision receipts, newest per bundleId + decisionKey) and planboard.md counts, and emits zero-write mstar planboard add suggestions.",
+    description: "Read-only decision corpus health miner: checks {DECISIONS_DIR}/{principles.md,goals.md,autonomy.md} and active precedents/*.md for sync_commit drift, line budget, Autonomy Tiers, and subsystem goals, advises when the fixed .agents/skills/project-decision/SKILL.md router is missing, summarizes active owner-decisions.md overrides (decisionsScanned counts only active non-superseded decision receipts, newest per bundleId + decisionKey) and planboard.md counts, and emits zero-write mstar planboard add suggestions. Reviewed override/note signals are settled with mstar audit override-review, not by this read-only command.",
     requirements: (["cli", "mcp"] as const).flatMap((route) => [
       { name: "projectDir", ownership: "caller" as const, route, required: false, constraint: "absolute project root containing {DECISIONS_DIR}/{principles.md,goals.md,autonomy.md}; defaults to the invocation workspace on the CLI" },
       { name: "harness", ownership: "caller" as const, route, required: false, constraint: "optional absolute harness root containing notes/, evidence/, and planboard.md; decisionOverrideSummary.decisionsScanned counts only active (non-superseded, newest per bundleId + decisionKey) decision receipts" },
@@ -231,6 +231,56 @@ function makeHealthDefinition(): CommandDefinition<HealthInput, unknown> {
       const parsed = input.safeParse(raw);
       return parsed.success
         ? executeAuditHealth(parsed.data, context, id)
+        : refusalEnvelope({
+            command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
+            message: "Invalid input.",
+            diagnostics: decodeInputDiagnostics(parsed.error, raw),
+          });
+    },
+  };
+}
+
+const overrideReviewInputSchema = z.object({
+  decisionId: z.string().trim().min(1),
+  receiptId: z.string().trim().min(1),
+  targetRevision: z.string().trim().min(1),
+  reviewer: z.string().trim().min(1),
+  reason: z.string().trim().min(1),
+  harness: z.string().trim().min(1).optional(),
+}).strict();
+export type OverrideReviewInput = z.infer<typeof overrideReviewInputSchema>;
+
+function makeOverrideReviewDefinition(): CommandDefinition<OverrideReviewInput, unknown> {
+  const id = "audit.override-review";
+  const input = overrideReviewInputSchema;
+  return {
+    id,
+    cli: {
+      path: ["audit", "override-review"],
+      arguments: [],
+      options: [
+        { key: "decisionId", flags: "--decision-id <id>", required: true, help: "Decision id of the active owner-decisions.md receipt to mark reviewed." },
+        { key: "receiptId", flags: "--receipt-id <id>", required: true, help: "Receipt id of the active owner-decisions.md receipt to mark reviewed." },
+        { key: "targetRevision", flags: "--target-revision <rev>", required: true, help: "Target revision recorded on the receipt; a revised receipt needs a new review." },
+        { key: "reviewer", flags: "--reviewer <name>", required: true, help: "Reviewer name recorded on the settlement entry." },
+        { key: "reason", flags: "--reason <text>", required: true, help: "Why this override/note signal was reviewed." },
+        { key: "harness", flags: "--harness <path>", required: false, help: "Absolute harness root; defaults to the resolved control root or invocation workspace." },
+      ],
+    },
+    input, output: commandEnvelopeSchema, effects: ["read", "write"],
+    description: "Settle a reviewed owner-decisions.md override/note receipt by atomically appending one entry to {HARNESS_DIR}/decision-override-reviews.json. Settlement is idempotent for the same decisionId/receiptId/targetRevision triple; owner-decisions.md history is never edited and audit health counts only unsettled signals.",
+    requirements: (["cli", "mcp"] as const).flatMap((route) => [
+      { name: "decisionId", ownership: "caller" as const, route, required: true, constraint: "decision id of an active owner-decisions.md override/note receipt" },
+      { name: "receiptId", ownership: "caller" as const, route, required: true, constraint: "receipt id of the active owner-decisions.md receipt" },
+      { name: "targetRevision", ownership: "caller" as const, route, required: true, constraint: "target_revision recorded on the receipt" },
+      { name: "reviewer", ownership: "caller" as const, route, required: true, constraint: "reviewer name recorded on the settlement entry" },
+      { name: "reason", ownership: "caller" as const, route, required: true, constraint: "why the override/note signal was reviewed" },
+      { name: "harness", ownership: "caller" as const, route, required: false, constraint: "absolute harness root; defaults to the resolved control root or invocation workspace" },
+    ]),
+    async execute(raw, context) {
+      const parsed = input.safeParse(raw);
+      return parsed.success
+        ? executeAuditOverrideReview(parsed.data, context, id)
         : refusalEnvelope({
             command: id, status: "usage", code: "command.invalid-input", exitCode: 2,
             message: "Invalid input.",
@@ -303,6 +353,7 @@ export function getAuditCommandDefinitions(): readonly CommandDefinition[] {
     makeValidateDefinition(),
     makeDriftDefinition(),
     makeHealthDefinition(),
+    makeOverrideReviewDefinition(),
     makeDecisionEvalDefinition(),
   ];
 }
@@ -321,6 +372,10 @@ function executeAuditDrift(input: DriftInput, context: InvocationContext, comman
 
 function executeAuditHealth(input: HealthInput, context: InvocationContext, commandId?: string): Promise<CommandEnvelope> {
   return import("./audit.impl.js").then((module) => module.executeAuditHealth(input, context, commandId));
+}
+
+function executeAuditOverrideReview(input: OverrideReviewInput, context: InvocationContext, commandId?: string): Promise<CommandEnvelope> {
+  return import("./audit.impl.js").then((module) => module.executeAuditOverrideReview(input, context, commandId));
 }
 
 function executeAuditDecisionEval(input: DecisionEvalInput, context: InvocationContext, commandId?: string): Promise<CommandEnvelope> {

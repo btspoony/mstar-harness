@@ -44,7 +44,7 @@ Pass `--run <id>` to address a run ledger, `--id <id>` to address an issue, and 
 | Bootstrap harness (decisions/skills refresh); sync agent files | `mstar harness init [--decisions] [--refresh-skills]` · `mstar harness sync-agents [--apply]` |
 | Set process language in config.ini or draft an offline redacted harness issue report | `mstar harness config` · `mstar harness report` |
 | Detect the active host, resolve a loaded skill root, validate a plugin package | `mstar host detect` · `mstar host skill-root` · `mstar host plugin` |
-| Scaffold audit report, scan, mine drift or decision/subsystem health | `mstar audit report` (writes), `mstar audit scan secret-scan` / `supply-chain`, `mstar audit validate`, `mstar audit drift`, `mstar audit health`, `mstar audit decision-eval init|lint|score` |
+| Scaffold audit report, scan, mine drift, settle overrides or health | `mstar audit report` (writes), `mstar audit scan secret-scan` / `supply-chain`, `mstar audit validate`, `mstar audit drift`, `mstar audit override-review`, `mstar audit health`, `mstar audit decision-eval init|lint|score` |
 | Pack, verify or unpack a portable artifact / evidence bundle | `mstar artifact verify` (read-only) · `mstar artifact pack` / `unpack` (write `--out`) |
 | Generate/promote an offline skill draft | `mstar skill-draft generate --name <slug>` + one of `--input\|--from-drift\|--from-issue\|--from-knowledge`; `promote` (`--to precedent [--subsystems --covered-paths]`, `--to knowledge [--module --category --severity]`, 10 knowledge-track categories) |
 | Discover a payload schema, command contract or family members | `mstar schema` (`<type>`, `--command <id>`, or `--family <name>`) |

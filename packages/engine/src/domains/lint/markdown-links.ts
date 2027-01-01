@@ -188,21 +188,32 @@ function directoryReadme(root: string, dir: string, tracked: ReadonlySet<string>
 }
 
 /** `opts.exclude` replaces the module-level `excluded` and defaults to excluding nothing — it is the only repository-hardcoded part of the move, and `scripts/drift-lint.ts` keeps passing it. */
-export function checkMarkdownLinks(repoRoot: string, tracked: ReadonlySet<string>, opts: { exclude?: (path: string) => boolean } = {}): MarkdownLinkResult {
+export function checkMarkdownLinks(
+  repoRoot: string,
+  tracked: ReadonlySet<string>,
+  opts: { exclude?: (path: string) => boolean; retainSourceText?: (source: string) => boolean } = {},
+): MarkdownLinkResult {
   const root = realpathSync(repoRoot);
   const result: MarkdownLinkResult = { filesScanned: 0, linksChecked: 0, anchorsChecked: 0, skipped: {}, diagnostics: [], readSources: [], sourceText: new Map() };
-  const cache = new Map<string, { document: ParsedDocument; text: string }>();
-  const parsed = (path: string): { document: ParsedDocument; text: string } | undefined => {
-    const cached = cache.get(path);
-    if (cached) return cached;
+  const cache = new Map<string, { document: ParsedDocument; text?: string }>();
+  const readText = (path: string): string | undefined => {
     try {
-      const text = readFileSync(join(root, path), "utf8");
-      const entry = { document: parseMarkdown(text), text };
-      cache.set(path, entry);
-      return entry;
+      return readFileSync(join(root, path), "utf8");
     } catch {
       return undefined;
     }
+  };
+  const parsed = (path: string): { document: ParsedDocument; text?: string } | undefined => {
+    const cached = cache.get(path);
+    if (cached) return cached;
+    const text = readText(path);
+    if (text === undefined) return undefined;
+    const entry = {
+      document: parseMarkdown(text),
+      ...(opts.retainSourceText?.(path) === true ? { text } : {}),
+    };
+    cache.set(path, entry);
+    return entry;
   };
   const diagnostic = (source: string, line: number, rawTarget: string, kind: MarkdownLinkDiagnostic["kind"]) => {
     result.diagnostics.push({ source, line, rawTarget, kind });
@@ -228,7 +239,10 @@ export function checkMarkdownLinks(repoRoot: string, tracked: ReadonlySet<string
       continue;
     }
     result.readSources.push(source);
-    result.sourceText.set(source, parsedSource.text);
+    if (opts.retainSourceText?.(source)) {
+      const text = parsedSource.text ?? readText(source);
+      if (text !== undefined) result.sourceText.set(source, text);
+    }
     for (const link of parsedSource.document.links) {
       const raw = link.raw;
       const target = link.destination;

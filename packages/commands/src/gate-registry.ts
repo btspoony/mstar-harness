@@ -297,6 +297,15 @@ const FILE_WRITERS: readonly Extract<GateRecord, { risk: "destructive-or-privile
     testSelector: "packages/commands/test/audit-decision-eval.test.ts::refuses foreign mode flags, missing --arm-b, and undeclared launch directory",
   },
   {
+    id: "audit.override-review",
+    risk: "destructive-or-privileged",
+    owner: "pm",
+    trigger: "appends a review entry to {HARNESS_DIR}/decision-override-reviews.json to settle an active owner-decisions.md override/note receipt",
+    protectedRisk: "settling a receipt that is not an active candidate, or overwriting an unreadable settlement ledger without a refusal",
+    recovery: { registrationId: "command.invalid-input" },
+    testSelector: "packages/commands/test/audit-override-review-hardening.test.ts::refuses whitespace-only reviewer and reason before writing the ledger",
+  },
+  {
     id: "harness.init",
     risk: "destructive-or-privileged",
     owner: "ops-engineer",
