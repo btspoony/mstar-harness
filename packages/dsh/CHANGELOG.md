@@ -6,6 +6,16 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.1.2] - 2027-01-01
+
+### Fixed
+
+- **DSH 0.4 minor compatibility:** `engines.dsh` now accepts the whole 0.4 line, `>=0.4.0-rc.1 <0.5.0`; the skill-local subplugin is mounted through `ctx.plugin` again, because cordis 4.3.0 (DSH 0.4.0-rc.1) has no `ctx.use`.
+
+- Version alignment with harness **7.1.2**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.1.2**.
+
 ## [7.1.1] - 2027-01-01
 
 ### Fixed

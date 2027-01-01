@@ -1,6 +1,6 @@
 {
   "name": "@mstar-harness/dsh",
-  "version": "7.1.1",
+  "version": "7.1.2",
   "description": "Morning Star harness dsh (DeepSeek Harness) cordis function plugin — in-process engine gates (status/dispatch/lease) with hard refusal channels.",
   "icon": "./icon.svg",
   "keywords": [
@@ -107,7 +107,7 @@
     "@deepseek-ai/dsh-typert-protocol": "^0.4.1-alpha.1",
     "@deepseek-ai/dsh-typert-registry": "^0.4.1-alpha.1",
     "@deepseek-ai/schemastery": "^3.21.0",
-    "@mstar-harness/engine": "^7.1.1"
+    "@mstar-harness/engine": "^7.1.2"
   },
   "publishConfig": {
     "access": "public"

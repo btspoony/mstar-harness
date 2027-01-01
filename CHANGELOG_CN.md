@@ -6,6 +6,27 @@
 
 ## [Unreleased]
 
+## [7.1.2] - 2027-01-01
+
+### Fixed
+
+- **兼容整个 DSH 0.4 minor 线：** `engines.dsh` 支持范围调整为 `>=0.4.0-rc.1 <0.5.0`；技能本地子插件恢复用 `ctx.plugin` 挂载，因为 DSH 0.4.0-rc.1 的 cordis 4.3.0 没有 `ctx.use`。
+- **发布准备**——说明 bot 创建的发布 PR 的检查可能等待批准（`action_required`），合并前需批准并重跑；配置仓库 `RELEASE_PREP_TOKEN` secret 可避免等待。
+- **知识语料**——修复 workflow gate 退役后的引用，修正漂移的指导内容，刷新已审阅提交锚点，并使索引与路由评估语料对齐文件原生交接和 Git 历史保留规则。
+- **Engine 依赖 lint**——对根 barrel 扫描去重，消除自包误报，追踪 engine audit 入口，并新增锁定 forbidden-domain 域边界遍历的回归测试。
+- **dsh 开发**——补充运行中 `dsh web` 的 linked-`dist` 重建恢复说明，并刷新配对 README 哈希。
+- **本地卫生**——记录遗留运行与 worktree 清理已完成，发布版本面保持不变。
+- **Lint 声明级文档注释豁免**：`mstar lint --type code` 现按语言豁免声明级文档注释：Rust `///`、`//!`、`/*! ... */` 与声明前的 `/** ... */`；TypeScript/JavaScript `@Decorator` 后的 `export` 及导出的类型/接口/类成员 JSDoc；Java/Kotlin/Swift 注解后 `public`/`open`/`internal` 声明前的 `/** ... */` 及 Swift `///`。局部文档块与普通语句仍报 `unclassified comment`。
+- **Override 核销审计**：`mstar audit override-review` 以追加方式记录核销；已核销的 override/note 回执不再计入 `audit health` 与 `audit drift --include-decisions` 的待审项，新或修订回执仍会告警，历史 `owner-decisions.md` 原文保持不变。
+- **Markdown 扫描单次读取**：`mstar lint --type markdown [--wrap]` 仅对选中源保留原文，version-pin 与段落换行检查复用链接扫描文本，每个选中源只打开一次。
+- **issue-sync drift 帮助**：`issue-sync ingest` 帮助与 drift 报告明确说明内容 drift 仅作信息提示，修复方式是修改本地 issue 内容，使 `issue-sync pending` 计算并推送新的 payload hash。
+- **PR review suggestion 注释**：澄清 `pr review post` 内联 suggestion 折叠逻辑的注释，不改变行为。
+- **路径测试拆分**：将超大的引擎路径契约测试文件拆分为多个聚焦测试套件，测试与断言零丢失。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.1.2**。
+
 ## [7.1.1] - 2027-01-01
 
 ### Changed
