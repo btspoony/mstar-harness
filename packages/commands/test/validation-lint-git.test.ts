@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
+import * as nodeFs from "node:fs";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { dirname, join } from "node:path";
@@ -449,6 +450,49 @@ describe("lint --type markdown", () => {
     expect(lintDefinition().description).toContain("knowledge");
     expect(lintDefinition().description).toContain("markdown");
     expect(lintDefinition().description).toContain("--wrap");
+  });
+
+  test("--wrap reports paragraph wrapping alongside link and version-pin findings", async () => {
+    await withRepo({
+      "docs/guide.md": "# Guide\n\nNeeds Node >=24.18.0.\nA paragraph that runs\nacross two physical lines.\n",
+      "docs/index.md": "[dead](absent.md)\n",
+    }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs", type: "markdown", wrap: true });
+      expect(result.status).toBe("refused");
+      expect(lintFilesWithCode(result, "lint.markdown.paragraph-wrapped")).toEqual([join(dir, "docs", "guide.md")]);
+      expect(lintFilesWithCode(result, "lint.markdown.version-pin")).toEqual([join(dir, "docs", "guide.md")]);
+      expect(lintFilesWithCode(result, "lint.markdown.link-missing-target")).toEqual([join(dir, "docs", "index.md")]);
+    });
+  });
+
+  test("a link-only run reports links and version pins with retention off", async () => {
+    await withRepo({
+      "docs/guide.md": "# Guide\n\nNeeds Node >=24.18.0.\n",
+      "docs/index.md": "[dead](absent.md)\n",
+    }, async (dir) => {
+      const result = await runLintInRepo(dir, { target: "docs", type: "markdown" });
+      expect(result.status).toBe("refused");
+      expect(lintFilesWithCode(result, "lint.markdown.link-missing-target")).toEqual([join(dir, "docs", "index.md")]);
+      expect(lintFilesWithCode(result, "lint.markdown.version-pin")).toEqual([join(dir, "docs", "guide.md")]);
+    });
+  });
+
+  test("--wrap opens each selected Markdown source exactly once", async () => {
+    await withRepo({
+      "docs/guide.md": "# Guide\n\nA paragraph that runs\nacross two physical lines.\n",
+    }, async (dir) => {
+      const sourcePath = join(dir, "docs", "guide.md");
+      const spy = spyOn(nodeFs, "readFileSync");
+      try {
+        const result = await runLintInRepo(dir, { target: "docs", type: "markdown", wrap: true });
+        expect(result.status).toBe("refused");
+        expect(lintFilesWithCode(result, "lint.markdown.paragraph-wrapped")).toEqual([sourcePath]);
+        const opens = spy.mock.calls.filter(([target]) => typeof target === "string" && target.endsWith(join("docs", "guide.md")));
+        expect(opens.length).toBe(1);
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 });
 

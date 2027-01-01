@@ -186,24 +186,28 @@ describe("markdown-links behavior groups", () => {
     } finally { repo.close(); }
   });
 
-  test("markdown-links hands the text of every accepted source to a second pass", () => {
+  test("markdown-links retains no source text by default and keeps only opted-in sources for a second pass", () => {
     // see packages/engine/src/domains/lint/markdown-links.ts checkMarkdownLinks — the
-    // wrap pass consumes this text instead of reopening the file, so the map must
-    // cover exactly the accepted sources, with the bytes each parse read.
+    // default scan stores no raw text; a caller that opts a source in gets the bytes
+    // its parse read, so the wrap pass reuses them instead of opening the file again.
     const wrapped = ["A wrapped paragraph", "continues on the next line."];
     const repo = fixture({ "index.md": ["# Title", "", ...wrapped, ""].join("\n"), "docs/extra.md": "# Other\n" });
     try {
-      const result = checkMarkdownLinks(repo.root, repo.tracked);
-      expect([...result.sourceText.keys()]).toEqual(result.readSources);
-      expect(result.readSources).toEqual(["docs/extra.md", "index.md"]);
-      // see packages/engine/src/domains/lint/markdown-wrap.ts checkParagraphAnchoring — the handed text decides, so reopening the wrapped file on disk reports that paragraph while the joined form of the accepted source does not.
-      expect(checkParagraphAnchoring(repo.root, result.readSources).violations).toEqual([
+      const plain = checkMarkdownLinks(repo.root, repo.tracked);
+      expect(plain.readSources).toEqual(["docs/extra.md", "index.md"]);
+      expect(plain.sourceText.size).toBe(0);
+
+      const retained = checkMarkdownLinks(repo.root, repo.tracked, { retainSourceText: (source) => source === "index.md" });
+      expect(retained.readSources).toEqual(["docs/extra.md", "index.md"]);
+      expect([...retained.sourceText.keys()]).toEqual(["index.md"]);
+      expect(retained.sourceText.get("index.md")).toContain(wrapped.join("\n"));
+      // see packages/engine/src/domains/lint/markdown-wrap.ts checkParagraphAnchoring — the handed text decides, so the accepted source reports its wrapped paragraph while the joined form does not.
+      expect(checkParagraphAnchoring(repo.root, retained.readSources).violations).toEqual([
         { file: "index.md", startLine: 3, endLine: 4 },
       ]);
-      const joined = new Map(result.sourceText);
-      expect(joined.get("index.md")).toContain(wrapped.join("\n"));
+      const joined = new Map(retained.sourceText);
       joined.set("index.md", joined.get("index.md")!.replace(wrapped.join("\n"), wrapped.join(" ")));
-      expect(checkParagraphAnchoring(repo.root, result.readSources, joined).violations).toEqual([]);
+      expect(checkParagraphAnchoring(repo.root, retained.readSources, joined).violations).toEqual([]);
     } finally { repo.close(); }
   });
 });

@@ -547,6 +547,17 @@ describe("issue-sync family navigation", () => {
     }
   });
 
+  test("issue-sync.ingest help states content drift is informational and repaired by changing local content", () => {
+    const definition = getCommandDefinitions().find((entry) => entry.id === "issue-sync.ingest");
+    if (definition === undefined) throw new Error("missing issue-sync.ingest");
+    const description = definition.description;
+    expect(description).toMatch(/drift/i);
+    expect(description).toMatch(/informational|information only/i);
+    expect(description).toMatch(/local issue content/i);
+    expect(description).toMatch(/issue-sync pending/);
+    expect(description).toMatch(/payload hash/i);
+  });
+
   test("issue-sync.pending carries readable navigation in a refusal", async () => {
     const f = await fixture("navigation-pending", { bind: false });
     const result = await executeCommand("issue-sync.pending", {}, f.context);
