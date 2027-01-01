@@ -650,12 +650,13 @@ describe("checkCompassHealth", () => {
     const result = checkCompassHealth({ projectDir: project, harnessRoot: harness });
     const finding = result.findings.find((entry) => entry.code === "decisions.decision-overrides-pending");
     expect(finding?.message).toContain("mstar audit override-review");
-    const candidate = result.planboardCandidates.find((entry) => entry.suggestedCommand.includes("mstar audit override-review"));
-    expect(candidate?.suggestedCommand).toContain("--decision-id");
-    expect(candidate?.suggestedCommand).toContain("--receipt-id");
-    expect(candidate?.suggestedCommand).toContain("--target-revision");
-    expect(candidate?.suggestedCommand).toContain("--reviewer");
-    expect(candidate?.suggestedCommand).toContain("--reason");
+    const candidate = result.planboardCandidates.find((entry) => entry.reason.includes("mstar audit override-review"));
+    expect(candidate?.reason).toContain("active decision(s)");
+    for (const flag of ["--decision-id", "--receipt-id", "--target-revision", "--reviewer", "--reason"]) {
+      expect(finding?.message).toContain(flag);
+      expect(candidate?.reason).toContain(flag);
+    }
+    expect(candidate?.suggestedCommand.startsWith("mstar planboard add ")).toBe(true);
   });
 
   test("drops a settled override from findings, summary count, and planboard candidates", () => {
@@ -698,6 +699,6 @@ describe("checkCompassHealth", () => {
     const result = checkCompassHealth({ projectDir: project, harnessRoot: harness });
     expect(result.findings.some((entry) => entry.code === "decisions.decision-overrides-pending")).toBe(false);
     expect(result.decisionOverrideSummary.overrideCount).toBe(0);
-    expect(result.planboardCandidates.some((entry) => entry.suggestedCommand.includes("mstar audit override-review"))).toBe(false);
+    expect(result.planboardCandidates.some((entry) => entry.reason.includes("mstar audit override-review") || entry.suggestedCommand.includes("mstar audit override-review"))).toBe(false);
   });
 });

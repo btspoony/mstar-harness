@@ -134,12 +134,14 @@ describe("audit override-review settlement", () => {
     expect(pendingFinding).toBeDefined();
     expect(pendingFinding?.message).toContain("mstar audit override-review");
     expect(before.decisionOverrideSummary.overrideCount).toBe(1);
-    const pendingCandidate = before.planboardCandidates.find((entry) => entry.suggestedCommand.includes("mstar audit override-review"));
-    expect(pendingCandidate?.suggestedCommand).toContain("--decision-id");
-    expect(pendingCandidate?.suggestedCommand).toContain("--receipt-id");
-    expect(pendingCandidate?.suggestedCommand).toContain("--target-revision");
-    expect(pendingCandidate?.suggestedCommand).toContain("--reviewer");
-    expect(pendingCandidate?.suggestedCommand).toContain("--reason");
+    const pendingCandidate = before.planboardCandidates.find((entry) => entry.reason.includes("mstar audit override-review"));
+    expect(pendingCandidate?.reason).toContain("mstar audit override-review");
+    expect(pendingCandidate?.reason).toContain("active decision(s)");
+    for (const flag of ["--decision-id", "--receipt-id", "--target-revision", "--reviewer", "--reason"]) {
+      expect(pendingFinding?.message).toContain(flag);
+      expect(pendingCandidate?.reason).toContain(flag);
+    }
+    expect(pendingCandidate?.suggestedCommand.startsWith("mstar planboard add ")).toBe(true);
 
     const settledEnvelope = await executeCommand("audit.override-review", {
       decisionId: "dec-demo-1",
@@ -164,7 +166,7 @@ describe("audit override-review settlement", () => {
     const after = okData<HealthData>(await executeCommand("audit.health", { projectDir: fixture.root, harness: fixture.harness }, invocation));
     expect(after.findings.some((entry) => entry.code === "decisions.decision-overrides-pending")).toBe(false);
     expect(after.decisionOverrideSummary.overrideCount).toBe(0);
-    expect(after.planboardCandidates.some((entry) => entry.suggestedCommand.includes("mstar audit override-review"))).toBe(false);
+    expect(after.planboardCandidates.some((entry) => entry.reason.includes("mstar audit override-review") || entry.suggestedCommand.includes("mstar audit override-review"))).toBe(false);
 
     const drift = okData<DriftData>(await executeCommand("audit.drift", { harness: fixture.harness, includeDecisions: true }, invocation));
     expect(drift.decisionOverrides).toEqual([]);
