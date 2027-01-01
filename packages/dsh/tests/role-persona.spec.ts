@@ -415,6 +415,29 @@ describe('native start boundary — DISPATCH_MATRIX / caller-scoped anti-recursi
     expect(provider.starts).toHaveLength(0)
   })
 
+  const MGR_ASSIGNMENT = '---\nexecute_as: mgr\ndelegation: forbidden\ntask_category: logic\n---\n\n## Task\n\nCoordinate the work.'
+
+  it('(g1-a2) pm root cannot dispatch mgr through a canonical execute_as', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'pm' })
+    await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      ...textPrompt(MGR_ASSIGNMENT),
+      cwd: app.root,
+      parent: rootParent,
+    }))).rejects.toThrow(/dispatch\.target\.mgr-unauthorized/)
+    expect(provider.starts).toHaveLength(0)
+  })
+
+  it('(g1-a3) orchestrator root may dispatch mgr through a canonical execute_as', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'orche' })
+    await startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      ...textPrompt(MGR_ASSIGNMENT),
+      cwd: app.root,
+      parent: rootParent,
+    }))
+    expect(provider.starts).toHaveLength(1)
+    expect(provider.starts[0]!.request.agentPreset).toBeUndefined()
+  })
+
   it('(g1-b) drt root cannot spawn with a mapped tool-default agentPreset', async () => {
     const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'drt' })
     await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', {
@@ -464,6 +487,38 @@ describe('native start boundary — DISPATCH_MATRIX / caller-scoped anti-recursi
     } as unknown as SubagentActivationSpecView
     await expect(startActivationViaNativeChannel(app, spec))
       .rejects.toThrow(/dispatch\.anti-recursion\.empty-binding/)
+    expect(provider.starts).toHaveLength(0)
+  })
+
+  it('(g1-f2) drt root cannot bypass with an unmapped custom agentPreset on a plain prompt', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'drt', roleGate: 'off' })
+    await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      ...textPrompt('Do the work directly.'),
+      agentPreset: 'custom-preset',
+      cwd: app.root,
+      parent: rootParent,
+    }))).rejects.toThrow(/dispatch\.anti-recursion\.zero-delegation/)
+    expect(provider.starts).toHaveLength(0)
+  })
+
+  it('(g1-f3) child parent cannot bypass with an unmapped custom agentPreset on a plain prompt', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'pm', roleGate: 'off' })
+    await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      ...textPrompt('Do the work directly.'),
+      agentPreset: 'custom-preset',
+      cwd: app.root,
+      parent: childParent,
+    }))).rejects.toThrow(/dispatch\.anti-recursion\.empty-binding/)
+    expect(provider.starts).toHaveLength(0)
+  })
+
+  it('(g1-f4) unknown caller root is refused on a plain prompt', async () => {
+    const { app, provider } = await bootWithProvider('fake-spawn', {}, { dispatchBinding: 'ghost-seat', roleGate: 'off' })
+    await expect(startActivationViaNativeChannel(app, specFor('fake-spawn', {
+      ...textPrompt('Do the work directly.'),
+      cwd: app.root,
+      parent: rootParent,
+    }))).rejects.toThrow(/dispatch\.caller\.unknown/)
     expect(provider.starts).toHaveLength(0)
   })
 
