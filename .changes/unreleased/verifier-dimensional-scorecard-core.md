@@ -1,0 +1,13 @@
+---
+category: Added
+packages: root
+---
+
+- **Verification Scorecard V1** — `mstar verify record` accepts optional `--scorecard-file <abs-path>` and `--min-confidence <0..100>` flags. Scorecards are strictly validated (absolute regular file, no symlinks, no precomputed fields, no unknown enums, no duplicate claim ids, integer counts), cross-checked and derived from the recorded verdict, surface, and prototype signals, fused with current-CP design-metrics hard failures and advisories, and persisted additively on the attempt.
+- **Deterministic five-dimension scoring** — health is computed from `goal_attainment`, `requirement_fidelity`, `prototype_fidelity`, `behavior_coverage`, and `scope_discipline` with anti-dilution health (weighted mean bounded by the weakest scored dimension and sufficiency ceiling) and separate confidence that applies evidence-tier, coverage, packet-integrity, surface-parity factors plus sufficiency caps. The Override Invariant fails `on-track` records that carry a blocker mismatch, and `--min-confidence` fails closed with `verify.confidence-below-floor` (and an executable retry command) instead of persisting; invalid scorecards fail with `verify.scorecard-invalid`.
+- **Scorecard status and history safety** — `mstar verify status` summarizes the latest scored attempt (dimensions, limiting dimension, health, confidence, caps, calibration status) and reports health/confidence deltas against the previous scored attempt, returning `null` when no scored history exists. Historical manifests without a scorecard stay readable without loss or rewrite, and blind-packet contamination guards now flag scorecard leakage (`verify-scorecard-v1`, `scorecard.json`, `health_pct`, `Health: <n>/100`) as `verify.packet-contaminated`.
+
+<!-- CN -->
+- **校验记分卡 V1**——`mstar verify record` 新增可选 `--scorecard-file <abs-path>` 与 `--min-confidence <0..100>` 参数。记分卡会被严格校验（绝对路径常规文件、拒绝符号链接、拒绝自带计算字段、未知枚举、重复 claim id 与非整数计数），与所录判定、表面与原型信号交叉校验并派生，融合当前 CP 的 design-metrics 硬失败与建议计数，并以增量字段持久化到 attempt 上。
+- **确定性五维评分**——健康分由 `goal_attainment`、`requirement_fidelity`、`prototype_fidelity`、`behavior_coverage`、`scope_discipline` 五维计算，包含反稀释健康分（加权均值受最低已评分维度与充分性上限约束）及独立置信度（证据层级、覆盖率、盲包完整性、表面一致性四因子加充分性 caps）。Override Invariant 会拒绝带 blocker mismatch 的 `on-track` 记录；`--min-confidence` 在低置信、缺失记分卡或 blocker mismatch 时 fail-closed 拒绝 `verify.confidence-below-floor`（附带可执行重试命令）且不落盘；非法记分卡拒绝 `verify.scorecard-invalid`。
+- **记分卡状态与历史安全**——`mstar verify status` 汇总最新已评分 attempt（五维、短板维、健康分、置信度、caps、校准状态），并给出相对上一已评分 attempt 的健康分/置信度差值；无评分历史时返回 `null`。历史无记分卡的 manifest 保持无损可读且不回写；盲包防污染规则新增记分卡泄漏标记（`verify-scorecard-v1`、`scorecard.json`、`health_pct`、`Health: <n>/100`），命中即触发 `verify.packet-contaminated`。
