@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+## [7.3.0] - 2027-01-02
+
+### Added
+
+- 在运行时能力协议中新增 **Slot 6（`Native Team / Swarm Coordination`）**（覆盖 `skills/mstar-host/SKILL.md`、`skills/mstar-host/references/capability-protocol.md` 及 `scripts/package-qoder-plugin.ts` 的 Qoder 打包投影），在 `dsh`、`kimi`、`agy` 间统一 `activation`、`visibility`、`recursion_control` 与 `workspace_ownership` 不变量。
+- 扩展 `detectHost`（`packages/engine/src/kernel/host.ts`），在保持行序的前提下识别 `agy` 的 swarm 与 workflow 信号（`swarm`、`post_message`、`read_board`、`swarm_wait`、`run_workflow`）。
+- 在 `skills/mstar-host/references/hosts/agy.md` 中补齐三原语分工（`invoke_subagent`、`/swarm`、`run_workflow`）、`user-swarm-only` 显式开启、盲测 `verifier` 隔离、配额与非 SSOT 面板陷阱以及 `share`/`branch` worktree 规则；同步对齐 `dsh.md`、`kimi.md`、`skills/orche/references/channel.md`（区分跨会话 `mux` 载体与会话内 Slot 6 面板且不加 shim）及 `skills/mstar-branch-worktree/`（兄弟 worktree 为推荐默认、主检出为唯一控制根 SSOT、仅在 landing 后删除）。
+
+### Changed
+
+- **重构审批工作台界面（`packages/cli/web-view`）**：使用细线分隔符规整 44px 顶栏分组并收紧水平间距，确保 1440px 下阶段工具栏不再裁切；完善侧边栏搜索框（内嵌图标、清空按钮、占位符防截断）与待办收件箱层级；为原型画布启用点阵背景、设备框阴影与磨砂 HUD 标签；新增决策栏进度条，移除直接操作决策卡片上的冗余意图单选栏，优化语义化回执面板与快捷键提示，并改进 740px 阅读宽度及被动滚动监听的 TOC 高亮。
+- **补充派生表面与动效令牌**：在 `styles.css` 的浅色与深色主题中对称扩展基于 `--ms-*` 的派生令牌，并为独立面板与长列表启用 `contain: layout style` 及 `content-visibility: auto`，不重复定义基础令牌。
+- **消除多余的前端网络与渲染开销**：启动与刷新时并行请求 `/api/packets` 与 `/api/decisions`；对并发 `loadDocument` 请求去重并在单原型视图下空闲预取主契约文档；为各渲染区域使用按元素键控的 `WeakMap<HTMLElement, string>` HTML 缓存及图标缓存；通过 `autoGrowTextareas` 批量执行读写以减少同步回流；跳过隐藏面板与停靠槽位的缩放测量；使用 `requestAnimationFrame` 合并 resize、缓存 `DOMRect` 的幕布拖拽与兼容 IME 的搜索输入。
+- **消除平方级收件箱与回执查找**：在 `state.ts`、`decisions.ts` 与 `app.ts` 中按 `bundleId` 与 `decisionId` 预建索引并结合引用/长度/Set 键安全记忆化，同时补充了扩展性、缓存隔离、隐藏槽位跳过及请求去重回归测试。
+
+### Fixed
+
+- 移除 `packages/engine/test/worktree.test.ts` 宿主托管 linked worktree 测试命名中的本地决策回执 provenance 标记，保持全部断言不变。
+- 核对 `README.md` 无目标漂移后将 `docs/decisions/goals.md` 的 `sync_commit` 同步至 `main`，并更新 `docs/adr/implemented/architecture/2026-12-06-capability-first-host-adapter.md` 中过时的 `detectHost` 路径与宿主计数表述。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.3.0**。
+
 ## [7.2.0] - 2027-01-02
 
 ### Added

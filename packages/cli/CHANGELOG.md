@@ -6,6 +6,25 @@ The monorepo root [CHANGELOG.md](../../CHANGELOG.md) summarizes cross-surface re
 
 ## [Unreleased]
 
+## [7.3.0] - 2027-01-02
+
+### Added
+
+- Added **Slot 6 (`Native Team / Swarm Coordination`)** to the Runtime Capability Protocol (`skills/mstar-host/SKILL.md`, `skills/mstar-host/references/capability-protocol.md`, and the Qoder package projection in `scripts/package-qoder-plugin.ts`), standardizing `activation`, `visibility`, `recursion_control`, and `workspace_ownership` across `dsh`, `kimi`, and `agy`.
+- Extended `detectHost` (`packages/engine/src/kernel/host.ts`) to recognize `agy` swarm and workflow signals (`swarm`, `post_message`, `read_board`, `swarm_wait`, `run_workflow`) while preserving row ordering.
+- Documented `agy`'s three-primitive split (`invoke_subagent`, `/swarm`, `run_workflow`), `user-swarm-only` opt-in, blind `verifier` isolation, quota/pane non-SSOT traps, and `share`/`branch` worktree rules in `skills/mstar-host/references/hosts/agy.md`; aligned `dsh.md`, `kimi.md`, `skills/orche/references/channel.md` (separating cross-session `mux` carriers from in-session Slot 6 boards without shims), and `skills/mstar-branch-worktree/` (sibling worktrees as recommended default, primary checkout as sole control-root SSOT, deletion only after landing).
+
+### Changed
+
+- **Redesigned Approval Workbench UI (`packages/cli/web-view`)**: grouped the 44px topbar with hairline dividers and tightened horizontal spacing so stage tools stay unclipped at 1440px; refined the sidebar search bar (embedded icon, clear button, ellipsis-safe placeholder) and inbox hierarchy; added a dot-grid prototype stage with elevated device bezel and frosted HUD badges; added a decision dock progress bar, removed redundant intent radio controls on direct-action decision cards, refined semantic receipt styling and keyboard micro-hints, and tuned the 740px markdown reader with passive TOC scrollspy.
+- **Added derived surface & motion tokens**: extended `styles.css` symmetrically across light and dark themes using Morning Star `--ms-*` tokens, safe `contain: layout style`, and `content-visibility: auto` on list items without duplicating base tokens.
+- **Eliminated redundant frontend work**: parallelized `/api/packets` and `/api/decisions` during boot and refresh; deduplicated concurrent `loadDocument` requests with bounded idle prefetching for the primary contract doc; guarded unchanged DOM updates with per-element `WeakMap<HTMLElement, string>` HTML caches and icon caches; batched `autoGrowTextareas` read/write passes; skipped hidden-pane/parked-slot prototype scaling; coalesced resize, curtain drag (cached `DOMRect`), and IME-safe search updates via `requestAnimationFrame`.
+- **Removed quadratic inbox and receipt lookups**: indexed decisions by `bundleId` and active receipts by `decisionId` in `state.ts`, `decisions.ts`, and `app.ts` with reference/length/Set-key memoization (verified by scaling, cache-isolation, hidden-slot, and deduplication regression tests).
+
+- Version alignment with harness **7.3.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.3.0**.
+
 ## [7.2.0] - 2027-01-02
 
 - Version alignment with harness **7.2.0**.
