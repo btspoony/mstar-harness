@@ -46,7 +46,7 @@ Install through each host's native plugin manager, or run `@mstar-harness/cli in
 | **ZCode** | ✅ | ✅ | ✅ CLI hooks | 🔧 External | — |
 | **Cursor** | ✅ | ✅ Resumable | — | 🔧 External | — |
 | **Codex** | ✅ | 🔧 CLI init | — | 🔧 External | — |
-| **Antigravity (`agy`)** | ✅ | 🔧 CLI init | — | 🔧 External | — |
+| **Antigravity (`agy`)** | ✅ | 🔧 CLI init + /swarm | — | 🔧 External | — |
 | **Kimi Code** | ✅ | 🔧 Built-in + Swarm | — | 🔧 External | — |
 | **StepCode** | 🔧 Manual | 🔧 Roles / generic | — | 🔧 External | — |
 | **Devin** | 🔧 Manual | ✅ CLI / Cloud | ✅ VM isolation (no manifest hooks) | 🔧 External | — |

@@ -217,6 +217,8 @@ describe("Qoder release package", () => {
     const filteredProtocol = project("skills/mstar-host/references/capability-protocol.md");
     for (const text of [
       "## Command text fallback",
+      "## Six Runtime Capability Protocol slots",
+      "6. **Native Team / Swarm Coordination:**",
       "references/hosts/qoder.md",
       "Prefer the live host-native invoke tool (`Agent`) for leaf seats, overriding external mux/terminal hints",
       "standalone long-lived/cross-session run is required",
@@ -224,7 +226,17 @@ describe("Qoder release package", () => {
     ]) {
       expect(filteredProtocol).toContain(text);
     }
+    expect(filteredProtocol).toMatch(/no native team\/swarm board/i);
+    expect(filteredProtocol).toMatch(/primary checkout[^\n]*(?:sole )?control[- ]root SSOT/i);
+    for (const re of [FOREIGN_HOST_REFERENCE_RE, FOREIGN_HOST_NAME_RE, FOREIGN_HOST_SENSITIVE_RE]) {
+      expect(filteredProtocol).not.toMatch(re);
+    }
     for (const text of ["<host>", "`dsh`", "SwitchMode"]) expect(filteredProtocol).not.toContain(text);
+    const filteredChannel = project("skills/orche/references/channel.md");
+    expect(filteredChannel).toContain("In-session Team/Swarm");
+    for (const re of [FOREIGN_HOST_REFERENCE_RE, FOREIGN_HOST_NAME_RE, FOREIGN_HOST_SENSITIVE_RE]) {
+      expect(filteredChannel).not.toMatch(re);
+    }
     const filteredMatrix = project("skills/mstar-host/references/enforcement-matrix.md");
     for (const text of ["`qoder`", "mstar-verify-stop.mjs"]) expect(filteredMatrix).toContain(text);
     expect(filteredMatrix).not.toContain("`zcode`");

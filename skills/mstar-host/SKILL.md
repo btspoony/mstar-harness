@@ -21,7 +21,7 @@ Detect from explicit session identity, live tool schemas, and commands — never
 | `qoder` identity | `qoder` | `references/hosts/qoder.md` |
 | `claude` identity | `claude` | `references/hosts/claude.md` |
 | `run_subagent`, `read_subagent`, `message_user`, or `devin_*` | `devin` | `references/hosts/devin.md` |
-| `invoke_subagent`, `define_subagent`, `manage_subagents`, `ask_question`, or `update_steps` | `agy` | `references/hosts/agy.md` |
+| `invoke_subagent`, `define_subagent`, `manage_subagents`, `ask_question`, `update_steps`, `swarm`, `post_message`, `read_board`, `swarm_wait`, or `run_workflow` | `agy` | `references/hosts/agy.md` |
 | `subagent_type` on `Task` (`CreatePlan` / `SwitchMode`) | `cursor` | `references/hosts/cursor.md` |
 | `question`, or `task` with singular `subagent` (V2: `subagent`) | `opencode` | `references/hosts/opencode.md` |
 | `task` with `agent` / `tasks[]` (signal `task_agent_batch`), `ask`, or `hub` | `omp` | `references/hosts/omp.md` |
@@ -42,6 +42,7 @@ Inspect live schemas before acting; full rules → **`references/capability-prot
 3. **Plan & `/goal` Projections:** Never invoke host Todo tools. Execution state is `{RUNS_DIR}/<run-id>/ledger.json` via `mstar run`; short-term pointers use `mstar planboard`; authored plans live in `{PLAN_DIR}`. Bind `/goal` (except `dsh`) to full lifecycle. Plan mode → `references/plan-mode-bridge.md`.
 4. **Host Hooks:** Four frozen anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `rescheduling-trigger`); call only when exposed, else no-op. Keep capability wording outside `mstar-host`.
 5. **Skill Root, Runtime & Install:** Resolve via skill name or `mstar host skill-root --host <id> --skill <name>`; Node entrypoints require `engines.node` + `node:sqlite`; 0-MCP default, MCP opt-in `--with-mcp [--mcp-profile runtime|full]` (`npx @mstar-harness/cli mcp`); health via `mstar-harness doctor --target <host>`.
+6. **Native Team / Swarm Coordination:** Govern in-session boards via `activation` (explicit opt-in; no silent auto-start of quota-heavy swarms), `visibility` (keep sensitive metadata and blind `verifier` off public boards), `recursion_control` (no writable-leaf helpers), and `workspace_ownership` (primary checkout as sole control-root SSOT across host-managed worktrees).
 
 ## Decision Rules
 

@@ -47,7 +47,7 @@ Morning Star 是一款面向已支持 AI 编程工具的确定性多代理交付
 | **ZCode** | ✅ | ✅ | ✅ CLI Hooks | 🔧 外部渠道 | — |
 | **Cursor** | ✅ | ✅ 可续接 | — | 🔧 外部渠道 | — |
 | **Codex** | ✅ | 🔧 CLI 初始化 | — | 🔧 外部渠道 | — |
-| **Antigravity（agy）** | ✅ | 🔧 CLI 初始化 | — | 🔧 外部渠道 | — |
+| **Antigravity（agy）** | ✅ | 🔧 CLI 初始化 + /swarm | — | 🔧 外部渠道 | — |
 | **Kimi Code** | ✅ | 🔧 内置 + Swarm | — | 🔧 外部渠道 | — |
 | **StepCode** | 🔧 手动配置 | 🔧 角色 / 通用 | — | 🔧 外部渠道 | — |
 | **Devin** | 🔧 手动配置 | ✅ CLI / 云端 | ✅ VM 隔离（无 manifest hooks） | 🔧 外部渠道 | — |

@@ -560,3 +560,78 @@ describe("two-lane language contract and process_lang handoff", () => {
     }
   });
 });
+
+describe("native team/swarm host capability and agy guardrails", () => {
+  test("capability-protocol defines six slots with Slot 6 native team/swarm contract and SSOT guardrails", () => {
+    const protocol = readDoc("skills/mstar-host/references/capability-protocol.md");
+    expect(protocol).toContain("## Six Runtime Capability Protocol slots");
+    expect(protocol).toContain("Native Team / Swarm Coordination");
+    for (const field of ["activation", "visibility", "recursion_control", "workspace_ownership"]) {
+      expect(protocol).toContain(field);
+    }
+    expect(protocol).toMatch(/no silent auto-start[^\n]*quota|never silently[^\n]*swarm/i);
+    expect(protocol).toMatch(/blind `verifier`[^\n]*off public boards|blind `verifier`[^\n]*isolated/i);
+    expect(protocol).toMatch(/primary checkout[^\n]*(?:sole )?control[- ]root SSOT/i);
+  });
+
+  test("mstar-host detection row for agy covers swarm/workflow signals and exposes slot 6", () => {
+    const hostSkill = readDoc("skills/mstar-host/SKILL.md");
+    const agyRow = hostSkill
+      .split("\n")
+      .find((line) => line.startsWith("|") && line.includes("`agy`"));
+    expect(agyRow).toBeDefined();
+    for (const signal of ["swarm", "post_message", "read_board", "swarm_wait", "run_workflow"]) {
+      expect(agyRow).toContain(signal);
+    }
+    expect(hostSkill).toContain("6. **Native Team / Swarm Coordination:**");
+  });
+
+  test("agy host quirks distinguish dispatch primitives, enforce user-swarm-only, and cover worktree and quota traps", () => {
+    const agy = readDoc("skills/mstar-host/references/hosts/agy.md");
+    expect(agy).toContain("invoke_subagent");
+    expect(agy).toContain("/swarm");
+    expect(agy).toContain("run_workflow");
+    expect(agy).toContain("user-swarm-only");
+    expect(agy).toMatch(/never silently[^\n]*`?swarm`?/i);
+    expect(agy).toMatch(/read-only helper[^\n]*writable leaf|read-only helpers[^\n]*forbid[^\n]*writable leaves/i);
+    expect(agy).toMatch(/blind `verifier`[^\n]*isolated[^\n]*invoke_subagent|blind `verifier`[^\n]*invoke_subagent/i);
+    expect(agy).toMatch(/`share`\/`branch`[^\n]*writable/i);
+    expect(agy).toMatch(/land\/merge before `?kill`?|land or merge before `?kill`?/i);
+    expect(agy).toMatch(/waiting[^\n]*quota/i);
+    expect(agy).toContain("swarm_pane");
+    expect(agy).toContain("swarm_monitor");
+    expect(agy).toMatch(/non-SSOT/i);
+    expect(agy).toMatch(/`share`[^\n]*named branch[^\n]*(?:not detached HEAD|never detached HEAD)/i);
+  });
+
+  test("dsh and kimi host quirks reference Slot 6", () => {
+    for (const rel of ["skills/mstar-host/references/hosts/dsh.md", "skills/mstar-host/references/hosts/kimi.md"]) {
+      const doc = readDoc(rel);
+      expect(doc, rel).toMatch(/Native Team \/ Swarm|slot 6/i);
+    }
+  });
+
+  test("orche channel distinguishes mux carriers from slot 6 and maps dsh Agent Teams", () => {
+    const channel = readDoc("skills/orche/references/channel.md");
+    expect(channel).toContain("In-session Team/Swarm");
+    expect(channel).toMatch(/mux[^\n]*slot 6|slot 6[^\n]*mux/i);
+    expect(channel).toMatch(/no shim|without shim|never shim/i);
+    const hostMapping = markdownSection(channel, "## Host mapping");
+    expect(hostMapping).toMatch(/dsh[^\n]*Agent Teams/i);
+  });
+
+  test("branch-worktree docs treat sibling worktrees as default, main as control-root SSOT, and clean up only after landing", () => {
+    const docs = [
+      "skills/mstar-branch-worktree/SKILL.md",
+      "skills/mstar-branch-worktree/references/worktree-isolation-layers.md",
+      "skills/mstar-branch-worktree/references/worktree-cleanup.md",
+    ];
+    for (const rel of docs) {
+      const doc = readDoc(rel);
+      expect(doc, rel).toMatch(/recommended default|default(?: location)?/i);
+      expect(doc, rel).toMatch(/host-managed/i);
+      expect(doc, rel).toMatch(/(?:main|primary checkout)[^\n]*(?:sole )?control[- ]root SSOT/i);
+      expect(doc, rel).toMatch(/delete[sd]? only after landing|only after (?:it )?land|after landing/i);
+    }
+  });
+});
