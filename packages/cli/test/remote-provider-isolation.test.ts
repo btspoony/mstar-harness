@@ -316,10 +316,12 @@ describe("provider isolation: the shipped remote path", () => {
       expect(Object.keys(manifest.dependencies ?? {}).filter(forbiddenImport)).toEqual([]);
     }
     const cliManifest = JSON.parse(readFileSync(join(REPO_ROOT, "packages/cli/package.json"), "utf8")) as { dependencies?: Record<string, string> };
-    expect(Object.keys(cliManifest.dependencies ?? {})).toContain("@modelcontextprotocol/server");
-    const stdio = readFileSync(join(REPO_ROOT, "packages/cli/src/mcp/stdio.ts"), "utf8");
-    expect(stdio).toContain('from "@modelcontextprotocol/server/stdio"');
-    expect(stdio).not.toContain("@modelcontextprotocol/client");
+    const cliDependencies = Object.keys(cliManifest.dependencies ?? {});
+    expect(cliDependencies.some((name) => /^@modelcontextprotocol\/server(?:\/|$)/.test(name))).toBe(true);
+    expect(cliDependencies.some((name) => /^@modelcontextprotocol\/client(?:\/|$)/.test(name))).toBe(false);
+    const stdioImports = importSpecifiers(readFileSync(join(REPO_ROOT, "packages/cli/src/mcp/stdio.ts"), "utf8"));
+    expect(stdioImports.some((specifier) => /^@modelcontextprotocol\/server(?:\/|$)/.test(specifier))).toBe(true);
+    expect(stdioImports.filter(forbiddenImport)).toEqual([]);
     for (const githubFile of [
       "packages/engine/src/kernel/collaboration-github-provider.ts",
       "packages/engine/src/kernel/move-handoff-document.ts",
