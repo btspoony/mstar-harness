@@ -621,6 +621,18 @@ describe("renderEvidenceScorecardHtml state A (clean on-track)", () => {
     expect(cardA).toContain("C-002");
     expect(cardA).toContain("C-003");
     expect(cardA).toContain("evidence/dimension-map.json#weights");
+    expect(cardA).toMatch(/<table class="scorecard-table">\s*<colgroup>/);
+    const claimColumns = [...cardA.matchAll(/<col class="([^"]+)">/g)].map((match) => match[1]);
+    expect(claimColumns).toEqual([
+      "claim-id",
+      "claim-goal",
+      "claim-dimension",
+      "claim-result",
+      "claim-result",
+      "claim-severity",
+      "claim-tier",
+      "claim-pointer",
+    ]);
 
     expect(cardA).toContain("score_version");
     expect(cardA).toContain(VERIFICATION_SCORECARD_VERSION);
@@ -750,6 +762,27 @@ describe("renderEvidenceScorecardHtml state D (legacy absence)", () => {
     expect(cardD).not.toContain("width:");
     expect(cardD).not.toContain("%");
     expect(cardD).not.toMatch(/>\s*0\s*</);
+    expect(cardD).not.toContain("scorecard-disclosure");
+    expect(cardD).not.toContain("<summary");
+  });
+
+  test("scores each evidence tier with its declared tone in the claim rows", () => {
+    expect(hasStatus(cardA, "observed-runtime", "success")).toBe(true);
+    expect(hasStatus(cardA, "durable-readback", "purple")).toBe(true);
+    const visualPairedCard = renderEvidenceScorecardHtml(
+      {
+        ...evidenceA,
+        scorecard: {
+          ...evidenceA.scorecard!,
+          input: {
+            ...evidenceA.scorecard!.input,
+            claims: [{ ...evidenceA.scorecard!.input.claims[0]!, evidence_tier: "visual-paired" }],
+          },
+        },
+      },
+      "en",
+    );
+    expect(hasStatus(visualPairedCard, "visual-paired", "success")).toBe(true);
   });
 
   test("renders no delta marker when a scored attempt has no prior scored attempt", () => {
@@ -803,6 +836,8 @@ describe("scorecard localization and offline output", () => {
 
   test("renders localized chrome in zh and en while enum identifiers stay English", () => {
     const zhCard = renderEvidenceScorecardHtml(evidenceA, "zh");
+    expect(cardA).toContain("Verification evidence");
+    expect(zhCard).toContain("验收证据");
     expect(cardA).not.toMatch(/[\u4e00-\u9fff]/);
     expect(zhCard).toMatch(/[\u4e00-\u9fff]/);
     expect(zhCard).not.toBe(cardA);

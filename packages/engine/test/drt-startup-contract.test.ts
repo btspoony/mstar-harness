@@ -381,6 +381,101 @@ describe("direct preset boundary & exact closures per role", () => {
     expect(injected.violations.map((v) => v.code)).toContain("roles.closure.target.undeclared");
   });
 
+  describe("mstar-coding-behavior seat boundary", () => {
+    const allRoles = ROLE_MAPPING.map((row) => row.agentId);
+    const rolePresetTable = (() => {
+      const lines = readFileSync(join(ROLES_DIR, "SKILL.md"), "utf8").split("\n");
+      const heading = "### Role \u2192 skill presets (PM-activated)";
+      const start = lines.findIndex((line) => line.trim() === heading);
+      if (start < 0) throw new Error(`missing "${heading}" section in mstar-roles/SKILL.md`);
+      const rows: string[] = [];
+      let started = false;
+      for (let index = start + 1; index < lines.length; index += 1) {
+        const line = lines[index]!.trim();
+        if (line.startsWith("#")) break;
+        if (line.startsWith("|")) {
+          started = true;
+          rows.push(line);
+        } else if (started) {
+          break;
+        }
+      }
+      return rows;
+    })();
+    const allowedRoles = new Set<string>();
+    for (const row of rolePresetTable) {
+      const cells = row.split("|").map((cell) => cell.trim());
+      if (cells.length < 4) continue;
+      const roleCell = cells[1]!;
+      const presetCell = cells[2]!;
+      const roleTokens = [...roleCell.matchAll(/`([^`]+)`/g)].map((match) => match[1]!);
+      if (roleTokens.length === 0) continue;
+      const presetTokens = [...presetCell.replace(/\([^)]*\)/g, "").matchAll(/`([^`]+)`/g)].map((match) => match[1]!);
+      if (!presetTokens.includes("mstar-coding-behavior")) continue;
+      for (const token of roleTokens) {
+        if (token.endsWith("*")) {
+          const prefix = token.slice(0, -1);
+          const matches = allRoles.filter((role) => role.startsWith(prefix));
+          expect(matches.length).toBeGreaterThan(0);
+          for (const role of matches) allowedRoles.add(role);
+        } else {
+          expect(allRoles).toContain(token);
+          allowedRoles.add(token);
+        }
+      }
+    }
+    const roleParity = (rows: readonly { role_id: string; target: string }[]) => {
+      const declared = new Set(rows.filter((row) => row.target === "mstar-coding-behavior").map((row) => row.role_id));
+      return {
+        missing: [...allowedRoles].filter((role) => !declared.has(role)).sort(),
+        extra: [...declared].filter((role) => !allowedRoles.has(role)).sort(),
+      };
+    };
+    const nonImplementers = allRoles.filter((role) => !allowedRoles.has(role));
+    const allTriggers = Object.keys(CAPABILITY_TRIGGER_FACTS);
+
+    test("Role preset table and capability declarations agree on mstar-coding-behavior roles", () => {
+      expect(allowedRoles.size).toBeGreaterThan(0);
+      expect(allowedRoles.size).toBeLessThan(allRoles.length);
+      expect(nonImplementers.length).toBeGreaterThan(0);
+      expect(roleParity(ROLE_CAPABILITY_DECLARATIONS)).toEqual({ missing: [], extra: [] });
+    });
+
+    test("non-implementer roles never receive mstar-coding-behavior under default or none presets", () => {
+      for (const role of nonImplementers) {
+        expect(resolveAssignmentPreset(role, undefined)).toEqual({ ok: true, preset: "direct" });
+        expect(resolveAssignmentPreset(role, "none")).toEqual({ ok: true, preset: "none" });
+        for (const triggers of [[], allTriggers]) {
+          for (const presetDecision of ["direct", "none"] as const) {
+            const rows = closure(role, triggers, presetDecision);
+            expect(targets(rows)).not.toContain("mstar-coding-behavior");
+            checked(role, rows);
+          }
+        }
+      }
+    });
+
+    test("roles allowed mstar-coding-behavior exclude it when preset is none", () => {
+      for (const role of [...allowedRoles].sort()) {
+        expect(resolveAssignmentPreset(role, "none")).toEqual({ ok: true, preset: "none" });
+        for (const triggers of [[], allTriggers]) {
+          const rows = closure(role, triggers, "none");
+          expect(targets(rows)).not.toContain("mstar-coding-behavior");
+          checked(role, rows);
+        }
+      }
+    });
+
+    test("a non-implementer granted by declarations fails the set parity check", () => {
+      const intruder = nonImplementers[0]!;
+      const seed = ROLE_CAPABILITY_DECLARATIONS.find((row) => row.target === "mstar-coding-behavior");
+      expect(seed).toBeDefined();
+      if (seed === undefined) return;
+      const synthetic = [...ROLE_CAPABILITY_DECLARATIONS, { ...seed, role_id: intruder }];
+      expect(roleParity(synthetic)).toEqual({ missing: [], extra: [intruder] });
+    });
+  });
+
   test("canonical declarations keep delegation forbidden and validated closure exits cleanly", () => {
     expect(ROLE_CAPABILITY_DECLARATIONS.every((row) => row.delegation === "forbidden")).toBe(true);
     expect(validateCapabilityDeclarations([{ role_id: "code-reviewer", load_class: "task-selected", target: "mstar-audit", trigger: "review-audit", authority: "writable" } as never]).violations.map((v) => v.code))
