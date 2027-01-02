@@ -256,7 +256,7 @@ jobs:
 
 ## 版本迁移
 
-升级指南见 [`docs/migration-7.0.md`](docs/migration-7.0.md)（6.x → 7.0 clean-cut 变更与升级路径）、[`docs/migration-6.0.md`](docs/migration-6.0.md)（5.0 → 6.0 变更与升级路径）、[从 5.0 升级](INSTALL.md#upgrading-from-the-5-series)（命令对照与升级检查）与 [`docs/migration-5.0.md`](docs/migration-5.0.md)（5.0 之前版本的审查迁移）。
+升级指南见 [`docs/migration-7.0.md`](docs/migration-7.0.md)（6 系列 → 7.0 clean-cut 变更与升级路径）、[`docs/migration-6.0.md`](docs/migration-6.0.md)（5.0 → 6.0 变更与升级路径）、[从 5.0 升级](INSTALL.md#upgrading-from-the-5-series)（命令对照与升级检查）与 [`docs/migration-5.0.md`](docs/migration-5.0.md)（5.0 之前版本的审查迁移）。
 7.0 升级检查清单见 [从 6 系列升级](INSTALL.md#upgrading-from-the-6-series)。
 
 ## 许可

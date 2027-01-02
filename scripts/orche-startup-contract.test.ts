@@ -572,6 +572,14 @@ describe("native team/swarm host capability and agy guardrails", () => {
     expect(protocol).toMatch(/no silent auto-start[^\n]*quota|never silently[^\n]*swarm/i);
     expect(protocol).toMatch(/blind `verifier`[^\n]*off public boards|blind `verifier`[^\n]*isolated/i);
     expect(protocol).toMatch(/primary checkout[^\n]*(?:sole )?control[- ]root SSOT/i);
+    const recursionLine = protocol.split("\n").find((line) => line.includes("`recursion_control`:")) ?? "";
+    expect(recursionLine).toContain("`mstar-dispatch-gates`");
+    expect(recursionLine).toContain("`DISPATCH_MATRIX`");
+    expect(recursionLine).toContain("`antiRecursionPrecheck`");
+    expect(recursionLine).toMatch(/Morning Star leaf seats[^\n]*zero delegation on every host/i);
+    expect(recursionLine).toMatch(/only authorized non-leaf\/`mgr` read-only swarm workers[^\n]*read-only helpers/i);
+    expect(recursionLine).toMatch(/clean up orphans/i);
+    expect(recursionLine).toMatch(/leaf seats and writable workers MUST NOT spawn helpers/i);
   });
 
   test("mstar-host detection row for agy covers swarm/workflow signals and exposes slot 6", () => {
@@ -593,7 +601,12 @@ describe("native team/swarm host capability and agy guardrails", () => {
     expect(agy).toContain("run_workflow");
     expect(agy).toContain("user-swarm-only");
     expect(agy).toMatch(/never silently[^\n]*`?swarm`?/i);
-    expect(agy).toMatch(/read-only helper[^\n]*writable leaf|read-only helpers[^\n]*forbid[^\n]*writable leaves/i);
+    const recursionLine = agy.split("\n").find((line) => line.includes("`recursion_control`:")) ?? "";
+    expect(recursionLine).toContain("`mstar-dispatch-gates`");
+    expect(recursionLine).toMatch(/Morning Star leaf seats[^\n]*writable leaves MUST NOT call `swarm\{action:"add"\}`/i);
+    expect(recursionLine).toMatch(/read-only helpers[^\n]*only for authorized non-leaf\/`mgr` read-only swarm workers/i);
+    expect(recursionLine).toMatch(/never writable leaves/i);
+    expect(recursionLine).toMatch(/clean up orphans/i);
     expect(agy).toMatch(/blind `verifier`[^\n]*isolated[^\n]*invoke_subagent|blind `verifier`[^\n]*invoke_subagent/i);
     expect(agy).toMatch(/`share`\/`branch`[^\n]*writable/i);
     expect(agy).toMatch(/land\/merge before `?kill`?|land or merge before `?kill`?/i);
