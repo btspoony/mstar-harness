@@ -16,6 +16,14 @@ import { evidenceCompareTitle, hasPairedEvidence } from "./stage-evidence";
 import { $, esc, fileBasename, iconSvg } from "./dom";
 import type { AppState, PacketDecisionStats, PacketItem, RootFilter } from "./types";
 
+const sidebarHtmlCache = new WeakMap<HTMLElement, string>();
+
+function setSidebarHtml(el: HTMLElement, html: string): void {
+  if (sidebarHtmlCache.get(el) === html) return;
+  el.innerHTML = html;
+  sidebarHtmlCache.set(el, html);
+}
+
 function statusMeta(
   stats: PacketDecisionStats,
   locale: AppState["locale"],
@@ -74,12 +82,13 @@ export function renderSidebar(state: AppState, activePacket: PacketItem | undefi
     $("sb-packet-name").textContent = activePacket.title;
     const statusEl = $("sb-packet-status");
     statusEl.className = `status ${meta.tone}`;
-    statusEl.innerHTML = `<span class="sdot ${meta.tone}"></span>${esc(meta.label)}`;
+    setSidebarHtml(statusEl, `<span class="sdot ${meta.tone}"></span>${esc(meta.label)}`);
     $("sb-packet-sub").textContent = `${activePacket.root}/${activePacket.relPath}`;
   } else {
     $("sb-packet-name").textContent = dict.targetNotFoundTitle;
     const statusEl = $("sb-packet-status");
     statusEl.className = "status tone-neutral";
+    sidebarHtmlCache.delete(statusEl);
     statusEl.textContent = "";
     $("sb-packet-sub").textContent = "";
   }
@@ -89,6 +98,25 @@ export function renderSidebar(state: AppState, activePacket: PacketItem | undefi
     searchInput.placeholder = dict.searchPlaceholder;
     if (document.activeElement !== searchInput && searchInput.value !== state.search) {
       searchInput.value = state.search;
+    }
+
+    const searchIcon =
+      typeof document.querySelector === "function"
+        ? document.querySelector<HTMLElement>(".search-wrap .search-icon")
+        : null;
+    if (searchIcon && searchIcon.dataset && searchIcon.dataset.iconName !== "search") {
+      searchIcon.innerHTML = iconSvg("search");
+      searchIcon.dataset.iconName = "search";
+    }
+    const clearBtn = document.getElementById("search-clear-btn");
+    if (clearBtn) {
+      clearBtn.hidden = state.search.length === 0;
+      clearBtn.setAttribute("data-clear-search", "1");
+      clearBtn.setAttribute("aria-label", dict.clearSearchAria ?? "Clear search");
+      if (clearBtn.dataset && clearBtn.dataset.iconName !== "x") {
+        clearBtn.innerHTML = iconSvg("x");
+        clearBtn.dataset.iconName = "x";
+      }
     }
 
     const inboxItems = buildPendingInboxItems(
@@ -113,12 +141,15 @@ export function renderSidebar(state: AppState, activePacket: PacketItem | undefi
     ];
     const rootTabs = $("root-tabs");
     rootTabs.setAttribute("aria-label", dict.rootTabsAria);
-    rootTabs.innerHTML = roots
-      .map(
-        ([value, label]) =>
-          `<button type="button" data-root="${value}" aria-pressed="${state.root === value}">${esc(label)}</button>`,
-      )
-      .join("");
+    setSidebarHtml(
+      rootTabs,
+      roots
+        .map(
+          ([value, label]) =>
+            `<button type="button" data-root="${value}" aria-pressed="${state.root === value}">${esc(label)}</button>`,
+        )
+        .join(""),
+    );
 
     const withCounts = inboxItems.map((item) => ({
       ...item.packet,
@@ -130,7 +161,10 @@ export function renderSidebar(state: AppState, activePacket: PacketItem | undefi
 
     const inboxList = $("inbox-list");
     if (visible.length === 0) {
-      inboxList.innerHTML = `<div class="empty-state">${esc(state.pendingOnly ? dict.inboxEmpty : dict.noPackets)}</div>`;
+      setSidebarHtml(
+        inboxList,
+        `<div class="empty-state">${esc(state.pendingOnly ? dict.inboxEmpty : dict.noPackets)}</div>`,
+      );
     } else {
       const cardsHtml = visible
         .map(({ packet, stats }) => {
@@ -152,13 +186,16 @@ export function renderSidebar(state: AppState, activePacket: PacketItem | undefi
         visible.length < filteredItems.length
           ? `<button type="button" class="btn btn-sm sidebar-more-btn" data-load-more-packets="1">${esc(dict.loadMore)} (${visible.length}/${filteredItems.length})</button>`
           : "";
-      inboxList.innerHTML = `<div class="sb-sec-head"><span>${esc(dict.inboxTitle)}</span><span class="num">${filteredItems.length}</span></div>${cardsHtml}${moreBtn}`;
+      setSidebarHtml(
+        inboxList,
+        `<div class="sb-sec-head"><span>${esc(dict.inboxTitle)}</span><span class="num">${filteredItems.length}</span></div>${cardsHtml}${moreBtn}`,
+      );
     }
   }
 
   const treeContainer = $("file-tree-container");
   if (!activePacket) {
-    treeContainer.innerHTML = "";
+    setSidebarHtml(treeContainer, "");
   } else {
     const groups = groupPacketFilesSemantic(activePacket.relPath, activePacket.files);
     const labels = packetFileLabels(activePacket.relPath, activePacket.files);
@@ -214,7 +251,7 @@ export function renderSidebar(state: AppState, activePacket: PacketItem | undefi
         </details>`,
       );
     }
-    treeContainer.innerHTML = sections.join("");
+    setSidebarHtml(treeContainer, sections.join(""));
   }
 
   const historyReceiptsCount = activePacket

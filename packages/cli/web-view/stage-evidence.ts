@@ -7,6 +7,14 @@ import { evidenceVerdictClass, isBundlePrototypeFile, sortPrototypesByRank } fro
 import { $, esc, fileBasename } from "./dom";
 import type { AppState, EvidenceCapture, PacketItem } from "./types";
 
+const evidenceHtmlCache = new WeakMap<HTMLElement, string>();
+
+function setEvidenceHtml(el: HTMLElement, html: string): void {
+  if (evidenceHtmlCache.get(el) === html) return;
+  el.innerHTML = html;
+  evidenceHtmlCache.set(el, html);
+}
+
 function bundleRelative(packet: PacketItem, relPath: string): string {
   const prefix = `${packet.relPath}/`;
   return relPath.startsWith(prefix) ? relPath.slice(prefix.length) : relPath;
@@ -66,7 +74,7 @@ function greenfieldHeadline(evidence: ViewEvidenceSummary | undefined, locale: L
 
 export function renderEvidenceBarHtml(evidence: ViewEvidenceSummary, locale: Locale): string {
   const dict = dictionaries[locale];
-  return `<div class="ev-card"><div class="ev-card-head" style="justify-content:flex-start;">
+  return `<div class="ev-card"><div class="ev-card-head ev-card-head-start">
     ${evidence.verdict ? `<span class="pill ${evidenceVerdictClass(evidence.verdict)} pill-mono">${esc(formatEvidenceEnum("verdict", evidence.verdict, locale))}</span>` : ""}
     ${evidence.baseSha ? `<span class="mono">${esc(dict.basePrefix)} ${esc(evidence.baseSha)}</span>` : ""}
     ${evidence.baseStatus ? `<span class="pill ${baseStatusPillClass(evidence.baseStatus)} pill-mono" data-base-status="${esc(evidence.baseStatus)}">${esc(formatEvidenceEnum("baseStatus", evidence.baseStatus, locale))}</span>` : ""}
@@ -494,13 +502,15 @@ function renderShot(
   locale: Locale,
   extraClass = "",
   missingHtml?: string,
+  eager = false,
 ): string {
   const dict = dictionaries[locale];
   const src = capture ? fileContentUrl(packet, capture.relPath) : null;
   const fallback = missingHtml ?? `<div class="evid-missing">${esc(dict.missingObservation)}</div>`;
+  const loadAttrs = eager ? "" : ' loading="lazy" decoding="async"';
   return `<figure class="evid-shot ${extraClass}">${
     src
-      ? `<img src="${esc(src)}" alt="${esc(label)}" data-zoom-image="${esc(src)}" />`
+      ? `<img src="${esc(src)}" alt="${esc(label)}" data-zoom-image="${esc(src)}"${loadAttrs} />`
       : fallback
   }<figcaption class="mono">${esc(label)}</figcaption></figure>`;
 }
@@ -742,8 +752,8 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
     const rightTag = rightDisplayLabel === "Base" ? "BASE" : rightDisplayLabel;
     body = `<div class="curtain-wrap">
       <div class="curtain-shell" data-curtain-shell="1" style="--curtain:${pct}%">
-        ${renderShot(packet, rightCapture, rightCaption, state.locale, "curtain-layer")}
-        ${renderShot(packet, leftCapture, leftCaption, state.locale, "curtain-layer curtain-overlay", leftMissingHtml)}
+        ${renderShot(packet, rightCapture, rightCaption, state.locale, "curtain-layer", undefined, true)}
+        ${renderShot(packet, leftCapture, leftCaption, state.locale, "curtain-layer curtain-overlay", leftMissingHtml, true)}
         <span class="curtain-tag curtain-tag-left mono">${esc(leftTag)}</span>
         <span class="curtain-tag curtain-tag-right mono">${esc(rightTag)}</span>
         <div class="curtain-divider"></div>
@@ -766,7 +776,7 @@ export function renderEvidenceCompareHtml(packet: PacketItem, state: AppState): 
 export function renderSingleImageHtml(packet: PacketItem, file: ClientViewFile): string {
   const src = fileContentUrl(packet, file.relPath);
   return `<div class="single-image-card"><div class="mono single-image-meta">${esc(file.relPath)}</div>
-    <img src="${esc(src)}" alt="${esc(fileBasename(file.relPath))}" data-zoom-image="${esc(src)}" /></div>`;
+    <img src="${esc(src)}" alt="${esc(fileBasename(file.relPath))}" data-zoom-image="${esc(src)}" loading="lazy" decoding="async" /></div>`;
 }
 
 /** Render a non-prototype report (visual-compare/index.html) inside a contained sandboxed iframe. */
@@ -794,10 +804,10 @@ export function renderReportPane(packet: PacketItem, file: ClientViewFile | unde
 export function renderEvidencePane(packet: PacketItem, state: AppState, singleImage?: ClientViewFile): void {
   const container = $("evidence-content");
   if (singleImage) {
-    container.innerHTML = renderSingleImageHtml(packet, singleImage);
+    setEvidenceHtml(container, renderSingleImageHtml(packet, singleImage));
     return;
   }
-  container.innerHTML = renderEvidenceCompareHtml(packet, state);
+  setEvidenceHtml(container, renderEvidenceCompareHtml(packet, state));
 }
 
 export function setCurtainFromClientX(state: AppState, clientX: number): void {

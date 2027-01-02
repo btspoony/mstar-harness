@@ -17,7 +17,12 @@ import {
 } from "../../engine/src/domains/view/helpers";
 import type { ClientPacket } from "../../commands/src/view/decisions";
 import { detectLocale, saveLocale, type KeyValueStorage, type Locale } from "./locale";
-import { classifyDecisionActionTone, isDecisionDecided, selectActiveReceipt } from "./decisions";
+import {
+  classifyDecisionActionTone,
+  indexReceiptsByDecision,
+  isDecisionDecided,
+  selectActiveReceiptFromIndex,
+} from "./decisions";
 import { buildQuickNotes, type QuickNotesReceiptInput } from "./quick-notes";
 import type { PacketDecisionStats, PinAnchor } from "./types";
 
@@ -319,7 +324,6 @@ export function pruneStaleDecisionDrafts(
     editing: Set<string>;
     draftNote: Map<string, string>;
     selectedOption: Map<string, string>;
-    selectedIntent: Map<string, string>;
   },
   prevDecisions: readonly { id: string; bundleId: string; decisionKey: string; targetRevision: string }[],
   nextDecisions: readonly { id: string; bundleId: string; decisionKey: string; targetRevision: string }[],
@@ -333,7 +337,6 @@ export function pruneStaleDecisionDrafts(
     drafts.editing.delete(prev.id);
     drafts.draftNote.delete(prev.id);
     drafts.selectedOption.delete(prev.id);
-    drafts.selectedIntent.delete(prev.id);
   }
 }
 
@@ -931,30 +934,27 @@ export function pickArtifactFirstFile<
   return pickPrimaryViewFile(packet);
 }
 
-/** Compute honest 3-state decision counts for a packet without collapsing changes-requested into green. */
-export function computePacketDecisionStats(
+function computePacketDecisionStatsIndexed(
   packet: {
     bundleId: string;
     pendingCount?: number;
     approvedCount?: number;
     changesRequestedCount?: number;
   },
-  decisions: readonly (ViewPendingDecision & { id: string })[],
-  receipts: readonly QuickNotesReceiptInput[],
+  bundleDecisions: readonly (ViewPendingDecision & { id: string })[],
+  receiptIndex: ReadonlyMap<string, readonly QuickNotesReceiptInput[]>,
+  hasClientReceipts: boolean,
   apiMode: boolean,
   serverPending: ReadonlySet<string>,
 ): PacketDecisionStats {
-  const bundleDecisions = decisions.filter((d) => d.bundleId === packet.bundleId);
-  const bundleReceipts = receipts.filter((r) => r.bundleId === packet.bundleId && r.status === "active");
-  const hasClientReceipts = bundleReceipts.length > 0;
-
   let pending = 0;
   let changesRequested = 0;
   let approved = 0;
 
   if (bundleDecisions.length > 0) {
-    for (const d of bundleDecisions) {
-      const receipt = selectActiveReceipt(bundleReceipts, d.id, d.targetRevision);
+    for (let i = 0; i < bundleDecisions.length; i++) {
+      const d = bundleDecisions[i]!;
+      const receipt = selectActiveReceiptFromIndex(receiptIndex, d.id, d.targetRevision);
       const decided = isDecisionDecided(d.id, receipt, d, { apiMode, serverPending });
       if (!decided) {
         pending += 1;
@@ -993,6 +993,43 @@ export function computePacketDecisionStats(
   return { total, pending, changesRequested, approved, state };
 }
 
+/** Compute honest 3-state decision counts for a packet without collapsing changes-requested into green. */
+export function computePacketDecisionStats(
+  packet: {
+    bundleId: string;
+    pendingCount?: number;
+    approvedCount?: number;
+    changesRequestedCount?: number;
+  },
+  decisions: readonly (ViewPendingDecision & { id: string })[],
+  receipts: readonly QuickNotesReceiptInput[],
+  apiMode: boolean,
+  serverPending: ReadonlySet<string>,
+): PacketDecisionStats {
+  const bundleDecisions = decisions.filter((d) => d.bundleId === packet.bundleId);
+  const receiptIndex = new Map<string, QuickNotesReceiptInput[]>();
+  let hasClientReceipts = false;
+  for (let i = 0; i < receipts.length; i++) {
+    const r = receipts[i]!;
+    if (r.bundleId !== packet.bundleId || r.status !== "active") continue;
+    hasClientReceipts = true;
+    let bucket = receiptIndex.get(r.decisionId);
+    if (!bucket) {
+      bucket = [];
+      receiptIndex.set(r.decisionId, bucket);
+    }
+    bucket.push(r);
+  }
+  return computePacketDecisionStatsIndexed(
+    packet,
+    bundleDecisions,
+    receiptIndex,
+    hasClientReceipts,
+    apiMode,
+    serverPending,
+  );
+}
+
 export type SpotlightState = {
   pending: number;
   changesRequested: number;
@@ -1006,6 +1043,27 @@ export type SpotlightState = {
   shortText: string;
 };
 
+type SpotlightMemo = {
+  decisions: readonly (ViewPendingDecision & { id: string })[];
+  decisionsLen: number;
+  receipts: readonly QuickNotesReceiptInput[];
+  receiptsLen: number;
+  apiMode: boolean;
+  serverPending: ReadonlySet<string>;
+  serverPendingKeys: string[];
+  result: SpotlightState;
+};
+
+let spotlightMemo: SpotlightMemo | null = null;
+
+function setEqualsKeys(set: ReadonlySet<string>, keys: readonly string[]): boolean {
+  if (set.size !== keys.length) return false;
+  for (let i = 0; i < keys.length; i++) {
+    if (!set.has(keys[i]!)) return false;
+  }
+  return true;
+}
+
 /** Compute honest 3-state spotlight button state across scoped decisions and receipts. */
 export function computeSpotlightState(
   decisions: readonly (ViewPendingDecision & { id: string })[],
@@ -1013,12 +1071,27 @@ export function computeSpotlightState(
   apiMode: boolean,
   serverPending: ReadonlySet<string>,
 ): SpotlightState {
+  if (
+    spotlightMemo &&
+    spotlightMemo.decisions === decisions &&
+    spotlightMemo.decisionsLen === decisions.length &&
+    spotlightMemo.receipts === receipts &&
+    spotlightMemo.receiptsLen === receipts.length &&
+    spotlightMemo.apiMode === apiMode &&
+    spotlightMemo.serverPending === serverPending &&
+    setEqualsKeys(serverPending, spotlightMemo.serverPendingKeys)
+  ) {
+    return spotlightMemo.result;
+  }
+
+  const receiptIndex = indexReceiptsByDecision(receipts);
   let pending = 0;
   let changesRequested = 0;
   let approved = 0;
 
-  for (const d of decisions) {
-    const receipt = selectActiveReceipt(receipts, d.id, d.targetRevision);
+  for (let i = 0; i < decisions.length; i++) {
+    const d = decisions[i]!;
+    const receipt = selectActiveReceiptFromIndex(receiptIndex, d.id, d.targetRevision);
     const decided = isDecisionDecided(d.id, receipt, d, { apiMode, serverPending });
     if (!decided) {
       pending += 1;
@@ -1030,8 +1103,9 @@ export function computeSpotlightState(
     else pending += 1;
   }
 
+  let result: SpotlightState;
   if (pending > 0) {
-    return {
+    result = {
       pending,
       changesRequested,
       approved,
@@ -1043,9 +1117,8 @@ export function computeSpotlightState(
       titleKey: "nextPending",
       shortText: String(pending),
     };
-  }
-  if (changesRequested > 0) {
-    return {
+  } else if (changesRequested > 0) {
+    result = {
       pending,
       changesRequested,
       approved,
@@ -1057,9 +1130,8 @@ export function computeSpotlightState(
       titleKey: "needsRevisionBadge",
       shortText: String(changesRequested),
     };
-  }
-  if (approved > 0) {
-    return {
+  } else if (approved > 0) {
+    result = {
       pending,
       changesRequested,
       approved,
@@ -1070,18 +1142,31 @@ export function computeSpotlightState(
       titleKey: "allApprovedHint",
       shortText: "",
     };
+  } else {
+    result = {
+      pending,
+      changesRequested,
+      approved,
+      tone: "tone-neutral",
+      active: false,
+      labelKey: "stateNone",
+      count: 0,
+      titleKey: "stateNone",
+      shortText: "",
+    };
   }
-  return {
-    pending,
-    changesRequested,
-    approved,
-    tone: "tone-neutral",
-    active: false,
-    labelKey: "stateNone",
-    count: 0,
-    titleKey: "stateNone",
-    shortText: "",
+
+  spotlightMemo = {
+    decisions,
+    decisionsLen: decisions.length,
+    receipts,
+    receiptsLen: receipts.length,
+    apiMode,
+    serverPending,
+    serverPendingKeys: Array.from(serverPending),
+    result,
   };
+  return result;
 }
 
 /**
@@ -1374,6 +1459,21 @@ const INBOX_STATE_RANK: Record<PacketDecisionStats["state"], number> = {
   none: 3,
 };
 
+type InboxMemo = {
+  packets: readonly unknown[];
+  packetsLen: number;
+  decisions: readonly unknown[];
+  decisionsLen: number;
+  receipts: readonly unknown[];
+  receiptsLen: number;
+  apiMode: boolean;
+  serverPending: ReadonlySet<string>;
+  serverPendingKeys: string[];
+  result: PendingInboxItem<FilterablePacket & { approvedCount?: number; changesRequestedCount?: number }>[];
+};
+
+let inboxMemo: InboxMemo | null = null;
+
 /** Build cross-bundle inbox items ordered: pending -> changes_requested -> approved -> none. */
 export function buildPendingInboxItems<
   P extends FilterablePacket & { approvedCount?: number; changesRequestedCount?: number },
@@ -1384,11 +1484,67 @@ export function buildPendingInboxItems<
   apiMode: boolean,
   serverPending: ReadonlySet<string>,
 ): PendingInboxItem<P>[] {
-  const items = packets.map((packet, index) => ({
-    packet,
-    stats: computePacketDecisionStats(packet, decisions, receipts, apiMode, serverPending),
-    index,
-  }));
+  if (
+    inboxMemo &&
+    inboxMemo.packets === packets &&
+    inboxMemo.packetsLen === packets.length &&
+    inboxMemo.decisions === decisions &&
+    inboxMemo.decisionsLen === decisions.length &&
+    inboxMemo.receipts === receipts &&
+    inboxMemo.receiptsLen === receipts.length &&
+    inboxMemo.apiMode === apiMode &&
+    inboxMemo.serverPending === serverPending &&
+    setEqualsKeys(serverPending, inboxMemo.serverPendingKeys)
+  ) {
+    return inboxMemo.result.slice() as PendingInboxItem<P>[];
+  }
+
+  const decisionsByBundle = new Map<string, (ViewPendingDecision & { id: string })[]>();
+  for (let i = 0; i < decisions.length; i++) {
+    const decision = decisions[i]!;
+    let bucket = decisionsByBundle.get(decision.bundleId);
+    if (!bucket) {
+      bucket = [];
+      decisionsByBundle.set(decision.bundleId, bucket);
+    }
+    bucket.push(decision);
+  }
+
+  const receiptsByBundle = new Map<string, Map<string, QuickNotesReceiptInput[]>>();
+  for (let i = 0; i < receipts.length; i++) {
+    const receipt = receipts[i]!;
+    if (receipt.status !== "active") continue;
+    let bundleIndex = receiptsByBundle.get(receipt.bundleId);
+    if (!bundleIndex) {
+      bundleIndex = new Map();
+      receiptsByBundle.set(receipt.bundleId, bundleIndex);
+    }
+    let bucket = bundleIndex.get(receipt.decisionId);
+    if (!bucket) {
+      bucket = [];
+      bundleIndex.set(receipt.decisionId, bucket);
+    }
+    bucket.push(receipt);
+  }
+
+  const emptyDecisions: (ViewPendingDecision & { id: string })[] = [];
+  const emptyReceiptIndex: ReadonlyMap<string, readonly QuickNotesReceiptInput[]> = new Map();
+
+  const items = packets.map((packet, index) => {
+    const bundleIndex = receiptsByBundle.get(packet.bundleId);
+    return {
+      packet,
+      stats: computePacketDecisionStatsIndexed(
+        packet,
+        decisionsByBundle.get(packet.bundleId) ?? emptyDecisions,
+        bundleIndex ?? emptyReceiptIndex,
+        bundleIndex !== undefined,
+        apiMode,
+        serverPending,
+      ),
+      index,
+    };
+  });
   items.sort((a, b) => {
     const rankDiff = INBOX_STATE_RANK[a.stats.state] - INBOX_STATE_RANK[b.stats.state];
     if (rankDiff !== 0) return rankDiff;
@@ -1402,5 +1558,18 @@ export function buildPendingInboxItems<
     }
     return a.index - b.index;
   });
-  return items.map(({ packet, stats }) => ({ packet, stats }));
+  const result = items.map(({ packet, stats }) => ({ packet, stats }));
+  inboxMemo = {
+    packets,
+    packetsLen: packets.length,
+    decisions,
+    decisionsLen: decisions.length,
+    receipts,
+    receiptsLen: receipts.length,
+    apiMode,
+    serverPending,
+    serverPendingKeys: Array.from(serverPending),
+    result,
+  };
+  return result.slice();
 }

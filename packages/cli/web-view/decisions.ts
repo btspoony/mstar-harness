@@ -106,19 +106,58 @@ export function isReceiptStale(
     : isDecisionStale(receipt.targetRevision, decision.targetRevision);
 }
 
+/** Index active receipts by decisionId while preserving append order. */
+export function indexReceiptsByDecision<T extends { decisionId: string; status: string }>(
+  receipts: readonly T[],
+): Map<string, T[]> {
+  const index = new Map<string, T[]>();
+  for (let i = 0; i < receipts.length; i++) {
+    const receipt = receipts[i]!;
+    if (receipt.status !== "active") continue;
+    let bucket = index.get(receipt.decisionId);
+    if (!bucket) {
+      bucket = [];
+      index.set(receipt.decisionId, bucket);
+    }
+    bucket.push(receipt);
+  }
+  return index;
+}
+
+/** Return the latest active receipt for decisionId (optionally matching targetRevision) from a prebuilt index. */
+export function selectActiveReceiptFromIndex<
+  T extends { decisionId: string; targetRevision: string; status: string },
+>(
+  index: ReadonlyMap<string, readonly T[]>,
+  decisionId: string,
+  targetRevision?: string,
+): T | undefined {
+  const bucket = index.get(decisionId);
+  if (!bucket || bucket.length === 0) return undefined;
+  for (let i = bucket.length - 1; i >= 0; i--) {
+    const receipt = bucket[i]!;
+    if (receipt.status !== "active") continue;
+    if (targetRevision === undefined || receipt.targetRevision === targetRevision) return receipt;
+  }
+  return undefined;
+}
+
 export function selectActiveReceipt<T extends { decisionId: string; targetRevision: string; status: string }>(
   receipts: readonly T[],
   decisionId: string,
   targetRevision?: string,
 ): T | undefined {
-  return receipts
-    .filter(
-      (receipt) =>
-        receipt.decisionId === decisionId &&
-        receipt.status === "active" &&
-        (targetRevision === undefined || receipt.targetRevision === targetRevision),
-    )
-    .at(-1);
+  for (let i = receipts.length - 1; i >= 0; i--) {
+    const receipt = receipts[i]!;
+    if (
+      receipt.decisionId === decisionId &&
+      receipt.status === "active" &&
+      (targetRevision === undefined || receipt.targetRevision === targetRevision)
+    ) {
+      return receipt;
+    }
+  }
+  return undefined;
 }
 
 export function priorActiveRecordId(

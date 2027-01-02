@@ -131,7 +131,6 @@ test("pruneStaleDecisionDrafts clears drafts only for advanced or removed decisi
     editing: new Set([keep.id, advance.id, removed.id]),
     draftNote: new Map([[keep.id, "keep note"], [advance.id, "advance note"], [removed.id, "removed note"]]),
     selectedOption: new Map([[advance.id, "opt-a"], [removed.id, "opt-b"]]),
-    selectedIntent: new Map([[keep.id, "approve"], [advance.id, "request-changes"]]),
   };
   const nextDecisions = [
     keep,
@@ -142,10 +141,8 @@ test("pruneStaleDecisionDrafts clears drafts only for advanced or removed decisi
 
   expect([...drafts.editing]).toEqual([keep.id]);
   expect(drafts.draftNote.get(keep.id)).toBe("keep note");
-  expect(drafts.selectedIntent.get(keep.id)).toBe("approve");
   expect(drafts.draftNote.has(advance.id)).toBe(false);
   expect(drafts.selectedOption.has(advance.id)).toBe(false);
-  expect(drafts.selectedIntent.has(advance.id)).toBe(false);
   expect(drafts.editing.has(removed.id)).toBe(false);
   expect(drafts.draftNote.has(removed.id)).toBe(false);
   expect(drafts.selectedOption.has(removed.id)).toBe(false);

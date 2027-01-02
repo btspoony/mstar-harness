@@ -2,6 +2,15 @@ import type { ViewRenderedDocument, ViewTocEntry } from "../../engine/src/domain
 import { dictionaries, formatCount, type Locale } from "./locale";
 import { $, esc } from "./dom";
 
+const docCache = new WeakMap<HTMLElement, string>();
+
+function setDocCacheIfChanged(el: HTMLElement, cacheKey: string, html: string): boolean {
+  if (docCache.get(el) === cacheKey) return false;
+  el.innerHTML = html;
+  docCache.set(el, cacheKey);
+  return true;
+}
+
 export type DocumentRenderOptions = {
   locale: Locale;
   readOnlyBanner?: string | null;
@@ -97,9 +106,6 @@ export function attachHeadingPinButtons(
     btn.className = "btn btn-sm pin-heading-btn";
     btn.dataset.pinOpen = `${fileRelPath}#${h2.id}`;
     btn.textContent = dict.pinInlineAdd;
-    btn.style.marginLeft = "8px";
-    btn.style.fontWeight = "400";
-    btn.style.verticalAlign = "middle";
     h2.appendChild(btn);
   }
 }
@@ -117,30 +123,46 @@ export function renderMarkdownPane(params: {
   const docToc = $("doc-toc");
 
   if (params.loading) {
-    docMain.innerHTML = `<div class="empty-state">…</div>`;
-    docToc.innerHTML = "";
+    const html = `<div class="empty-state">…</div>`;
+    setDocCacheIfChanged(docMain, `loading\0${html}`, html);
+    setDocCacheIfChanged(docToc, "", "");
     docToc.hidden = true;
     return;
   }
 
   if (params.loadError) {
-    docMain.innerHTML = `<div class="ro-banner" role="alert">${esc(dict.loadFailed)}: ${esc(params.loadError)}</div>`;
-    docToc.innerHTML = "";
+    const html = `<div class="ro-banner" role="alert">${esc(dict.loadFailed)}: ${esc(params.loadError)}</div>`;
+    setDocCacheIfChanged(docMain, `error\0${html}`, html);
+    setDocCacheIfChanged(docToc, "", "");
     docToc.hidden = true;
     return;
   }
 
-  docMain.innerHTML = renderDocumentCardHtml(params.doc, {
+  const docHtml = renderDocumentCardHtml(params.doc, {
     locale: params.locale,
     readOnlyBanner: params.readOnlyBanner,
   });
-
-  if (params.doc && params.fileRelPath) {
+  const docKey = `doc\0${params.fileRelPath}\0${params.locale}\0${docHtml}`;
+  if (setDocCacheIfChanged(docMain, docKey, docHtml) && params.doc && params.fileRelPath) {
     attachHeadingPinButtons(docMain, params.fileRelPath, params.locale);
   }
 
   const hasToc = Boolean(params.doc?.toc && params.doc.toc.length > 0);
-  docToc.innerHTML = hasToc ? renderTocHtml(params.doc?.toc, params.locale) : "";
+  const tocHtml = hasToc ? renderTocHtml(params.doc?.toc, params.locale) : "";
+  setDocCacheIfChanged(docToc, tocHtml, tocHtml);
   docToc.hidden = !hasToc;
   docToc.setAttribute("aria-label", dict.tocAria);
+}
+
+export function renderAdhocDocumentPane(params: {
+  doc: ViewRenderedDocument;
+  locale: Locale;
+}): void {
+  const dict = dictionaries[params.locale];
+  const docMain = $("doc-main");
+  const docToc = $("doc-toc");
+  const html = `<button type="button" class="btn btn-sm adhoc-back-btn" data-adhoc-back="1">${esc(dict.backToDoc)}</button>${renderDocumentCardHtml(params.doc, { locale: params.locale })}`;
+  setDocCacheIfChanged(docMain, `adhoc\0${params.locale}\0${html}`, html);
+  setDocCacheIfChanged(docToc, "", "");
+  docToc.hidden = true;
 }

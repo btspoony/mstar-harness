@@ -33,6 +33,18 @@ export function autoGrowTextarea(el: HTMLTextAreaElement): void {
   el.style.height = `${next}px`;
 }
 
+export function autoGrowTextareas(elements: Iterable<HTMLTextAreaElement>): void {
+  const list = Array.from(elements);
+  if (list.length === 0) return;
+  for (const el of list) {
+    el.style.height = "auto";
+  }
+  const heights = list.map((el) => Math.min(240, Math.max(54, el.scrollHeight)));
+  for (let i = 0; i < list.length; i += 1) {
+    list[i]!.style.height = `${heights[i]}px`;
+  }
+}
+
 export async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
     if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
@@ -138,7 +150,11 @@ type IconName =
   | "pin"
   | "copy"
   | "link"
-  | "check";
+  | "check"
+  | "search"
+  | "x"
+  | "chevronDown"
+  | "chevronRight";
 
 const ICON_PATHS: Record<IconName, string> = {
   sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
@@ -155,6 +171,10 @@ const ICON_PATHS: Record<IconName, string> = {
   copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   check: '<path d="M20 6L9 17l-5-5"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  chevronDown: '<path d="m6 9 6 6 6-6"/>',
+  chevronRight: '<path d="m9 18 6-6-6-6"/>',
 };
 
 export function iconSvg(name: IconName): string {

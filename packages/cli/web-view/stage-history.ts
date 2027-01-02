@@ -3,6 +3,14 @@ import { dictionaries, formatCount, type Locale } from "./locale";
 import { $, esc } from "./dom";
 import type { AppState, Receipt } from "./types";
 
+const historyHtmlCache = new WeakMap<HTMLElement, string>();
+
+function setHistoryHtml(el: HTMLElement, html: string): void {
+  if (historyHtmlCache.get(el) === html) return;
+  el.innerHTML = html;
+  historyHtmlCache.set(el, html);
+}
+
 export function actionDisplayLabel(action: string, locale: Locale): string {
   const dict = dictionaries[locale];
   switch (action) {
@@ -110,10 +118,13 @@ export function renderHistoryPane(state: AppState, scopedReceipts: readonly Rece
     .join("");
 
   const markdown = buildDecisionsMarkdown(scopedReceipts, state.locale);
-  container.innerHTML = `<h1>owner-decisions.md</h1>
+  setHistoryHtml(
+    container,
+    `<h1>owner-decisions.md</h1>
     <p class="hud-sub">${esc(dict.appendOnly)}</p>
     ${supersededBanner}
     ${rows || `<div class="empty-state">${esc(dict.noReceipts)}</div>`}
     <h2>${esc(dict.copySummary)}</h2>
-    <pre><code>${esc(markdown)}</code></pre>`;
+    <pre><code>${esc(markdown)}</code></pre>`,
+  );
 }

@@ -202,7 +202,6 @@ export type AppState = {
   lastSpotlightId: string | null;
   editing: Set<string>;
   selectedOption: Map<string, string>;
-  selectedIntent: Map<string, string>;
   draftNote: Map<string, string>;
   receipts: Receipt[];
   pins: ReviewPin[];
