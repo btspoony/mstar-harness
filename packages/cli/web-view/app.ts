@@ -258,6 +258,7 @@ let navSegHtmlCache = "";
 let lastSyncedProtoKey: string | null = null;
 let lastPrefetchedDocKey: string | null = null;
 let docGeneration = 0;
+let activeDocLoadToken = 0;
 const embedChromeHtmlCache = new WeakMap<HTMLElement, string>();
 
 function setCachedInnerHtml(el: HTMLElement, cache: WeakMap<HTMLElement, string>, html: string): void {
@@ -1087,10 +1088,11 @@ async function ensureDocLoaded(packet: PacketItem, relPath: string): Promise<voi
   state.loadError = null;
   if (!state.apiMode) return;
   const gen = docGeneration;
+  const token = ++activeDocLoadToken;
   state.loadingDoc = true;
   if (state.stageView === "markdown") renderStage();
   const res = await loadDocument(packet.root, relPath);
-  if (gen !== docGeneration) return;
+  if (token !== activeDocLoadToken || gen !== docGeneration) return;
   state.loadingDoc = false;
   if (!res.ok) {
     if (res.refusal) state.refusal = res.refusal;
@@ -1425,6 +1427,8 @@ async function refreshFromServer(): Promise<void> {
   }
   sessionStore.setItem(PINS_STORAGE_KEY, JSON.stringify(state.pins));
   docGeneration += 1;
+  activeDocLoadToken += 1;
+  state.loadingDoc = false;
   clearInFlightDocuments();
   state.docs.clear();
   lastPrefetchedDocKey = null;
