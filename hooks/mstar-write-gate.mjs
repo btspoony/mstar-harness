@@ -10166,6 +10166,40 @@ import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { existsSync as existsSync14, lstatSync as lstatSync4, readFileSync as readFileSync10, statSync as statSync9 } from "node:fs";
 import { basename as basename8, delimiter, dirname as dirname10, isAbsolute as isAbsolute10, join as join14, relative as relative9, resolve as resolve13, sep as sep8 } from "node:path";
 var RESERVED_PLAN_ID_SEGMENTS = new Set(["packets", "steering"]);
+var SCORECARD_DIMENSION_WEIGHTS = Object.freeze({
+  goal_attainment: 30,
+  requirement_fidelity: 20,
+  prototype_fidelity: 20,
+  behavior_coverage: 20,
+  scope_discipline: 10
+});
+var SCORECARD_CONFIDENCE_WEIGHTS = Object.freeze({
+  coverage: 40,
+  evidence_tier: 30,
+  packet_integrity: 20,
+  surface_parity: 10
+});
+var SCORECARD_EVIDENCE_TIER_SCORE = Object.freeze({
+  "observed-runtime": 100,
+  "visual-paired": 95,
+  "durable-readback": 85,
+  "static-only": 40,
+  missing: 0
+});
+var SCORECARD_MISMATCH_PENALTY = Object.freeze({ blocker: 100, major: 50, minor: 20, none: 10 });
+var SCORECARD_MISSING_PENALTY = Object.freeze({ blocker: 30, major: 30, minor: 10, none: 0 });
+var SCORECARD_OVER_DESIGN_PENALTY = Object.freeze({ blocker: 50, major: 25, minor: 10 });
+var SCORECARD_CONFIDENCE_CAPS = Object.freeze({
+  empty_claims: 20,
+  evidence_missing_verdict: 55,
+  missing_claims: 59,
+  shell_less_or_static_only: 60,
+  packet_truncated: 65,
+  visual_unpaired: 70,
+  design_metrics_hard_failure: 70,
+  abstained_dimension: 70,
+  visual_pairing_unknown: 75
+});
 function violation(severity, code, message, fix) {
   return { ok: false, severity, code, message, fix };
 }

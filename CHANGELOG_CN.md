@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+## [7.2.0] - 2027-01-02
+
+### Added
+
+- **校验记分卡 V1**——`mstar verify record` 新增可选 `--scorecard-file <abs-path>` 与 `--min-confidence <0..100>` 参数。记分卡会被严格校验（绝对路径常规文件、拒绝符号链接、拒绝自带计算字段、未知枚举、重复 claim id 与非整数计数），与所录判定、表面与原型信号交叉校验并派生，融合当前 CP 的 design-metrics 硬失败与建议计数，并以增量字段持久化到 attempt 上。
+- **确定性五维评分**——健康分由 `goal_attainment`、`requirement_fidelity`、`prototype_fidelity`、`behavior_coverage`、`scope_discipline` 五维计算，包含反稀释健康分（加权均值受最低已评分维度与充分性上限约束）及独立置信度（证据层级、覆盖率、盲包完整性、表面一致性四因子加充分性 caps）。Override Invariant 会拒绝带 blocker mismatch 的 `on-track` 记录；`--min-confidence` 在低置信、缺失记分卡或 blocker mismatch 时 fail-closed 拒绝 `verify.confidence-below-floor`（附带可执行重试命令）且不落盘；非法记分卡拒绝 `verify.scorecard-invalid`。
+- **记分卡状态与历史安全**——`mstar verify status` 汇总最新已评分 attempt（五维、短板维、健康分、置信度、caps、校准状态），并给出相对上一已评分 attempt 的健康分/置信度差值；无评分历史时返回 `null`。历史无记分卡的 manifest 保持无损可读且不回写；盲包防污染规则新增记分卡泄漏标记（`verify-scorecard-v1`、`scorecard.json`、`health_pct`、`Health: <n>/100`），命中即触发 `verify.packet-contaminated`。
+- **`mstar view` 验收台新增校验记分卡卡片**——evidence 阶段现渲染最新已评分 attempt 的记分卡卡片：五维独立条显式区分 `abstained`（显示 `—`）与 `na`（弱化态），绝不显示为零分条；反稀释健康分旁展示实际约束的充分性上限；独立置信度含 tier；九个置信度 caps 标注目标轴与 ceiling；非 `on-track` 或存在 blocker mismatch 时显示 Override Invariant 警示；展示 CP 间健康分与置信度差值、`beta / uncalibrated` 标签，以及可折叠的 claim 明细、证据指针、覆盖率与诊断信息。历史无记分卡记录显示明确的缺席说明，绝不伪造分数。
+- **`mstar view list` 与 `/api/packets` 增量投影记分卡**——evidence 摘要新增 `latestAttempt`（最后一次 attempt）与 `scorecard`（最近一次合法已评分 attempt，保留落盘的 snake_case 载荷并附带相对上一已评分 attempt 的 `delta.{health_delta,confidence_delta}`）。中间夹杂无评分 attempt 不会抹除历史；损坏的记分卡会被安全跳过而不抛错；历史无记分卡 manifest 返回 `scorecard: null` 且既有 evidence 字段保持不变。
+- **记分卡文档收敛为单一权威**——校验评分规则、校验 skills、verifier 角色参考、命令参考与运行时参考统一指向 `verify-scorecard-v1.0-beta.1`（五维权重、反稀释健康分、独立置信度与 caps、Override Invariant、可选 `--min-confidence` fail-closed 下限，以及 `beta / uncalibrated` 咨询性边界）。历史产品评审 rubric 与评分记录页改为仅供解读旧记录的手工参考，不再重复维护权重、caps 或锚点表。
+- **记分卡契约文档同步**——命令与运行时参考补充 `verify record --scorecard-file <abs-path>` / `--min-confidence <0..100>`、`verify.scorecard-invalid` 与 `verify.confidence-below-floor` 拒绝码、`verify status` 的摘要与健康分/置信度差值、view 投影字段，以及盲包防污染新增的记分卡泄漏标记（`verify-scorecard-v<n>`、`scorecard.json`、`health_pct` / `healthPct`、`score_version`、`Health: <n>/100`）触发 `verify.packet-contaminated`。
+
+### Fixed
+
+- **验收记分卡视觉润色**：`mstar view` 的断言明细中 `evidence_tier` 值完整可读、不截断不拆词；断言表使用显式列宽；折叠区展开箭头与原型 p1 一致；卡片标题改为“验收证据”（英文为 "Verification evidence"）；State D 降级态保持无折叠摘要，作为契约合规的刻意偏差记录。
+- **记分卡布局刻意偏差**：断言表列宽按 CP 卡片宽度调优（~1056px，原型 p1 约 1390px），且表头横向 padding 刻意使用 `--ms-space-1`（4px），以保持 8 列单行表头与 50px 行高；`evidence_tier`/`severity` tone 保持既有 live `--ms-*` token 映射（与 base 一致）。
+- **Provider 边界测试**：移除入站 MCP 对 import 拼写的脆弱源码断言，改为校验 manifest 与解析后的 import 仅依赖服务端传输。
+- **角色预设契约测试**：`drt-startup-contract.test.ts` 新增断言：非实现者角色不会获得 `mstar-coding-behavior`，且所有声明该技能的角色在 `Skill presets: none` 下都不会加载它。
+- **健康度刷新**：将 `verify-mstar` 与 `docs/decisions/goals.md` 的 `sync_commit` 刷新至已核实的基线提交。
+
+### 版本对齐
+
+- 提升全部发布面（monorepo 根、@mstar-harness/cli、@mstar-harness/engine、@mstar-harness/commands、@mstar-harness/opencode-v2、@mstar-harness/dsh、@mstar-harness/omp、Cursor 插件、Codex 插件、Kimi 插件、Devin 插件、ZCode 插件、omp 插件、Claude 插件、Antigravity 插件、Qoder 插件、StepCode 插件、Agent Plugins 清单、Claude marketplace 清单、ZCode marketplace 清单、StepCode marketplace 清单）：**→ 7.2.0**。
+
 ## [7.1.2] - 2027-01-01
 
 ### Fixed
