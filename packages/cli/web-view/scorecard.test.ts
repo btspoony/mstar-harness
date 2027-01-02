@@ -620,6 +620,18 @@ describe("renderEvidenceScorecardHtml state A (clean on-track)", () => {
     expect(cardA).toContain("C-002");
     expect(cardA).toContain("C-003");
     expect(cardA).toContain("evidence/dimension-map.json#weights");
+    expect(cardA).toMatch(/<table class="scorecard-table">\s*<colgroup>/);
+    const claimColumns = [...cardA.matchAll(/<col class="([^"]+)">/g)].map((match) => match[1]);
+    expect(claimColumns).toEqual([
+      "claim-id",
+      "claim-goal",
+      "claim-dimension",
+      "claim-result",
+      "claim-result",
+      "claim-severity",
+      "claim-tier",
+      "claim-pointer",
+    ]);
 
     expect(cardA).toContain("score_version");
     expect(cardA).toContain(VERIFICATION_SCORECARD_VERSION);
@@ -631,6 +643,33 @@ describe("renderEvidenceScorecardHtml state A (clean on-track)", () => {
     expect(cardA).toMatch(/missing_material_count[\s\S]{0,120}?0/);
     expect(cardA).toMatch(/has_abstained_dimension[\s\S]{0,120}?false/);
     expect(cardA).toMatch(/confidence\.weighted_pct[\s\S]{0,120}?95/);
+  });
+
+  test("scores each evidence tier with its declared tone in the claim rows", () => {
+    const tiers = ["observed-runtime", "durable-readback", "visual-paired", "static-only", "missing"];
+    const seed = evidenceA.scorecard!;
+    const card = renderEvidenceScorecardHtml(
+      {
+        ...evidenceA,
+        scorecard: {
+          ...seed,
+          input: {
+            ...seed.input,
+            claims: tiers.map((evidence_tier, index) => ({
+              ...seed.input.claims[0]!,
+              id: `C-${index + 1}`,
+              evidence_tier,
+            })),
+          },
+        },
+      },
+      "en",
+    );
+    expect(hasStatus(card, "observed-runtime", "success")).toBe(true);
+    expect(hasStatus(card, "durable-readback", "purple")).toBe(true);
+    expect(hasStatus(card, "visual-paired", "success")).toBe(true);
+    expect(hasStatus(card, "static-only", "warning")).toBe(true);
+    expect(hasStatus(card, "missing", "warning")).toBe(true);
   });
 });
 
@@ -749,6 +788,8 @@ describe("renderEvidenceScorecardHtml state D (legacy absence)", () => {
     expect(cardD).not.toContain("width:");
     expect(cardD).not.toContain("%");
     expect(cardD).not.toMatch(/>\s*0\s*</);
+    expect(cardD).not.toContain("scorecard-disclosure");
+    expect(cardD).not.toContain("<summary");
   });
 
   test("renders no delta marker when a scored attempt has no prior scored attempt", () => {
@@ -802,6 +843,8 @@ describe("scorecard localization and offline output", () => {
 
   test("renders localized chrome in zh and en while enum identifiers stay English", () => {
     const zhCard = renderEvidenceScorecardHtml(evidenceA, "zh");
+    expect(cardA).toContain("Verification evidence");
+    expect(zhCard).toContain("验收证据");
     expect(cardA).not.toMatch(/[\u4e00-\u9fff]/);
     expect(zhCard).toMatch(/[\u4e00-\u9fff]/);
     expect(zhCard).not.toBe(cardA);

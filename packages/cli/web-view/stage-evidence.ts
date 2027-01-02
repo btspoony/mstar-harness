@@ -417,6 +417,7 @@ export function renderEvidenceScorecardHtml(evidence: ViewEvidenceSummary, local
       <div class="scorecard-disclosure-body">
         <div class="scorecard-table-wrap" tabindex="0" role="region" aria-label="${esc(dict.scorecardClaimsAria)}">
           <table class="scorecard-table">
+            <colgroup><col class="claim-id"><col class="claim-goal"><col class="claim-dimension"><col class="claim-result"><col class="claim-result"><col class="claim-severity"><col class="claim-tier"><col class="claim-pointer"></colgroup>
             <thead><tr><th scope="col">${esc(dict.scorecardClaimId)}</th><th scope="col">goal_item</th><th scope="col">dimension</th><th scope="col">goal_result</th><th scope="col">prototype_result</th><th scope="col">severity</th><th scope="col">evidence_tier</th><th scope="col">pointer</th></tr></thead>
             <tbody>${claimRowHtml}</tbody>
           </table>

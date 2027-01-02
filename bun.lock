@@ -5,7 +5,7 @@
     "": {
       "name": "morning-star",
       "dependencies": {
-        "@mstar-harness/engine": "^7.1.2",
+        "@mstar-harness/engine": "^7.2.0",
       },
       "devDependencies": {
         "@oh-my-pi/pi-coding-agent": "^19.9.1",
@@ -25,7 +25,7 @@
     },
     "packages/cli": {
       "name": "@mstar-harness/cli",
-      "version": "7.1.2",
+      "version": "7.2.0",
       "bin": {
         "mstar-harness": "dist/mstar-harness.js",
         "mstar": "dist/mstar-harness.js",
@@ -44,7 +44,7 @@
     },
     "packages/commands": {
       "name": "@mstar-harness/commands",
-      "version": "7.1.2",
+      "version": "7.2.0",
       "dependencies": {
         "@mstar-harness/engine": "workspace:*",
         "qrcode": "^1.5.4",
@@ -59,7 +59,7 @@
     },
     "packages/dsh": {
       "name": "@mstar-harness/dsh",
-      "version": "7.1.2",
+      "version": "7.2.0",
       "dependencies": {
         "zod": "^4.2.0",
       },
@@ -132,12 +132,12 @@
         "@deepseek-ai/dsh-typert-protocol": "^0.4.1-alpha.1",
         "@deepseek-ai/dsh-typert-registry": "^0.4.1-alpha.1",
         "@deepseek-ai/schemastery": "^3.21.0",
-        "@mstar-harness/engine": "^7.1.2",
+        "@mstar-harness/engine": "^7.2.0",
       },
     },
     "packages/engine": {
       "name": "@mstar-harness/engine",
-      "version": "7.1.2",
+      "version": "7.2.0",
       "dependencies": {
         "github-slugger": "^2.0.0",
         "hast-util-from-html": "^2.1.0",
@@ -156,7 +156,7 @@
     },
     "packages/omp": {
       "name": "@mstar-harness/omp",
-      "version": "7.1.2",
+      "version": "7.2.0",
       "devDependencies": {
         "@mstar-harness/engine": "workspace:*",
         "@oh-my-pi/pi-coding-agent": "19.9.1",
@@ -170,7 +170,7 @@
     },
     "packages/opencode-v2": {
       "name": "@mstar-harness/opencode-v2",
-      "version": "7.1.2",
+      "version": "7.2.0",
       "dependencies": {
         "@opencode/plugin": "2.5.1",
         "@opencode/schema": "2.6.7",

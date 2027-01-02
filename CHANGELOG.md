@@ -8,6 +8,30 @@ Package-specific histories: [`packages/cli/CHANGELOG.md`](packages/cli/CHANGELOG
 
 ## [Unreleased]
 
+## [7.2.0] - 2027-01-02
+
+### Added
+
+- **Verification Scorecard V1** — `mstar verify record` accepts optional `--scorecard-file <abs-path>` and `--min-confidence <0..100>` flags. Scorecards are strictly validated (absolute regular file, no symlinks, no precomputed fields, no unknown enums, no duplicate claim ids, integer counts), cross-checked and derived from the recorded verdict, surface, and prototype signals, fused with current-CP design-metrics hard failures and advisories, and persisted additively on the attempt.
+- **Deterministic five-dimension scoring** — health is computed from `goal_attainment`, `requirement_fidelity`, `prototype_fidelity`, `behavior_coverage`, and `scope_discipline` with anti-dilution health (weighted mean bounded by the weakest scored dimension and sufficiency ceiling) and separate confidence that applies evidence-tier, coverage, packet-integrity, surface-parity factors plus sufficiency caps. The Override Invariant fails `on-track` records that carry a blocker mismatch, and `--min-confidence` fails closed with `verify.confidence-below-floor` (and an executable retry command) instead of persisting; invalid scorecards fail with `verify.scorecard-invalid`.
+- **Scorecard status and history safety** — `mstar verify status` summarizes the latest scored attempt (dimensions, limiting dimension, health, confidence, caps, calibration status) and reports health/confidence deltas against the previous scored attempt, returning `null` when no scored history exists. Historical manifests without a scorecard stay readable without loss or rewrite, and blind-packet contamination guards now flag scorecard leakage (`verify-scorecard-v1`, `scorecard.json`, `health_pct`, `Health: <n>/100`) as `verify.packet-contaminated`.
+- **Verification scorecard card in `mstar view`** — the evidence stage now renders the latest scored attempt as a scorecard card: five dimension bars that show `abstained` as an explicit dash and `na` as muted (never as a zero bar), anti-dilution health beside the binding evidence sufficiency ceiling, independent confidence with its tier, nine confidence caps labeled with their target axis and ceiling, an Override Invariant alert for non-`on-track` or blocker-mismatch records, CP-over-CP health and confidence deltas, a `beta / uncalibrated` chip, and collapsible claim rows, evidence pointers, coverage, and diagnostics. Historical records without a scorecard show an explicit absence block and no fabricated numbers.
+- **Additive scorecard projection in `mstar view list` and `/api/packets`** — evidence summaries expose `latestAttempt` (last attempt) and `scorecard` (last valid scored attempt with its recorded snake_case payload plus `delta.{health_delta,confidence_delta}` against the previous scored attempt). Unscored attempts between scored ones do not erase history, malformed scorecards are skipped without throwing, and legacy manifests return `scorecard: null` with every existing evidence field unchanged.
+- **Single-authority scorecard guidance** — the verification scoring rubric, verification skills, verifier role references, command reference, and runtime reference converge on `verify-scorecard-v1.0-beta.1` (five weighted dimensions, anti-dilution health, independent confidence and caps, Override Invariant, optional `--min-confidence` fail-closed floor, and `beta / uncalibrated` advisory boundary). The historical product-review rubric and rating record are repositioned as manual references for old records and no longer duplicate weights, caps, or anchor tables.
+- **Scorecard contract references updated** — command and runtime documentation describe `verify record --scorecard-file <abs-path>` / `--min-confidence <0..100>`, `verify.scorecard-invalid` and `verify.confidence-below-floor` refusals, `verify status` summary and health/confidence deltas, view projection fields, and blind-packet scorecard contamination markers (`verify-scorecard-v<n>`, `scorecard.json`, `health_pct` / `healthPct`, `score_version`, `Health: <n>/100`) that refuse `verify.packet-contaminated`.
+
+### Fixed
+
+- **Verification scorecard polish**: `mstar view` claim rows keep `evidence_tier` values fully readable without truncation or word breaks, the claims table uses explicit column widths, disclosure chevrons match prototype p1, and the card title reads "Verification evidence" (`验收证据` in zh); State D absence stays disclosure-free as a deliberate contract deviation.
+- **Scorecard layout deviations**: claims column widths are tuned to the CP card width (~1056px vs prototype p1 ~1390px) and claims table header horizontal padding uses `--ms-space-1` (4px) deliberately so all 8 headers stay single-line and rows stay 50px; `evidence_tier`/`severity` tones keep the existing live `--ms-*` token mapping (unchanged from base).
+- **Provider boundary tests**: replaced brittle inbound MCP import-spelling assertions with manifest and parsed-import server-transport boundary checks.
+- **Role preset contract tests**: `drt-startup-contract.test.ts` now asserts that non-implementer roles never receive `mstar-coding-behavior` and that `Skill presets: none` excludes it for every declaring role.
+- **Health refresh**: re-pinned `verify-mstar` and `docs/decisions/goals.md` `sync_commit` to verified baseline commits.
+
+### Version alignment
+
+- Bump every release surface (monorepo root, @mstar-harness/cli, @mstar-harness/engine, @mstar-harness/commands, @mstar-harness/opencode-v2, @mstar-harness/dsh, @mstar-harness/omp, Cursor plugin, Codex plugin, Kimi plugin, Devin plugin, ZCode plugin, omp plugin, Claude plugin, Antigravity plugin, Qoder plugin, StepCode plugin, Agent Plugins manifest, Claude marketplace manifest, ZCode marketplace manifest, StepCode marketplace manifest): **→ 7.2.0**
+
 ## [7.1.2] - 2027-01-01
 
 ### Fixed
