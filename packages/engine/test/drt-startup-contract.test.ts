@@ -405,12 +405,15 @@ describe("direct preset boundary & exact closures per role", () => {
     const allowedRoles = new Set<string>();
     for (const row of rolePresetTable) {
       const cells = row.split("|").map((cell) => cell.trim());
-      if (cells.length < 4) continue;
+      if (cells.length !== 4) throw new Error(`malformed role preset row (expected 2 cells): ${row}`);
       const roleCell = cells[1]!;
       const presetCell = cells[2]!;
+      if (roleCell === "Role" && presetCell === "Preset menu") continue;
+      if (/^:?-{3,}:?$/.test(roleCell) && /^:?-{3,}:?$/.test(presetCell)) continue;
       const roleTokens = [...roleCell.matchAll(/`([^`]+)`/g)].map((match) => match[1]!);
-      if (roleTokens.length === 0) continue;
+      if (roleTokens.length === 0) throw new Error(`role preset row has no backticked roles: ${row}`);
       const presetTokens = [...presetCell.replace(/\([^)]*\)/g, "").matchAll(/`([^`]+)`/g)].map((match) => match[1]!);
+      if (presetTokens.length === 0) throw new Error(`role preset row has no backticked presets: ${row}`);
       if (!presetTokens.includes("mstar-coding-behavior")) continue;
       for (const token of roleTokens) {
         if (token.endsWith("*")) {

@@ -645,6 +645,33 @@ describe("renderEvidenceScorecardHtml state A (clean on-track)", () => {
     expect(cardA).toMatch(/has_abstained_dimension[\s\S]{0,120}?false/);
     expect(cardA).toMatch(/confidence\.weighted_pct[\s\S]{0,120}?95/);
   });
+
+  test("scores each evidence tier with its declared tone in the claim rows", () => {
+    const tiers = ["observed-runtime", "durable-readback", "visual-paired", "static-only", "missing"];
+    const seed = evidenceA.scorecard!;
+    const card = renderEvidenceScorecardHtml(
+      {
+        ...evidenceA,
+        scorecard: {
+          ...seed,
+          input: {
+            ...seed.input,
+            claims: tiers.map((evidence_tier, index) => ({
+              ...seed.input.claims[0]!,
+              id: `C-${index + 1}`,
+              evidence_tier,
+            })),
+          },
+        },
+      },
+      "en",
+    );
+    expect(hasStatus(card, "observed-runtime", "success")).toBe(true);
+    expect(hasStatus(card, "durable-readback", "purple")).toBe(true);
+    expect(hasStatus(card, "visual-paired", "success")).toBe(true);
+    expect(hasStatus(card, "static-only", "warning")).toBe(true);
+    expect(hasStatus(card, "missing", "warning")).toBe(true);
+  });
 });
 
 describe("renderEvidenceScorecardHtml state B (impl-drift override invariant)", () => {
@@ -764,25 +791,6 @@ describe("renderEvidenceScorecardHtml state D (legacy absence)", () => {
     expect(cardD).not.toMatch(/>\s*0\s*</);
     expect(cardD).not.toContain("scorecard-disclosure");
     expect(cardD).not.toContain("<summary");
-  });
-
-  test("scores each evidence tier with its declared tone in the claim rows", () => {
-    expect(hasStatus(cardA, "observed-runtime", "success")).toBe(true);
-    expect(hasStatus(cardA, "durable-readback", "purple")).toBe(true);
-    const visualPairedCard = renderEvidenceScorecardHtml(
-      {
-        ...evidenceA,
-        scorecard: {
-          ...evidenceA.scorecard!,
-          input: {
-            ...evidenceA.scorecard!.input,
-            claims: [{ ...evidenceA.scorecard!.input.claims[0]!, evidence_tier: "visual-paired" }],
-          },
-        },
-      },
-      "en",
-    );
-    expect(hasStatus(visualPairedCard, "visual-paired", "success")).toBe(true);
   });
 
   test("renders no delta marker when a scored attempt has no prior scored attempt", () => {
