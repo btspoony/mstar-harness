@@ -512,10 +512,10 @@ describe("assertBranchAlignment — git branch probe vs expected Working branch"
   });
 });
 
-describe("OD-003 — host-managed linked worktree outside sibling worktrees root", () => {
+describe("host-managed linked worktree outside sibling worktrees root", () => {
   test("readMainWorktree, isDistinctCheckout, resolveProcessHarnessDir, assertControlClean, and l2PreDispatchCheck resolve control root back to main", () => {
-    withRoot("worktree-od003-main-", (mainRoot) => {
-      withRoot("worktree-od003-host-", (externalRoot) => {
+    withRoot("worktree-host-managed-main-", (mainRoot) => {
+      withRoot("worktree-host-managed-host-", (externalRoot) => {
         const repo = gitRepo(mainRoot);
         const mainHarness = join(repo, ".mstar");
         mkdirSync(mainHarness, { recursive: true });
