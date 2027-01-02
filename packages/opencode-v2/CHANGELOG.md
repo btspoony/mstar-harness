@@ -1,6 +1,12 @@
 # @mstar-harness/opencode-v2 Changelog
 
 
+## [7.2.0] - 2027-01-02
+
+- Version alignment with harness **7.2.0**.
+
+See root [CHANGELOG.md](../../CHANGELOG.md) **7.2.0**.
+
 ## [7.1.2] - 2027-01-01
 
 - Version alignment with harness **7.1.2**.
