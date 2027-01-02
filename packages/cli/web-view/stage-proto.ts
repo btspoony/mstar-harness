@@ -29,7 +29,21 @@ type ProtoSlot = {
   currentSrc: string | null;
   relPath: string | null;
   mountCount: number;
+  lastScaleKey: string | null;
+  lastHudDotClass: string | null;
+  lastHudBadgeText: string | null;
+  lastIframeTitle: string | null;
+  lastPinArmed: boolean | null;
+  lastPinTitle: string | null;
 };
+
+const htmlCache = new WeakMap<HTMLElement, string>();
+
+function setInnerHtmlCached(el: HTMLElement, html: string): void {
+  if (htmlCache.get(el) === html) return;
+  el.innerHTML = html;
+  htmlCache.set(el, html);
+}
 
 const slots: Record<"p1" | "p2", ProtoSlot> = {
   p1: {
@@ -46,6 +60,12 @@ const slots: Record<"p1" | "p2", ProtoSlot> = {
     currentSrc: null,
     relPath: null,
     mountCount: 0,
+    lastScaleKey: null,
+    lastHudDotClass: null,
+    lastHudBadgeText: null,
+    lastIframeTitle: null,
+    lastPinArmed: null,
+    lastPinTitle: null,
   },
   p2: {
     key: "p2",
@@ -61,6 +81,12 @@ const slots: Record<"p1" | "p2", ProtoSlot> = {
     currentSrc: null,
     relPath: null,
     mountCount: 0,
+    lastScaleKey: null,
+    lastHudDotClass: null,
+    lastHudBadgeText: null,
+    lastIframeTitle: null,
+    lastPinArmed: null,
+    lastPinTitle: null,
   },
 };
 
@@ -212,41 +238,75 @@ function ensureSlotIframe(slot: ProtoSlot): HTMLIFrameElement {
   return iframe;
 }
 
-function applySlotScale(slot: ProtoSlot, state: AppState): void {
-  const vp = $(slot.vpId);
-  const clip = $(slot.clipId);
-  const box = $(slot.boxId);
-  const scaleHud = $(slot.hudScaleId);
+function isSlotVisible(slotKey: "p1" | "p2", surface: HTMLElement): boolean {
+  if (surface.hidden) return false;
+  const layout = surface.dataset.layout;
+  if (layout === "single-p1" || layout === "doc-p1") return slotKey === "p1";
+  if (layout === "single-p2" || layout === "doc-p2") return slotKey === "p2";
+  return true;
+}
+
+function applySlotScales(state: AppState, targetSlots: readonly ProtoSlot[]): void {
+  const surface = $("proto-grid-surface");
+  if (surface.hidden) return;
+  const visible = targetSlots.filter((slot) => isSlotVisible(slot.key, surface));
+  if (visible.length === 0) return;
 
   const padding = 16;
-  const availableWidth = Math.max(0, (vp.clientWidth || 0) - padding);
-  const availableHeight = Math.max(240, (vp.clientHeight || 0) - padding);
-  const calc = computeProtoScale(state.protoWidth, availableWidth, state.oneToOne);
+  const measurements = visible.map((slot) => {
+    const vp = $(slot.vpId);
+    const clip = $(slot.clipId);
+    const box = $(slot.boxId);
+    const scaleHud = $(slot.hudScaleId);
+    return {
+      slot,
+      vp,
+      clip,
+      box,
+      scaleHud,
+      availableWidth: Math.max(0, (vp.clientWidth || 0) - padding),
+      availableHeight: Math.max(240, (vp.clientHeight || 0) - padding),
+    };
+  });
 
-  vp.dataset.oneToOne = String(state.oneToOne && state.protoWidth !== "fit");
+  for (const m of measurements) {
+    const calc = computeProtoScale(state.protoWidth, m.availableWidth, state.oneToOne);
+    const oneToOneAttr = String(state.oneToOne && state.protoWidth !== "fit");
+    const height = calc.naturalWidth === null ? 0 : Math.max(360, m.availableHeight);
+    const scaleKey = `${calc.naturalWidth ?? "fit"}|${calc.scaledWidth ?? ""}|${height}|${calc.scale}|${oneToOneAttr}|${calc.pctLabel}`;
+    if (m.slot.lastScaleKey === scaleKey) continue;
+    m.slot.lastScaleKey = scaleKey;
+    m.vp.dataset.oneToOne = oneToOneAttr;
 
-  if (calc.naturalWidth === null) {
-    clip.style.width = "100%";
-    clip.style.height = "100%";
-    box.style.width = "100%";
-    box.style.height = "100%";
-    box.style.transform = "";
-  } else {
-    const height = Math.max(360, availableHeight);
-    clip.style.width = `${calc.scaledWidth ?? calc.naturalWidth}px`;
-    clip.style.height = `${Math.round(height * calc.scale)}px`;
-    box.style.width = `${calc.naturalWidth}px`;
-    box.style.height = `${height}px`;
-    box.style.transform = calc.scale === 1 ? "" : `scale(${calc.scale})`;
+    if (calc.naturalWidth === null) {
+      m.clip.style.width = "100%";
+      m.clip.style.height = "100%";
+      m.box.style.width = "100%";
+      m.box.style.height = "100%";
+      m.box.style.transform = "";
+    } else {
+      m.clip.style.width = `${calc.scaledWidth ?? calc.naturalWidth}px`;
+      m.clip.style.height = `${Math.round(height * calc.scale)}px`;
+      m.box.style.width = `${calc.naturalWidth}px`;
+      m.box.style.height = `${height}px`;
+      m.box.style.transform = calc.scale === 1 ? "" : `scale(${calc.scale})`;
+    }
+    m.scaleHud.textContent = calc.pctLabel;
   }
-  scaleHud.textContent = calc.pctLabel;
 }
 
 function renderSlotPins(slot: ProtoSlot, state: AppState, packet: PacketItem | undefined): void {
   const layer = $(slot.pinsId);
-  layer.classList.toggle("is-armed", state.pinModeArmed);
-  layer.dataset.slot = slot.key;
-  layer.title = state.pinModeArmed ? dictionaries[state.locale].pinClickHint : "";
+  if (slot.lastPinArmed !== state.pinModeArmed) {
+    layer.classList.toggle("is-armed", state.pinModeArmed);
+    slot.lastPinArmed = state.pinModeArmed;
+  }
+  if (layer.dataset.slot !== slot.key) layer.dataset.slot = slot.key;
+  const nextTitle = state.pinModeArmed ? dictionaries[state.locale].pinClickHint : "";
+  if (slot.lastPinTitle !== nextTitle) {
+    layer.title = nextTitle;
+    slot.lastPinTitle = nextTitle;
+  }
 
   const currentRevisions = currentBundleRevisions(state.decisions, packet?.bundleId ?? "", packet?.targetRevision);
   const markers: string[] = [];
@@ -259,7 +319,7 @@ function renderSlotPins(slot: ProtoSlot, state: AppState, packet: PacketItem | u
       `<button type="button" class="pin-marker" style="left:${anchor.xPct}%;top:${anchor.yPct}%;" data-pin-marker="${esc(pin.id)}" title="${esc(pin.text)}">${markers.length + 1}</button>`,
     );
   });
-  layer.innerHTML = markers.join("");
+  setInnerHtmlCached(layer, markers.join(""));
 }
 
 function syncOneSlot(
@@ -281,15 +341,23 @@ function syncOneSlot(
     slot.iframe = null;
     slot.currentSrc = null;
     slot.relPath = null;
+    slot.lastIframeTitle = null;
+    slot.lastScaleKey = null;
   }
   slot.relPath = file?.relPath ?? null;
   const dot = $(slot.hudDotId);
   const badge = $(slot.hudBadgeId);
 
   if (!file || !targetSrc) {
-    dot.className = "sdot tone-neutral";
-    badge.textContent = dict.protoEmpty;
-    applySlotScale(slot, state);
+    const emptyDot = "sdot tone-neutral";
+    if (slot.lastHudDotClass !== emptyDot) {
+      dot.className = emptyDot;
+      slot.lastHudDotClass = emptyDot;
+    }
+    if (slot.lastHudBadgeText !== dict.protoEmpty) {
+      badge.textContent = dict.protoEmpty;
+      slot.lastHudBadgeText = dict.protoEmpty;
+    }
     renderSlotPins(slot, state, packet);
     return;
   }
@@ -299,11 +367,25 @@ function syncOneSlot(
     iframe.src = targetSrc;
     slot.currentSrc = targetSrc;
   }
-  iframe.title = file.relPath;
-  dot.className = "sdot tone-success";
-  badge.textContent = `${shortProtoBadge(file)} · ${dict.protoMountBadge.replace("{n}", String(slot.mountCount))}`;
-  applySlotScale(slot, state);
+  if (slot.lastIframeTitle !== file.relPath) {
+    iframe.title = file.relPath;
+    slot.lastIframeTitle = file.relPath;
+  }
+  const activeDot = "sdot tone-success";
+  if (slot.lastHudDotClass !== activeDot) {
+    dot.className = activeDot;
+    slot.lastHudDotClass = activeDot;
+  }
+  const badgeText = `${shortProtoBadge(file)} · ${dict.protoMountBadge.replace("{n}", String(slot.mountCount))}`;
+  if (slot.lastHudBadgeText !== badgeText) {
+    badge.textContent = badgeText;
+    slot.lastHudBadgeText = badgeText;
+  }
   renderSlotPins(slot, state, packet);
+}
+
+export function clearStageTools(): void {
+  setInnerHtmlCached($("stage-tools"), "");
 }
 
 export function renderStageTools(state: AppState, packet: PacketItem | undefined): void {
@@ -313,7 +395,7 @@ export function renderStageTools(state: AppState, packet: PacketItem | undefined
     ? sortPrototypesByRank(packet.files.filter((f) => isBundlePrototypeFile(packet.relPath, f)))
     : [];
   if (state.stageView !== "proto" || protos.length === 0) {
-    container.innerHTML = "";
+    setInnerHtmlCached(container, "");
     return;
   }
 
@@ -364,25 +446,28 @@ export function renderStageTools(state: AppState, packet: PacketItem | undefined
 
   const pinArmBtn = `<button type="button" class="btn btn-sm${state.pinModeArmed ? " is-active" : ""}" data-toggle-pin-arm="1" aria-pressed="${state.pinModeArmed}">${esc(state.pinModeArmed ? dict.pinModeArmed : dict.pinModeArm)}</button>`;
 
-  container.innerHTML = `${splitHtml}${protoSwitchHtml}${widthsHtml}${oneToOneBtn}${pinArmBtn}`;
+  setInnerHtmlCached(container, `${splitHtml}${protoSwitchHtml}${widthsHtml}${oneToOneBtn}${pinArmBtn}`);
 }
 
 export function renderSplitDocPane(state: AppState, packet: PacketItem | undefined): void {
   const dict = dictionaries[state.locale];
-  $("split-doc-label").textContent = dict.docLabel;
+  const labelEl = $("split-doc-label");
+  if (labelEl.textContent !== dict.docLabel) labelEl.textContent = dict.docLabel;
   const select = $("split-doc-select") as HTMLSelectElement;
-  select.setAttribute("aria-label", dict.docSelectAria);
+  if (select.getAttribute("aria-label") !== dict.docSelectAria) {
+    select.setAttribute("aria-label", dict.docSelectAria);
+  }
   const main = $("split-doc-main");
 
   if (!packet) {
-    select.innerHTML = "";
-    main.innerHTML = renderSplitDocHtml(undefined, { locale: state.locale });
+    setInnerHtmlCached(select, "");
+    setInnerHtmlCached(main, renderSplitDocHtml(undefined, { locale: state.locale }));
     return;
   }
   const mdFiles = filterVisiblePacketFiles(packet.files).filter((f) => f.kind === "markdown");
   if (mdFiles.length === 0) {
-    select.innerHTML = "";
-    main.innerHTML = renderSplitDocHtml(undefined, { locale: state.locale });
+    setInnerHtmlCached(select, "");
+    setInnerHtmlCached(main, renderSplitDocHtml(undefined, { locale: state.locale }));
     return;
   }
 
@@ -392,18 +477,22 @@ export function renderSplitDocPane(state: AppState, packet: PacketItem | undefin
     mdFiles[0]!;
   state.splitDocRel = chosen.relPath;
 
-  select.innerHTML = mdFiles
+  const optionsHtml = mdFiles
     .map(
       (file) =>
         `<option value="${esc(file.relPath)}"${file.relPath === chosen.relPath ? " selected" : ""}>${esc(fileBasename(file.relPath))}</option>`,
     )
     .join("");
+  setInnerHtmlCached(select, optionsHtml);
 
   const doc = state.docs.get(`${packet.root}:${chosen.relPath}`);
-  main.innerHTML = renderSplitDocHtml(doc, {
-    locale: state.locale,
-    readOnlyBanner: packet.root === "iterations" || packet.standalone ? dict.readOnlyHint : null,
-  });
+  setInnerHtmlCached(
+    main,
+    renderSplitDocHtml(doc, {
+      locale: state.locale,
+      readOnlyBanner: packet.root === "iterations" || packet.standalone ? dict.readOnlyHint : null,
+    }),
+  );
 }
 
 export function renderProtoStage(state: AppState, packet: PacketItem | undefined): void {
@@ -414,10 +503,11 @@ export function renderProtoStage(state: AppState, packet: PacketItem | undefined
     state.slotP2Rel,
     state.activeProtoSlot,
   );
-  surface.dataset.layout = layout;
+  if (surface.dataset.layout !== layout) surface.dataset.layout = layout;
 
   syncOneSlot(slots.p1, packet, state.slotP1Rel, state);
   syncOneSlot(slots.p2, packet, state.slotP2Rel, state);
+  applySlotScales(state, [slots.p1, slots.p2]);
 
   if (state.splitMode === "doc-proto") {
     renderSplitDocPane(state, packet);
@@ -426,8 +516,7 @@ export function renderProtoStage(state: AppState, packet: PacketItem | undefined
 }
 
 export function updateProtoScalesOnly(state: AppState): void {
-  applySlotScale(slots.p1, state);
-  applySlotScale(slots.p2, state);
+  applySlotScales(state, [slots.p1, slots.p2]);
 }
 
 export function getProtoSlotMountCount(slot: "p1" | "p2"): number {
@@ -441,5 +530,11 @@ export function resetProtoSlots(): void {
     slots[key].currentSrc = null;
     slots[key].relPath = null;
     slots[key].mountCount = 0;
+    slots[key].lastScaleKey = null;
+    slots[key].lastHudDotClass = null;
+    slots[key].lastHudBadgeText = null;
+    slots[key].lastIframeTitle = null;
+    slots[key].lastPinArmed = null;
+    slots[key].lastPinTitle = null;
   }
 }

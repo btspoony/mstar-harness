@@ -220,26 +220,43 @@ type LoadDocumentOutcome =
   | { ok: true; document: ViewRenderedDocument }
   | { ok: false; status: number; refusal?: ViewRefusal; error?: string };
 
+const inFlightDocuments = new Map<string, Promise<LoadDocumentOutcome>>();
+
 export async function loadDocument(root: ViewRoot, relPath: string): Promise<LoadDocumentOutcome> {
-  try {
-    const res = await fetchWithTimeout(
-      `/api/document?root=${encodeURIComponent(root)}&relPath=${encodeURIComponent(relPath)}`,
-    );
-    const body = await res.json().catch(() => null);
-    if (!res.ok || body?.ok === false) {
+  const key = `${root}:${relPath}`;
+  const existing = inFlightDocuments.get(key);
+  if (existing) return existing;
+
+  const pending = (async (): Promise<LoadDocumentOutcome> => {
+    try {
+      const res = await fetchWithTimeout(
+        `/api/document?root=${encodeURIComponent(root)}&relPath=${encodeURIComponent(relPath)}`,
+      );
+      const body = await res.json().catch(() => null);
+      if (!res.ok || body?.ok === false) {
+        return {
+          ok: false,
+          status: res.status,
+          refusal: (body?.refusal ?? (body && typeof body.code === "string" ? body : undefined)) as ViewRefusal | undefined,
+        };
+      }
+      return { ok: true, document: (body?.document ?? body) as ViewRenderedDocument };
+    } catch (error) {
       return {
         ok: false,
-        status: res.status,
-        refusal: (body?.refusal ?? (body && typeof body.code === "string" ? body : undefined)) as ViewRefusal | undefined,
+        status: 0,
+        error: error instanceof Error ? error.message : String(error),
       };
     }
-    return { ok: true, document: (body?.document ?? body) as ViewRenderedDocument };
-  } catch (error) {
-    return {
-      ok: false,
-      status: 0,
-      error: error instanceof Error ? error.message : String(error),
-    };
+  })();
+
+  inFlightDocuments.set(key, pending);
+  try {
+    return await pending;
+  } finally {
+    if (inFlightDocuments.get(key) === pending) {
+      inFlightDocuments.delete(key);
+    }
   }
 }
 

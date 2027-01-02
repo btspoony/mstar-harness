@@ -55,6 +55,7 @@ import {
 } from "./stage-evidence";
 import { renderHistoryPane } from "./stage-history";
 import {
+  clearStageTools,
   reconcileProtoSlotsAfterRefresh,
   renderProtoStage,
   renderSplitDocPane,
@@ -240,8 +241,113 @@ let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let copyLinkTimer: ReturnType<typeof setTimeout> | undefined;
 let copyOrcheTimer: ReturnType<typeof setTimeout> | undefined;
 let curtainDragging = false;
+let curtainShellEl: HTMLElement | null = null;
+let curtainReadoutEl: HTMLElement | null = null;
+let curtainRect: DOMRect | null = null;
+let curtainRafId: number | null = null;
+let pendingCurtainX = 0;
+let resizeRafId: number | null = null;
+let pendingResizeWidth = 0;
+let searchRafId: number | null = null;
+let evidSearchRafId: number | null = null;
+let issueSearchTimer: ReturnType<typeof setTimeout> | undefined;
+let tocScrollRafId: number | null = null;
+let activeTocId: string | null = null;
 let lastFocusBeforeOverlay: HTMLElement | null = null;
 let navSegHtmlCache = "";
+let lastSyncedProtoKey: string | null = null;
+let lastPrefetchedDocKey: string | null = null;
+const embedChromeHtmlCache = new WeakMap<HTMLElement, string>();
+
+function setCachedInnerHtml(el: HTMLElement, cache: WeakMap<HTMLElement, string>, html: string): void {
+  if (cache.get(el) === html) return;
+  el.innerHTML = html;
+  cache.set(el, html);
+}
+
+function setButtonIcon(el: HTMLElement, name: Parameters<typeof iconSvg>[0]): void {
+  if (el.dataset.iconName === name) return;
+  el.innerHTML = iconSvg(name);
+  el.dataset.iconName = name;
+}
+
+function updateTocScrollspy(): void {
+  const docToc = document.getElementById("doc-toc");
+  const docMain = document.getElementById("doc-main");
+  if (!docToc || !docMain || docToc.hidden) return;
+  const buttons = docToc.querySelectorAll<HTMLButtonElement>("button[data-scroll-id]");
+  if (buttons.length === 0) return;
+
+  const threshold = docMain.getBoundingClientRect().top + 48;
+  let nextId: string | null = null;
+  for (let i = 0; i < buttons.length; i++) {
+    const id = buttons[i]!.dataset.scrollId;
+    if (!id) continue;
+    if (nextId === null) nextId = id;
+    const heading = document.getElementById(id);
+    if (!heading) continue;
+    if (heading.getBoundingClientRect().top <= threshold) {
+      nextId = id;
+    } else {
+      break;
+    }
+  }
+  if (nextId === activeTocId) return;
+  activeTocId = nextId;
+  for (let i = 0; i < buttons.length; i++) {
+    const btn = buttons[i]!;
+    btn.classList.toggle("is-active", btn.dataset.scrollId === nextId);
+  }
+}
+
+function scheduleTocScrollspy(): void {
+  if (tocScrollRafId !== null) return;
+  tocScrollRafId = requestAnimationFrame(() => {
+    tocScrollRafId = null;
+    updateTocScrollspy();
+  });
+}
+
+function applyCurtainFromCachedRect(clientX: number): void {
+  if (!curtainShellEl || !curtainRect || curtainRect.width <= 0) {
+    setCurtainFromClientX(state, clientX);
+    return;
+  }
+  const raw = ((clientX - curtainRect.left) / curtainRect.width) * 100;
+  const pct = Math.max(0, Math.min(100, raw));
+  state.curtainPct = pct;
+  curtainShellEl.style.setProperty("--curtain", `${pct}%`);
+  const range = document.querySelector<HTMLInputElement>("[data-curtain-range]");
+  if (range) range.value = String(Math.round(pct));
+  if (curtainReadoutEl) curtainReadoutEl.textContent = `${Math.round(pct)}%`;
+}
+
+function schedulePrimaryContractPrefetch(packet: PacketItem | undefined): void {
+  if (!packet || !state.apiMode || state.stageView !== "proto" || state.splitMode !== "single") return;
+  const mdFiles = filterVisiblePacketFiles(packet.files).filter((f) => f.kind === "markdown");
+  const primary =
+    mdFiles.find((f) => f.relPath.includes("goal-contract") || f.relPath.includes("delivery-compass")) ??
+    mdFiles[0];
+  if (!primary) return;
+  const key = `${packet.root}:${primary.relPath}`;
+  if (state.docs.has(key) || lastPrefetchedDocKey === key) return;
+  lastPrefetchedDocKey = key;
+
+  const run = () => {
+    if (!state.apiMode || state.docs.has(key)) return;
+    void loadDocument(packet.root, primary.relPath).then((res) => {
+      if (res.ok) state.docs.set(key, res.document);
+    });
+  };
+  const win = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  };
+  if (typeof win.requestIdleCallback === "function") {
+    win.requestIdleCallback(run, { timeout: 1500 });
+  } else {
+    queueMicrotask(run);
+  }
+}
 
 function navGateInput() {
   return {
@@ -401,15 +507,19 @@ function rebuildReceipts(records: readonly OwnerDecisionRecord[], activeIds?: Re
   const superseded = new Set(
     records.map((r) => r.supersedes).filter((id): id is string => typeof id === "string"),
   );
+  const cardByKey = new Map<string, DecisionItem>();
+  for (let i = 0; i < state.decisions.length; i++) {
+    const d = state.decisions[i]!;
+    cardByKey.set(`${d.bundleId}::${d.decisionKey}`, d);
+  }
   state.receipts = records.map((record) => {
-    const card = state.decisions.find(
-      (d) => d.bundleId === record.bundleId && d.decisionKey === record.decisionKey,
-    );
+    const key = `${record.bundleId}::${record.decisionKey}`;
+    const card = cardByKey.get(key);
     const isActive = activeIds ? activeIds.has(record.decisionId) : !superseded.has(record.decisionId);
     return {
       id: record.receiptId,
       recordId: record.decisionId,
-      decisionId: card?.id ?? `${record.bundleId}::${record.decisionKey}`,
+      decisionId: card?.id ?? key,
       bundleId: record.bundleId,
       targetRevision: record.targetRevision,
       action: record.action,
@@ -656,17 +766,21 @@ function renderChrome(): void {
   const embedSlot = $("embed-chrome-slot");
   embedSlot.hidden = state.embedMode === null;
   if (state.embedMode) {
-    embedSlot.innerHTML = renderEmbedChrome({
-      mode: state.embedMode,
-      tabs: navTabs,
-      active: state.navTab,
-      theme: state.theme,
-      locale: state.locale,
-      pathname: window.location.pathname,
-      search: window.location.search,
-    });
-  } else if (embedSlot.innerHTML !== "") {
-    embedSlot.innerHTML = "";
+    setCachedInnerHtml(
+      embedSlot,
+      embedChromeHtmlCache,
+      renderEmbedChrome({
+        mode: state.embedMode,
+        tabs: navTabs,
+        active: state.navTab,
+        theme: state.theme,
+        locale: state.locale,
+        pathname: window.location.pathname,
+        search: window.location.search,
+      }),
+    );
+  } else {
+    setCachedInnerHtml(embedSlot, embedChromeHtmlCache, "");
   }
 
   const reviewActive = state.navTab === "review";
@@ -701,7 +815,7 @@ function renderChrome(): void {
 
   const sidebarToggle = $("sidebar-toggle");
   sidebarToggle.hidden = !reviewActive;
-  sidebarToggle.innerHTML = iconSvg("sidebar");
+  setButtonIcon(sidebarToggle, "sidebar");
   sidebarToggle.setAttribute("aria-label", dict.sidebarToggle);
   sidebarToggle.setAttribute("title", dict.sidebarToggle);
   sidebarToggle.setAttribute("aria-expanded", String(state.sidebarOpen && !state.zenMode));
@@ -749,7 +863,7 @@ function renderChrome(): void {
   const toolsBtn = $("tools-btn");
   const hasProto = pkt ? pkt.files.some((f) => f.kind === "prototype") : false;
   toolsBtn.hidden = !(state.dockMode === "bottom" && state.stageView === "proto" && hasProto);
-  toolsBtn.innerHTML = iconSvg("sliders");
+  setButtonIcon(toolsBtn, "sliders");
   toolsBtn.setAttribute("aria-label", dict.toolsAria);
   toolsBtn.setAttribute("title", dict.toolsBtn);
 
@@ -760,17 +874,17 @@ function renderChrome(): void {
   }
 
   const themeBtn = $("theme-toggle-btn");
-  themeBtn.innerHTML = iconSvg(state.theme === "dark" ? "sun" : "moon");
+  setButtonIcon(themeBtn, state.theme === "dark" ? "sun" : "moon");
   themeBtn.setAttribute("aria-label", dict.themeToggle);
   themeBtn.setAttribute("title", dict.themeToggle);
 
   const shortcutsBtn = $("shortcuts-btn");
-  shortcutsBtn.innerHTML = iconSvg("keyboard");
+  setButtonIcon(shortcutsBtn, "keyboard");
   shortcutsBtn.setAttribute("aria-label", dict.shortcutsBtn);
   shortcutsBtn.setAttribute("title", dict.shortcutsTitle);
 
   const dockToggle = $("dock-toggle-btn");
-  dockToggle.innerHTML = iconSvg("panelRight");
+  setButtonIcon(dockToggle, "panelRight");
   dockToggle.setAttribute("aria-label", dict.dockToggle);
   dockToggle.setAttribute("title", dict.dockToggle);
   dockToggle.setAttribute("aria-expanded", String(state.dockMode === "wide" ? state.dockOpen : state.sheetOpen));
@@ -862,27 +976,38 @@ function renderStage(): void {
   if (visibility.bundle) $("stage").dataset.bundlePrimary = "1";
   else delete $("stage").dataset.bundlePrimary;
 
+  const p1File = pkt && state.slotP1Rel ? pkt.files.find((f) => f.relPath === state.slotP1Rel) : undefined;
+  const p2File = pkt && state.slotP2Rel ? pkt.files.find((f) => f.relPath === state.slotP2Rel) : undefined;
+  const protoSlotIdentity = `${pkt?.bundleId ?? ""}|${state.slotP1Rel ?? ""}:${p1File?.mtimeMs ?? ""}|${state.slotP2Rel ?? ""}:${p2File?.mtimeMs ?? ""}`;
+  const syncHiddenProto = () => {
+    if (protoSlotIdentity !== lastSyncedProtoKey) {
+      renderProtoStage(state, pkt);
+      lastSyncedProtoKey = protoSlotIdentity;
+    }
+    clearStageTools();
+  };
+
   if (visibility.bundle) {
-    renderProtoStage(state, pkt);
+    syncHiddenProto();
     return;
   }
 
   if (activeNavTab !== "review") {
     if (visibility.issues) renderIssuesPane();
     if (visibility.milestones) renderMilestonesPane();
-    renderProtoStage(state, pkt);
+    syncHiddenProto();
     return;
   }
 
   if (state.stageView === "refusal" && state.refusal) {
     renderRefusalPane(state.refusal);
-    renderProtoStage(state, pkt);
+    syncHiddenProto();
     return;
   }
 
   if (state.stageView === "history") {
     renderHistoryPane(state, scopedReceipts());
-    renderProtoStage(state, pkt);
+    syncHiddenProto();
     return;
   }
 
@@ -890,11 +1015,12 @@ function renderStage(): void {
     mdPane.hidden = false;
     protoSurface.hidden = true;
     const docMain = $("doc-main");
-    docMain.innerHTML = `<button type="button" class="btn btn-sm" data-adhoc-back="1" style="margin-bottom:12px;">${esc(dict.backToDoc)}</button>${renderDocumentCardHtml(
+    docMain.innerHTML = `<button type="button" class="btn btn-sm adhoc-back-btn" data-adhoc-back="1">${esc(dict.backToDoc)}</button>${renderDocumentCardHtml(
       state.adhocDoc.doc,
       { locale: state.locale },
     )}`;
     $("doc-toc").hidden = true;
+    clearStageTools();
     return;
   }
 
@@ -903,14 +1029,14 @@ function renderStage(): void {
       (f) => f.kind === "image" && f.relPath === state.activeFileRel,
     );
     renderEvidencePane(pkt, state, selectedImage);
-    renderProtoStage(state, pkt);
+    syncHiddenProto();
     return;
   }
 
   if (state.stageView === "report" && pkt) {
     const reportFile = pkt.files.find((f) => f.kind === "report" && f.relPath === state.activeFileRel);
     renderReportPane(pkt, reportFile, state);
-    renderProtoStage(state, pkt);
+    syncHiddenProto();
     return;
   }
 
@@ -927,11 +1053,15 @@ function renderStage(): void {
       loadError: state.loadError,
       readOnlyBanner,
     });
-    renderProtoStage(state, pkt);
+    activeTocId = null;
+    scheduleTocScrollspy();
+    syncHiddenProto();
     return;
   }
 
   renderProtoStage(state, pkt);
+  lastSyncedProtoKey = protoSlotIdentity;
+  schedulePrimaryContractPrefetch(pkt);
 }
 
 function renderAll(): void {
@@ -1226,7 +1356,10 @@ async function copyDeeplink(): Promise<void> {
 async function refreshFromServer(): Promise<void> {
   if (!state.apiMode) return;
   const prevPacket = activePacket();
-  const pOutcome = await bootPackets({ refresh: true });
+  const [pOutcome, dOutcome] = await Promise.all([
+    bootPackets({ refresh: true }),
+    loadDecisions({ refresh: true }),
+  ]);
   if (pOutcome.kind === "api") {
     state.packets = pOutcome.packets;
     state.readOnly = pOutcome.readOnly;
@@ -1239,7 +1372,6 @@ async function refreshFromServer(): Promise<void> {
     renderAll();
     return;
   }
-  const dOutcome = await loadDecisions({ refresh: true });
   if (dOutcome.ok) {
     const prevDecisions = state.decisions;
     state.serverPending = new Set(dOutcome.pending.map((d) => d.id));
@@ -1283,6 +1415,8 @@ async function refreshFromServer(): Promise<void> {
   }
   sessionStore.setItem(PINS_STORAGE_KEY, JSON.stringify(state.pins));
   state.docs.clear();
+  lastPrefetchedDocKey = null;
+  lastSyncedProtoKey = null;
   state.sseDirty = false;
   renderAll();
   const pkt = activePacket();
@@ -1385,10 +1519,15 @@ function savePinDraft(): void {
     }
   }
   state.pinDraft = null;
-  renderAll();
+  const pkt = activePacket();
+  renderDecisionDock(state, pkt);
+  if (state.stageView === "proto" && state.navTab === "review") {
+    renderProtoStage(state, pkt);
+  }
 }
 
 function applyResponsiveMode(width: number): void {
+  curtainRect = null;
   const wide =
     typeof window.matchMedia === "function"
       ? window.matchMedia("(min-width: 1200px)").matches
@@ -1606,6 +1745,20 @@ function bindEvents(): void {
       renderSidebar(state, activePacket());
       return;
     }
+    if (closest("[data-clear-search]")) {
+      if (searchRafId !== null) {
+        cancelAnimationFrame(searchRafId);
+        searchRafId = null;
+      }
+      setPacketFilter({ search: "" });
+      const searchInput = document.getElementById("search-input") as HTMLInputElement | null;
+      if (searchInput) {
+        searchInput.value = "";
+        searchInput.focus();
+      }
+      renderSidebar(state, activePacket());
+      return;
+    }
     if (closest("#needs-decision-filter-btn")) {
       setPacketFilter({ pendingOnly: !state.pendingOnly });
       renderSidebar(state, activePacket());
@@ -1751,7 +1904,11 @@ function bindEvents(): void {
       const id = delPinBtn.dataset.delPin!;
       state.pins = removePin(sessionStore, id);
       state.pinAnchors.delete(id);
-      renderAll();
+      const pkt = activePacket();
+      renderDecisionDock(state, pkt);
+      if (state.stageView === "proto" && state.navTab === "review") {
+        renderProtoStage(state, pkt);
+      }
       return;
     }
     if (closest("[data-clear-pins]")) {
@@ -1765,7 +1922,10 @@ function bindEvents(): void {
         state.pins = clearPins(sessionStore);
         state.pinAnchors.clear();
       }
-      renderAll();
+      renderDecisionDock(state, pkt);
+      if (state.stageView === "proto" && state.navTab === "review") {
+        renderProtoStage(state, pkt);
+      }
       return;
     }
 
@@ -1881,10 +2041,21 @@ function bindEvents(): void {
     const el = event.target as HTMLInputElement | HTMLTextAreaElement;
     if (el.dataset.issueFilter === "query") {
       state.issueFilters = { ...state.issueFilters, query: el.value };
-      renderIssuesPane();
+      if ((event as InputEvent).isComposing === true) return;
+      clearTimeout(issueSearchTimer);
+      issueSearchTimer = setTimeout(() => {
+        issueSearchTimer = undefined;
+        renderIssuesPane();
+      }, 32);
     } else if (el.id === "search-input") {
       setPacketFilter({ search: el.value });
-      renderSidebar(state, activePacket());
+      if ((event as InputEvent).isComposing === true) return;
+      if (searchRafId === null) {
+        searchRafId = requestAnimationFrame(() => {
+          searchRafId = null;
+          renderSidebar(state, activePacket());
+        });
+      }
     } else if (el.dataset.dNote) {
       state.draftNote.set(el.dataset.dNote, el.value);
       if (el instanceof HTMLTextAreaElement) autoGrowTextarea(el);
@@ -1892,12 +2063,16 @@ function bindEvents(): void {
       const caret = el.selectionStart;
       state.evidScenarioQuery = el.value;
       if ((event as InputEvent).isComposing === true) return;
-      renderStage();
-      const next = document.querySelector<HTMLInputElement>("[data-evid-scenario-search]");
-      if (next) {
-        next.focus();
-        if (caret !== null) next.setSelectionRange(caret, caret);
-      }
+      if (evidSearchRafId !== null) cancelAnimationFrame(evidSearchRafId);
+      evidSearchRafId = requestAnimationFrame(() => {
+        evidSearchRafId = null;
+        renderStage();
+        const next = document.querySelector<HTMLInputElement>("[data-evid-scenario-search]");
+        if (next) {
+          next.focus();
+          if (caret !== null) next.setSelectionRange(caret, caret);
+        }
+      });
     } else if (el.id === "pin-text-input" && state.pinDraft) {
       state.pinDraft.text = el.value;
       if (el instanceof HTMLTextAreaElement) autoGrowTextarea(el);
@@ -1913,10 +2088,31 @@ function bindEvents(): void {
 
   document.addEventListener("compositionend", (event) => {
     const el = event.target as HTMLElement | null;
-    if (el?.dataset?.evidScenarioSearch === undefined) return;
+    if (!el) return;
+    if (el.id === "search-input") {
+      setPacketFilter({ search: (el as HTMLInputElement).value });
+      if (searchRafId !== null) {
+        cancelAnimationFrame(searchRafId);
+        searchRafId = null;
+      }
+      renderSidebar(state, activePacket());
+      return;
+    }
+    if (el.dataset?.issueFilter === "query") {
+      state.issueFilters = { ...state.issueFilters, query: (el as HTMLInputElement).value };
+      clearTimeout(issueSearchTimer);
+      issueSearchTimer = undefined;
+      renderIssuesPane();
+      return;
+    }
+    if (el.dataset?.evidScenarioSearch === undefined) return;
     const input = el as HTMLInputElement;
     const caret = input.selectionStart;
     state.evidScenarioQuery = input.value;
+    if (evidSearchRafId !== null) {
+      cancelAnimationFrame(evidSearchRafId);
+      evidSearchRafId = null;
+    }
     renderStage();
     const next = document.querySelector<HTMLInputElement>("[data-evid-scenario-search]");
     if (next) {
@@ -1980,17 +2176,35 @@ function bindEvents(): void {
     true,
   );
 
+  $("doc-main").addEventListener("scroll", scheduleTocScrollspy, { passive: true });
+
   document.addEventListener("pointerdown", (event) => {
     if (!(event.target as HTMLElement).closest("[data-curtain-handle]")) return;
     curtainDragging = true;
+    curtainShellEl = document.querySelector<HTMLElement>("[data-curtain-shell]");
+    curtainReadoutEl = document.querySelector<HTMLElement>("[data-curtain-readout]");
+    curtainRect = curtainShellEl?.getBoundingClientRect() ?? null;
     event.preventDefault();
-    setCurtainFromClientX(state, event.clientX);
+    applyCurtainFromCachedRect(event.clientX);
   });
   window.addEventListener("pointermove", (event) => {
-    if (curtainDragging) setCurtainFromClientX(state, event.clientX);
+    if (!curtainDragging) return;
+    pendingCurtainX = event.clientX;
+    if (curtainRafId !== null) return;
+    curtainRafId = requestAnimationFrame(() => {
+      curtainRafId = null;
+      if (curtainDragging) applyCurtainFromCachedRect(pendingCurtainX);
+    });
   });
   const stopDrag = () => {
     curtainDragging = false;
+    curtainShellEl = null;
+    curtainReadoutEl = null;
+    curtainRect = null;
+    if (curtainRafId !== null) {
+      cancelAnimationFrame(curtainRafId);
+      curtainRafId = null;
+    }
   };
   window.addEventListener("pointerup", stopDrag);
   window.addEventListener("pointercancel", stopDrag);
@@ -2214,18 +2428,29 @@ async function boot(): Promise<void> {
     if (cleaned !== null) window.history.replaceState(null, "", cleaned);
   }
 
+  bindEvents();
   applyResponsiveMode(window.innerWidth || 1440);
+  renderChrome();
+
+  const scheduleResizeMode = (width: number) => {
+    pendingResizeWidth = width;
+    if (resizeRafId !== null) return;
+    resizeRafId = requestAnimationFrame(() => {
+      resizeRafId = null;
+      applyResponsiveMode(pendingResizeWidth);
+    });
+  };
   if (typeof ResizeObserver !== "undefined") {
     const observer = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect?.width ?? window.innerWidth;
-      applyResponsiveMode(width);
+      scheduleResizeMode(width);
     });
     observer.observe($("workbench"));
   } else {
-    window.addEventListener("resize", () => applyResponsiveMode(window.innerWidth));
+    window.addEventListener("resize", () => scheduleResizeMode(window.innerWidth));
   }
 
-  const pOutcome = await bootPackets();
+  const [pOutcome, dOutcome] = await Promise.all([bootPackets(), loadDecisions()]);
   if (pOutcome.kind === "error") {
     state.packets = [];
     state.decisions = [];
@@ -2241,7 +2466,6 @@ async function boot(): Promise<void> {
       pathname: window.location.pathname,
       onUpdate: () => renderStage(),
     });
-    const dOutcome = await loadDecisions();
     if (dOutcome.ok) {
       state.decisions = dOutcome.all;
       state.serverPending = new Set(dOutcome.pending.map((d) => d.id));
@@ -2254,7 +2478,6 @@ async function boot(): Promise<void> {
     applyInitialTargetResolution(parsedLoc);
   }
 
-  bindEvents();
   renderAll();
 
   const pkt = activePacket();

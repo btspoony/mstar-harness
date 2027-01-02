@@ -3,9 +3,10 @@ import {
   buildPromoteDraftCommand,
   buildResolveMemoCommand,
   classifyDecisionActionTone,
+  indexReceiptsByDecision,
   isDecisionDecided,
   isReceiptStale,
-  selectActiveReceipt,
+  selectActiveReceiptFromIndex,
   systemDecisionLabels,
 } from "./decisions";
 import { dictionaries, formatCount, localizeDecision, type Locale } from "./locale";
@@ -18,8 +19,17 @@ import {
   isCurrentRoundPin,
   type ReviewPin,
 } from "./state";
-import { $, autoGrowTextarea, esc, iconSvg } from "./dom";
+import { $, autoGrowTextareas, esc, iconSvg } from "./dom";
 import type { AppState, DecisionItem, PacketItem, Receipt } from "./types";
+
+const dockHtmlCache = new WeakMap<HTMLElement, string>();
+
+function setDockHtml(el: HTMLElement, html: string): boolean {
+  if (dockHtmlCache.get(el) === html) return false;
+  el.innerHTML = html;
+  dockHtmlCache.set(el, html);
+  return true;
+}
 
 function renderSummaryRowHtml(r: Receipt, locale: Locale): string {
   const tone = classifyDecisionActionTone(r.action);
@@ -77,21 +87,23 @@ function renderSkillPreviewHtml(decision: DecisionItem, locale: Locale): string 
     rows.push(`<div class="summary-row"><span class="summary-key">${esc(isZh ? "覆盖路径" : "Covered")}</span><span class="mono">${esc(preview.coveredPaths.join(", "))}</span></div>`);
   }
   if (rows.length === 0) return "";
-  return `<div class="summary-list" style="margin:6px 0;">${rows.join("")}</div>`;
+  return `<div class="summary-list skill-preview-list">${rows.join("")}</div>`;
 }
 
 function decisionCardState(
   decision: DecisionItem,
   state: AppState,
+  receiptIndex: ReadonlyMap<string, readonly Receipt[]>,
 ): {
   decided: boolean;
   formOpen: boolean;
   cardState: "approved" | "changes_requested" | "pending" | "neutral";
   badgeTone: string;
   badgeLabel: string;
+  receipt: Receipt | undefined;
 } {
   const dict = dictionaries[state.locale];
-  const receipt = selectActiveReceipt(state.receipts, decision.id, decision.targetRevision);
+  const receipt = selectActiveReceiptFromIndex(receiptIndex, decision.id, decision.targetRevision);
   const decided = isDecisionDecided(decision.id, receipt, decision, {
     apiMode: state.apiMode,
     serverPending: state.serverPending,
@@ -104,6 +116,7 @@ function decisionCardState(
       cardState: "pending",
       badgeTone: "tone-warning",
       badgeLabel: dict.pendingOwner,
+      receipt,
     };
   }
   const tone = receipt ? classifyDecisionActionTone(receipt.action) : "pending";
@@ -114,6 +127,7 @@ function decisionCardState(
       cardState: "changes_requested",
       badgeTone: "tone-warning",
       badgeLabel: dict.stateChangesRequested,
+      receipt,
     };
   }
   if (tone === "approved") {
@@ -123,6 +137,7 @@ function decisionCardState(
       cardState: "approved",
       badgeTone: "tone-success",
       badgeLabel: dict.stateApproved,
+      receipt,
     };
   }
   return {
@@ -131,26 +146,31 @@ function decisionCardState(
     cardState: "pending",
     badgeTone: "tone-warning",
     badgeLabel: dict.statePending,
+    receipt,
   };
 }
 
-function renderDecisionCardHtml(decision: DecisionItem, state: AppState, readonly: boolean): string {
+function renderDecisionCardHtml(
+  decision: DecisionItem,
+  state: AppState,
+  readonly: boolean,
+  receiptIndex: ReadonlyMap<string, readonly Receipt[]>,
+  supersededCounts: ReadonlyMap<string, number>,
+): { html: string; decided: boolean } {
   const dict = dictionaries[state.locale];
   const d = localizeDecision(decision, state.locale);
-  const meta = decisionCardState(decision, state);
+  const meta = decisionCardState(decision, state, receiptIndex);
   const focused = state.focusedDecisionId === d.id;
   const locked = readonly || state.submitting.has(d.id);
-  const latestReceipt = selectActiveReceipt(state.receipts, d.id);
-  const receipt = selectActiveReceipt(state.receipts, d.id, d.targetRevision);
+  const latestReceipt = selectActiveReceiptFromIndex(receiptIndex, d.id);
+  const receipt = meta.receipt;
   const staleHtml =
     latestReceipt && isReceiptStale(latestReceipt, d, state.apiMode)
       ? `<div class="d-stale-banner" role="status">${esc(
           dict.staleNotice.replace("{from}", latestReceipt.targetRevision).replace("{to}", d.targetRevision),
         )}</div>`
       : "";
-  const historyCount = state.receipts.filter(
-    (r) => r.decisionId === d.id && r.status === "superseded",
-  ).length;
+  const historyCount = supersededCounts.get(d.id) ?? 0;
   const historyLine =
     historyCount > 0
       ? `<div class="dcard-foot">${esc(
@@ -186,21 +206,24 @@ function renderDecisionCardHtml(decision: DecisionItem, state: AppState, readonl
           <span class="hud-sub">${esc(dict.resolveMemoHint)}</span>
         </div>`
       : "";
-    return `<article class="dcard${focused ? " is-focused" : ""}" id="dcard-${esc(d.id)}" data-state="${meta.cardState}">
+    return {
+      decided: meta.decided,
+      html: `<article class="dcard${focused ? " is-focused" : ""}" id="dcard-${esc(d.id)}" data-state="${meta.cardState}">
       ${head}
-      <div class="dcard-foot">
+      <div class="dcard-foot dcard-receipt">
         <span class="status ${tone === "changes_requested" ? "tone-warning" : tone === "approved" ? "tone-success" : "tone-warning"}">
           <strong>${esc(actionDisplayLabel(receipt?.action ?? "", state.locale))}</strong>${chosenOption ? ` — ${esc(chosenOption)}` : ""}
         </span>
-        ${receipt?.note ? `<div class="dcard-prompt" style="margin-top:4px;">${esc(receipt.note)}</div>` : ""}
-        <div class="mono" style="margin-top:4px;">${esc(receipt?.id ?? "")} · ${esc(receipt?.targetRevision ?? "")} · ${esc(receipt?.timestamp ?? "")}</div>
+        ${receipt?.note ? `<div class="dcard-receipt-note">${esc(receipt.note)}</div>` : ""}
+        <div class="dcard-receipt-meta mono">${esc(receipt?.id ?? "")} · ${esc(receipt?.targetRevision ?? "")} · ${esc(receipt?.timestamp ?? "")}</div>
       </div>
       ${cmdBox}
       <div class="dcard-actions">
         <button type="button" class="btn btn-sm" data-d-revise="${esc(d.id)}"${locked ? " disabled" : ""}>${esc(dict.revise)}</button>
       </div>
       ${historyLine}
-    </article>`;
+    </article>`,
+    };
   }
 
   const note = state.draftNote.get(d.id) ?? "";
@@ -217,7 +240,7 @@ function renderDecisionCardHtml(decision: DecisionItem, state: AppState, readonl
       { id: "approve", label: labels.primaryActionLabel },
       { id: "request-changes", label: labels.secondaryActionLabel },
     ];
-    controls = `<div class="intent-box" role="radiogroup" aria-label="${esc(d.title)}">
+    controls = `<div class="intent-box intent-seg" role="radiogroup" aria-label="${esc(d.title)}">
         ${intents
           .map(
             (item) => `<label><input type="radio" name="intent-${esc(d.id)}" data-d-intent="${esc(d.id)}|${item.id}"${currentIntent === item.id ? " checked" : ""}${locked ? " disabled" : ""} />${esc(item.label)}</label>`,
@@ -236,7 +259,7 @@ function renderDecisionCardHtml(decision: DecisionItem, state: AppState, readonl
       { id: "lock-direction", label: labels.primaryActionLabel },
       { id: "request-revision", label: labels.secondaryActionLabel },
     ];
-    controls = `<div class="intent-box" role="radiogroup" aria-label="${esc(d.title)}">
+    controls = `<div class="intent-box intent-seg" role="radiogroup" aria-label="${esc(d.title)}">
         ${intents
           .map(
             (item) => `<label><input type="radio" name="intent-${esc(d.id)}" data-d-intent="${esc(d.id)}|${item.id}"${currentIntent === item.id ? " checked" : ""}${locked ? " disabled" : ""} />${esc(item.label)}</label>`,
@@ -256,7 +279,7 @@ function renderDecisionCardHtml(decision: DecisionItem, state: AppState, readonl
       { id: "owner-waive", label: labels.secondaryActionLabel, cls: "btn" },
       { id: "reopen-plan", label: dict.reopenPlan, cls: "btn-warn-outline" },
     ];
-    controls = `<div class="intent-box" role="radiogroup" aria-label="${esc(d.title)}">
+    controls = `<div class="intent-box intent-seg" role="radiogroup" aria-label="${esc(d.title)}">
         ${intents
           .map(
             (item) => `<label><input type="radio" name="intent-${esc(d.id)}" data-d-intent="${esc(d.id)}|${item.id}"${currentIntent === item.id ? " checked" : ""}${locked ? " disabled" : ""} />${esc(item.label)}</label>`,
@@ -279,7 +302,7 @@ function renderDecisionCardHtml(decision: DecisionItem, state: AppState, readonl
       { id: "keep-as-knowledge", label: labels.secondaryActionLabel, cls: "btn-warn-outline" },
       { id: "dismiss", label: labels.tertiaryActionLabel ?? "Dismiss", cls: "btn" },
     ];
-    controls = `<div class="intent-box" role="radiogroup" aria-label="${esc(d.title)}">
+    controls = `<div class="intent-box intent-seg" role="radiogroup" aria-label="${esc(d.title)}">
         ${intents
           .map(
             (item) => `<label><input type="radio" name="intent-${esc(d.id)}" data-d-intent="${esc(d.id)}|${item.id}"${currentIntent === item.id ? " checked" : ""}${locked ? " disabled" : ""} />${esc(item.label)}</label>`,
@@ -313,11 +336,14 @@ function renderDecisionCardHtml(decision: DecisionItem, state: AppState, readonl
       </div>`;
   }
 
-  return `<article class="dcard${focused ? " is-focused" : ""}" id="dcard-${esc(d.id)}" data-state="${meta.cardState}">
+  return {
+    decided: meta.decided,
+    html: `<article class="dcard${focused ? " is-focused" : ""}" id="dcard-${esc(d.id)}" data-state="${meta.cardState}">
     ${head}${staleHtml}${controls}
-    <div class="dcard-foot">${esc(dict.submitShortcutHint)}</div>
+    <div class="dcard-foot dcard-hint">${esc(dict.submitShortcutHint)}</div>
     ${historyLine}
-  </article>`;
+  </article>`,
+  };
 }
 
 export function placeDockShell(state: AppState): void {
@@ -364,13 +390,16 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
   $("dock-collapse-btn").setAttribute("aria-label", dict.collapsePanelAria);
   const rail = $("dock-rail");
   rail.setAttribute("aria-label", dict.dockRailAria);
-  rail.innerHTML = `${iconSvg("panelRight")}<span class="dock-rail-label">${esc(dict.openDecisions)}</span>`;
+  setDockHtml(rail, `${iconSvg("panelRight")}<span class="dock-rail-label">${esc(dict.openDecisions)}</span>`);
 
   const cardsEl = $("dock-cards");
   const readonlyEl = $("dock-readonly-panel");
   const summaryEl = $("dock-summary-panel");
   const pinsEl = $("dock-pins-panel");
   const footEl = $("dock-foot");
+  const progressEl = document.getElementById("dock-progress");
+  const progressLabelEl = document.getElementById("dock-progress-label");
+  const progressFillEl = document.getElementById("dock-progress-fill");
 
   const bundleDecisions = packet
     ? state.decisions.filter((d) => d.bundleId === packet.bundleId)
@@ -378,31 +407,46 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
   const bundleReceipts = packet
     ? state.receipts.filter((r) => r.bundleId === packet.bundleId)
     : [];
+  const receiptIndex = indexReceiptsByDecision(bundleReceipts);
+  const supersededCounts = new Map<string, number>();
+  for (const r of bundleReceipts) {
+    if (r.status === "superseded") {
+      supersededCounts.set(r.decisionId, (supersededCounts.get(r.decisionId) ?? 0) + 1);
+    }
+  }
   const currentReceipts = bundleReceipts.filter((r) => isCurrentRoundReceipt(r, bundleDecisions));
   const priorReceipts = bundleReceipts.filter((r) => !isCurrentRoundReceipt(r, bundleDecisions));
 
+  let cardsChanged = false;
+  let pinsChanged = false;
+  let decidedCount = 0;
+
   if (!packet) {
-    cardsEl.innerHTML = "";
+    cardsChanged = setDockHtml(cardsEl, "");
     readonlyEl.hidden = false;
-    readonlyEl.innerHTML = `<div class="readonly-box">${esc(dict.noPackets)}</div>`;
-    summaryEl.innerHTML = "";
-    pinsEl.innerHTML = "";
-    footEl.innerHTML = "";
+    setDockHtml(readonlyEl, `<div class="readonly-box">${esc(dict.noPackets)}</div>`);
+    setDockHtml(summaryEl, "");
+    pinsChanged = setDockHtml(pinsEl, "");
+    setDockHtml(footEl, "");
   } else {
     if (bundleDecisions.length === 0) {
-      cardsEl.innerHTML = "";
+      cardsChanged = setDockHtml(cardsEl, "");
       readonlyEl.hidden = false;
-      readonlyEl.innerHTML = `<div class="readonly-box">${esc(
-        isReadOnlyPacket ? dict.readOnlyHint : dict.allDecidedHint,
-      )}</div>`;
+      setDockHtml(
+        readonlyEl,
+        `<div class="readonly-box">${esc(isReadOnlyPacket ? dict.readOnlyHint : dict.allDecidedHint)}</div>`,
+      );
     } else {
       readonlyEl.hidden = !isReadOnlyPacket;
       if (isReadOnlyPacket) {
-        readonlyEl.innerHTML = `<div class="ro-banner" role="note">${esc(dict.readOnlyHint)}</div>`;
+        setDockHtml(readonlyEl, `<div class="ro-banner" role="note">${esc(dict.readOnlyHint)}</div>`);
       }
-      cardsEl.innerHTML = bundleDecisions
-        .map((d) => renderDecisionCardHtml(d, state, isReadOnlyPacket))
-        .join("");
+      const rendered = bundleDecisions.map((d) => {
+        const result = renderDecisionCardHtml(d, state, isReadOnlyPacket, receiptIndex, supersededCounts);
+        if (result.decided) decidedCount += 1;
+        return result.html;
+      });
+      cardsChanged = setDockHtml(cardsEl, rendered.join(""));
     }
 
     if (currentReceipts.length > 0 || priorReceipts.length > 0) {
@@ -414,9 +458,12 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
         priorReceipts.length > 0
           ? `<details class="dock-prior-drawer" data-prior-receipts="1"><summary class="dock-prior-summary">${esc(formatCount(dict.priorRounds, priorReceipts.length))}</summary><div class="summary-list">${priorReceipts.map((r) => renderSummaryRowHtml(r, state.locale)).join("")}</div></details>`
           : "";
-      summaryEl.innerHTML = `<div class="dock-sec-title"><span>${esc(dict.decisionsTab)}</span><span class="num">${currentReceipts.length}</span></div>${currentHtml}${priorHtml}`;
+      setDockHtml(
+        summaryEl,
+        `<div class="dock-sec-title"><span>${esc(dict.decisionsTab)}</span><span class="num">${currentReceipts.length}</span></div>${currentHtml}${priorHtml}`,
+      );
     } else {
-      summaryEl.innerHTML = "";
+      setDockHtml(summaryEl, "");
     }
 
     const pinDraftHtml = state.pinDraft
@@ -444,14 +491,59 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
         ? `<details class="dock-prior-drawer" data-prior-pins="1"><summary class="dock-prior-summary">${esc(formatCount(dict.priorRoundPins, priorPins.length))}</summary>${renderPinRowsHtml(priorPins, state.pinAnchors, dict.deletePin)}</details>`
         : "";
 
-    pinsEl.innerHTML = `<div class="dock-sec-title"><span>${esc(dict.pins)}</span><span class="num">${currentPins.length}</span></div>
+    pinsChanged = setDockHtml(
+      pinsEl,
+      `<div class="dock-sec-title"><span>${esc(dict.pins)}</span><span class="num">${currentPins.length}</span></div>
       ${renderPinRowsHtml(currentPins, state.pinAnchors, dict.deletePin) || `<div class="hud-sub">${esc(dict.noPins)}</div>`}
       ${priorPinsHtml}
-      ${pinDraftHtml}`;
+      ${pinDraftHtml}`,
+    );
 
-    footEl.innerHTML = `<button type="button" class="btn btn-sm btn-primary" data-copy-orche="1">${esc(dict.copyOrche)}</button>
+    setDockHtml(
+      footEl,
+      `<button type="button" class="btn btn-sm btn-primary" data-copy-orche="1">${esc(dict.copyOrche)}</button>
       <button type="button" class="btn btn-sm" data-pin-open="${esc(state.activeFileRel || packet.relPath)}">${esc(dict.pinInlineAdd)}</button>
-      ${packetPins.length > 0 ? `<button type="button" class="btn btn-sm" data-clear-pins="1">${esc(dict.clearPins)}</button>` : ""}`;
+      ${packetPins.length > 0 ? `<button type="button" class="btn btn-sm" data-clear-pins="1">${esc(dict.clearPins)}</button>` : ""}`,
+    );
+  }
+
+  if (progressEl) {
+    const showProgress = Boolean(packet) && bundleDecisions.length > 0;
+    progressEl.hidden = !showProgress;
+    if (showProgress) {
+      const total = bundleDecisions.length;
+      const pct = Math.round((decidedCount / total) * 100);
+      const label = (dict.dockProgress ?? "{decided} / {total}")
+        .replace("{decided}", String(decidedCount))
+        .replace("{total}", String(total));
+      if (progressLabelEl) {
+        if (progressLabelEl.textContent !== label) progressLabelEl.textContent = label;
+      } else if (
+        progressFillEl &&
+        typeof document.createElement === "function" &&
+        typeof progressEl.insertBefore === "function"
+      ) {
+        const span = document.createElement("span");
+        span.id = "dock-progress-label";
+        span.className = "hud-sub num";
+        span.textContent = label;
+        progressEl.insertBefore(span, progressEl.firstChild ?? null);
+      }
+      if (progressFillEl && progressFillEl.style.width !== `${pct}%`) {
+        progressFillEl.style.width = `${pct}%`;
+      }
+      progressEl.setAttribute("role", "progressbar");
+      progressEl.setAttribute("aria-valuemin", "0");
+      progressEl.setAttribute("aria-valuemax", String(total));
+      progressEl.setAttribute("aria-valuenow", String(decidedCount));
+      progressEl.setAttribute("aria-label", label);
+      if (!progressFillEl && !progressLabelEl) {
+        setDockHtml(
+          progressEl,
+          `<span class="hud-sub num">${esc(label)}</span><div class="dock-progress-bar"><span class="dock-progress-fill" id="dock-progress-fill" style="width:${pct}%"></span></div>`,
+        );
+      }
+    }
   }
 
   const bottomStatus = $("bottom-status");
@@ -477,9 +569,9 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
           : stats.state === "approved"
             ? dict.stateApproved
             : dict.stateNone;
-    bottomStatus.innerHTML = `<span class="status ${tone}"><span class="sdot ${tone}"></span>${esc(label)}</span>`;
+    setDockHtml(bottomStatus, `<span class="status ${tone}"><span class="sdot ${tone}"></span>${esc(label)}</span>`);
   } else {
-    bottomStatus.innerHTML = "";
+    setDockHtml(bottomStatus, "");
   }
   $("bottom-copy-btn").textContent = dict.copyShort;
   $("bottom-open-btn").textContent = dict.openDecisions;
@@ -488,9 +580,15 @@ export function renderDecisionDock(state: AppState, packet: PacketItem | undefin
 
   placeDockShell(state);
 
-  for (const area of cardsEl.querySelectorAll<HTMLTextAreaElement>("textarea")) {
-    autoGrowTextarea(area);
+  if (cardsChanged || pinsChanged) {
+    const areas: HTMLTextAreaElement[] = [];
+    if (cardsChanged) {
+      for (const area of cardsEl.querySelectorAll<HTMLTextAreaElement>("textarea")) areas.push(area);
+    }
+    if (pinsChanged) {
+      const pinInput = document.getElementById("pin-text-input") as HTMLTextAreaElement | null;
+      if (pinInput) areas.push(pinInput);
+    }
+    if (areas.length > 0) autoGrowTextareas(areas);
   }
-  const pinInput = document.getElementById("pin-text-input") as HTMLTextAreaElement | null;
-  if (pinInput) autoGrowTextarea(pinInput);
 }

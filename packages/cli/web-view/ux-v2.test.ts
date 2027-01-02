@@ -1,9 +1,15 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_FETCH_TIMEOUT_MS } from "./api";
+import { DEFAULT_FETCH_TIMEOUT_MS, loadDocument } from "./api";
 import { assembleViewCss, assertOffline } from "./build";
-import { buildResolveMemoCommand, classifyDecisionActionTone } from "./decisions";
+import {
+  buildResolveMemoCommand,
+  classifyDecisionActionTone,
+  indexReceiptsByDecision,
+  selectActiveReceipt,
+  selectActiveReceiptFromIndex,
+} from "./decisions";
 import { dictionaries } from "./locale";
 import {
   getProtoSlotMountCount,
@@ -1328,5 +1334,251 @@ describe("markdown TOC rail layout, stage container query, depth indentation, an
     expect(receiptStatus).toMatch(/white-space\s*:\s*normal/i);
     expect(receiptStatus).toMatch(/overflow-wrap\s*:\s*anywhere/i);
     expect(receiptStatus).toMatch(/min-width\s*:\s*0/i);
+  });
+});
+
+describe("frontend efficiency & indexing regressions", () => {
+  test("indexReceiptsByDecision and selectActiveReceiptFromIndex match selectActiveReceipt semantics", () => {
+    const receipts: Receipt[] = [
+      {
+        id: "r1",
+        recordId: "rec-1",
+        decisionId: "b1::d1",
+        bundleId: "b1",
+        targetRevision: "r1",
+        action: "approve",
+        note: "",
+        timestamp: "2026-12-25T00:00:00Z",
+        status: "superseded",
+      },
+      {
+        id: "r2",
+        recordId: "rec-2",
+        decisionId: "b1::d1",
+        bundleId: "b1",
+        targetRevision: "r1",
+        action: "request-changes",
+        note: "",
+        timestamp: "2026-12-25T00:01:00Z",
+        status: "active",
+      },
+      {
+        id: "r3",
+        recordId: "rec-3",
+        decisionId: "b1::d1",
+        bundleId: "b1",
+        targetRevision: "r2",
+        action: "approve",
+        note: "",
+        timestamp: "2026-12-25T00:02:00Z",
+        status: "active",
+      },
+    ];
+    const index = indexReceiptsByDecision(receipts);
+    expect(selectActiveReceiptFromIndex(index, "b1::d1")).toEqual(selectActiveReceipt(receipts, "b1::d1"));
+    expect(selectActiveReceiptFromIndex(index, "b1::d1", "r1")).toEqual(selectActiveReceipt(receipts, "b1::d1", "r1"));
+    expect(selectActiveReceiptFromIndex(index, "b1::d1", "r2")).toEqual(selectActiveReceipt(receipts, "b1::d1", "r2"));
+    expect(selectActiveReceiptFromIndex(index, "b1::missing")).toBeUndefined();
+  });
+
+  test("buildPendingInboxItems scales over 100 packets x 300 decisions and invalidates when serverPending mutates", () => {
+    const packets: PacketItem[] = Array.from({ length: 100 }, (_, i) => ({
+      root: "notes" as const,
+      bundleId: `notes:perf-${i}`,
+      title: `Perf ${i}`,
+      relPath: `perf-${i}`,
+      files: [],
+      pendingCount: 0,
+    }));
+    const decisions: DecisionItem[] = [];
+    const receipts: Receipt[] = [];
+    const serverPending = new Set<string>();
+    for (let i = 0; i < 100; i++) {
+      for (let j = 0; j < 3; j++) {
+        const d = makeDecisionItem(`notes:perf-${i}`, `d-${j}`);
+        decisions.push(d);
+        if (i % 3 === 0 && j === 0) {
+          serverPending.add(d.id);
+        } else {
+          receipts.push({
+            ...makeActiveReceipt(d, i % 3 === 1 && j === 0 ? "request-changes" : "approve"),
+            id: `OD-${i}-${j}`,
+            recordId: `rec-${i}-${j}`,
+          });
+        }
+      }
+    }
+
+    const start = performance.now();
+    const ordered = buildPendingInboxItems(packets, decisions, receipts, true, serverPending);
+    const elapsedMs = performance.now() - start;
+
+    expect(ordered).toHaveLength(100);
+    expect(elapsedMs).toBeLessThan(200);
+    for (const item of ordered) {
+      expect(item.stats).toEqual(
+        computePacketDecisionStats(item.packet, decisions, receipts, true, serverPending),
+      );
+    }
+
+    const firstPending = ordered[0]!;
+    expect(firstPending.stats.pending).toBe(1);
+    const firstPendingDecision = decisions.find((d) => d.id === `${firstPending.packet.bundleId}::d-0`)!;
+    const receiptsWithApprove = [
+      ...receipts,
+      {
+        ...makeActiveReceipt(firstPendingDecision, "approve"),
+        id: "OD-resolved-0",
+        recordId: "rec-resolved-0",
+      },
+    ];
+    expect(
+      buildPendingInboxItems(packets, decisions, receiptsWithApprove, true, serverPending).find(
+        (item) => item.packet.bundleId === firstPending.packet.bundleId,
+      )!.stats.pending,
+    ).toBe(1);
+    serverPending.delete(firstPendingDecision.id);
+    const refreshed = buildPendingInboxItems(packets, decisions, receiptsWithApprove, true, serverPending);
+    const updated = refreshed.find((item) => item.packet.bundleId === firstPending.packet.bundleId)!;
+    expect(updated.stats.pending).toBe(0);
+    expect(updated.stats.state).toBe("approved");
+  });
+
+  test("renderProtoStage skips unchanged innerHTML writes, skips hidden slot layout reads, and isolates fresh DOM stubs", () => {
+    resetProtoSlots();
+    const packet: PacketItem = {
+      root: "notes",
+      bundleId: "notes:perf-proto",
+      title: "Perf Proto",
+      relPath: "perf-proto",
+      pendingCount: 0,
+      files: [
+        { relPath: "perf-proto/prototypes/p1.html", kind: "prototype", revision: "p1", sandboxCapability: "cap-p1" },
+        { relPath: "perf-proto/prototypes/p2.html", kind: "prototype", revision: "p2", sandboxCapability: "cap-p2" },
+      ],
+    };
+
+    const runWithTrackedDom = (hiddenSurface: boolean) => {
+      const htmlWrites = new Map<string, number>();
+      const widthReads = new Map<string, number>();
+      const nodes = new Map<string, FakeNode>();
+      const get = (id: string) => {
+        let node = nodes.get(id);
+        if (!node) {
+          node = makeFakeNode("div", id);
+          let htmlVal = "";
+          Object.defineProperty(node, "innerHTML", {
+            get: () => htmlVal,
+            set: (next: string) => {
+              htmlVal = next;
+              htmlWrites.set(id, (htmlWrites.get(id) ?? 0) + 1);
+            },
+            configurable: true,
+          });
+          Object.defineProperty(node, "clientWidth", {
+            get: () => {
+              widthReads.set(id, (widthReads.get(id) ?? 0) + 1);
+              return 1200;
+            },
+            configurable: true,
+          });
+          nodes.set(id, node);
+        }
+        return node;
+      };
+      (get("proto-grid-surface") as unknown as { hidden: boolean }).hidden = hiddenSurface;
+      const origDoc = (globalThis as { document?: unknown }).document;
+      (globalThis as { document?: unknown }).document = {
+        getElementById: get,
+        createElement: (tag: string) => makeFakeNode(tag),
+      };
+      try {
+        const state = makeAppState({ packets: [packet], activePacketId: packet.bundleId });
+        syncProtoSlotsForPacket(state, packet);
+        renderProtoStage(state, packet);
+        const firstToolsWrites = htmlWrites.get("stage-tools") ?? 0;
+        const firstPinsWrites = htmlWrites.get("pins-p2") ?? 0;
+        const firstP1Reads = widthReads.get("vp-p1") ?? 0;
+        const firstP2Reads = widthReads.get("vp-p2") ?? 0;
+        const mounts = getProtoSlotMountCount("p2");
+        const iframe = get("box-p2").querySelector("iframe.proto-iframe");
+
+        renderProtoStage(state, packet);
+        return {
+          firstToolsWrites,
+          secondToolsWrites: htmlWrites.get("stage-tools") ?? 0,
+          firstPinsWrites,
+          secondPinsWrites: htmlWrites.get("pins-p2") ?? 0,
+          firstP1Reads,
+          firstP2Reads,
+          secondP2Reads: widthReads.get("vp-p2") ?? 0,
+          mountsAfter: getProtoSlotMountCount("p2"),
+          mountsBefore: mounts,
+          sameIframe: get("box-p2").querySelector("iframe.proto-iframe") === iframe,
+        };
+      } finally {
+        if (origDoc === undefined) delete (globalThis as { document?: unknown }).document;
+        else (globalThis as { document?: unknown }).document = origDoc;
+      }
+    };
+
+    try {
+      const firstRun = runWithTrackedDom(false);
+      expect(firstRun.firstToolsWrites).toBe(1);
+      expect(firstRun.secondToolsWrites).toBe(1);
+      expect(firstRun.firstPinsWrites).toBe(1);
+      expect(firstRun.secondPinsWrites).toBe(1);
+      expect(firstRun.firstP1Reads).toBe(0);
+      expect(firstRun.firstP2Reads).toBe(1);
+      expect(firstRun.mountsBefore).toBe(1);
+      expect(firstRun.mountsAfter).toBe(1);
+      expect(firstRun.sameIframe).toBe(true);
+
+      resetProtoSlots();
+      const freshRun = runWithTrackedDom(false);
+      expect(freshRun.firstToolsWrites).toBe(1);
+      expect(freshRun.firstPinsWrites).toBe(1);
+
+      resetProtoSlots();
+      const hiddenRun = runWithTrackedDom(true);
+      expect(hiddenRun.firstP1Reads).toBe(0);
+      expect(hiddenRun.firstP2Reads).toBe(0);
+      expect(hiddenRun.secondP2Reads).toBe(0);
+    } finally {
+      resetProtoSlots();
+    }
+  });
+
+  test("loadDocument deduplicates concurrent in-flight requests and releases cache after settlement", async () => {
+    const origFetch = globalThis.fetch;
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    globalThis.fetch = (async () => {
+      calls += 1;
+      await gate;
+      return new Response(
+        JSON.stringify({ ok: true, document: { html: "<p>doc</p>", toc: [], frontmatter: {} } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    try {
+      const p1 = loadDocument("notes", "demo/goal-contract.md");
+      const p2 = loadDocument("notes", "demo/goal-contract.md");
+      release();
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(calls).toBe(1);
+      expect(r1.ok).toBe(true);
+      expect(r2.ok).toBe(true);
+
+      const r3 = await loadDocument("notes", "demo/goal-contract.md");
+      expect(r3.ok).toBe(true);
+      expect(calls).toBe(2);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

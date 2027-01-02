@@ -20,6 +20,7 @@
 
         <div class="topbar-mode-seg-slot" id="topbar-mode-seg-slot"></div>
 
+        <span class="tb-divider hide-compact" aria-hidden="true"></span>
         <div class="topbar-tools-slot" id="topbar-tools-slot">
           <div class="stage-tools" id="stage-tools"></div>
         </div>
@@ -35,6 +36,7 @@
             <span class="spotlight-label" id="spotlight-label"></span>
             <span class="spotlight-short" id="spotlight-short"></span>
           </button>
+          <span class="tb-divider hide-compact" aria-hidden="true"></span>
           <button type="button" class="btn btn-icon" id="tools-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="tools-popover" hidden></button>
           <div class="seg" role="group" id="locale-switcher">
             <button type="button" class="seg-btn" data-set-locale="zh" aria-pressed="true">中文</button>
@@ -43,6 +45,7 @@
           <button type="button" class="btn btn-icon" id="theme-toggle-btn"></button>
           <button type="button" class="btn btn-icon" id="shortcuts-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="shortcuts-popover"></button>
           <button type="button" class="btn btn-icon" id="dock-toggle-btn" aria-expanded="true"></button>
+          <span class="tb-divider hide-compact" aria-hidden="true"></span>
           <button type="button" class="btn btn-sm" id="copy-link-btn"></button>
           <button type="button" class="btn btn-sm" id="copy-orche-btn"></button>
         </div>
@@ -63,7 +66,9 @@
 
             <section class="sb-inbox-section" id="sb-inbox-section">
               <div class="search-wrap">
+                <span class="search-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></span>
                 <input type="search" id="search-input" class="search-input" />
+                <button type="button" class="search-clear-btn" id="search-clear-btn" data-clear-search="1" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
               </div>
               <button type="button" class="needs-filter-btn" id="needs-decision-filter-btn" aria-pressed="false">
                 <span id="pending-only-label"></span>
@@ -234,6 +239,9 @@
           <div class="dock-head">
             <span class="dock-title" id="dock-title"></span>
             <button type="button" class="btn btn-icon" id="dock-collapse-btn">&#10005;</button>
+          </div>
+          <div class="dock-progress" id="dock-progress" hidden>
+            <div class="dock-progress-bar"><span class="dock-progress-fill" id="dock-progress-fill"></span></div>
           </div>
           <div class="dock-scroll" id="dock-scroll">
             <div id="dock-cards"></div>
