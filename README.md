@@ -46,7 +46,7 @@ Install through each host's native plugin manager, or run `@mstar-harness/cli in
 | **ZCode** | ✅ | ✅ | ✅ CLI hooks | 🔧 External | — |
 | **Cursor** | ✅ | ✅ Resumable | — | 🔧 External | — |
 | **Codex** | ✅ | 🔧 CLI init | — | 🔧 External | — |
-| **Antigravity (`agy`)** | ✅ | 🔧 CLI init | — | 🔧 External | — |
+| **Antigravity (`agy`)** | ✅ | 🔧 CLI init + /swarm | — | 🔧 External | — |
 | **Kimi Code** | ✅ | 🔧 Built-in + Swarm | — | 🔧 External | — |
 | **StepCode** | 🔧 Manual | 🔧 Roles / generic | — | 🔧 External | — |
 | **Devin** | 🔧 Manual | ✅ CLI / Cloud | ✅ VM isolation (no manifest hooks) | 🔧 External | — |
@@ -255,7 +255,7 @@ jobs:
 
 ## Migration
 
-Upgrade guidance lives in [`docs/migration-7.0.md`](docs/migration-7.0.md) (6.x → 7.0 clean-cut changes and upgrade path), [`docs/migration-6.0.md`](docs/migration-6.0.md) (5.0 → 6.0 changes and upgrade path), [Upgrading from 5.0](INSTALL.md#upgrading-from-the-5-series) (command map and update checks), and [`docs/migration-5.0.md`](docs/migration-5.0.md) (pre-5.0 reviewed cutover).
+Upgrade guidance lives in [`docs/migration-7.0.md`](docs/migration-7.0.md) (6-series → 7.0 clean-cut changes and upgrade path), [`docs/migration-6.0.md`](docs/migration-6.0.md) (5.0 → 6.0 changes and upgrade path), [Upgrading from 5.0](INSTALL.md#upgrading-from-the-5-series) (command map and update checks), and [`docs/migration-5.0.md`](docs/migration-5.0.md) (pre-5.0 reviewed cutover).
 See [Upgrading from the 6-series](INSTALL.md#upgrading-from-the-6-series) for the 7.0 upgrade checklist.
 
 ## License

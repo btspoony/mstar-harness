@@ -47,7 +47,7 @@ Morning Star 是一款面向已支持 AI 编程工具的确定性多代理交付
 | **ZCode** | ✅ | ✅ | ✅ CLI Hooks | 🔧 外部渠道 | — |
 | **Cursor** | ✅ | ✅ 可续接 | — | 🔧 外部渠道 | — |
 | **Codex** | ✅ | 🔧 CLI 初始化 | — | 🔧 外部渠道 | — |
-| **Antigravity（agy）** | ✅ | 🔧 CLI 初始化 | — | 🔧 外部渠道 | — |
+| **Antigravity（agy）** | ✅ | 🔧 CLI 初始化 + /swarm | — | 🔧 外部渠道 | — |
 | **Kimi Code** | ✅ | 🔧 内置 + Swarm | — | 🔧 外部渠道 | — |
 | **StepCode** | 🔧 手动配置 | 🔧 角色 / 通用 | — | 🔧 外部渠道 | — |
 | **Devin** | 🔧 手动配置 | ✅ CLI / 云端 | ✅ VM 隔离（无 manifest hooks） | 🔧 外部渠道 | — |
@@ -256,7 +256,7 @@ jobs:
 
 ## 版本迁移
 
-升级指南见 [`docs/migration-7.0.md`](docs/migration-7.0.md)（6.x → 7.0 clean-cut 变更与升级路径）、[`docs/migration-6.0.md`](docs/migration-6.0.md)（5.0 → 6.0 变更与升级路径）、[从 5.0 升级](INSTALL.md#upgrading-from-the-5-series)（命令对照与升级检查）与 [`docs/migration-5.0.md`](docs/migration-5.0.md)（5.0 之前版本的审查迁移）。
+升级指南见 [`docs/migration-7.0.md`](docs/migration-7.0.md)（6 系列 → 7.0 clean-cut 变更与升级路径）、[`docs/migration-6.0.md`](docs/migration-6.0.md)（5.0 → 6.0 变更与升级路径）、[从 5.0 升级](INSTALL.md#upgrading-from-the-5-series)（命令对照与升级检查）与 [`docs/migration-5.0.md`](docs/migration-5.0.md)（5.0 之前版本的审查迁移）。
 7.0 升级检查清单见 [从 6 系列升级](INSTALL.md#upgrading-from-the-6-series)。
 
 ## 许可

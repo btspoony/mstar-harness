@@ -38,6 +38,11 @@ export const TOOL_SIGNALS = [
   "manage_subagents",
   "ask_question",
   "update_steps",
+  "swarm",
+  "post_message",
+  "read_board",
+  "swarm_wait",
+  "run_workflow",
   "subagent_type",
   "question",
   "task_subagent",
@@ -67,7 +72,18 @@ export function detectHost(signals: readonly ToolSignal[]): DetectResult {
   if (s.has("qoder")) return "qoder";
   if (s.has("claude")) return "claude";
   if (s.has("run_subagent") || s.has("read_subagent") || s.has("message_user") || s.has("devin_*")) return "devin";
-  if (s.has("invoke_subagent") || s.has("define_subagent") || s.has("manage_subagents") || s.has("ask_question") || s.has("update_steps")) return "agy";
+  if (
+    s.has("invoke_subagent") ||
+    s.has("define_subagent") ||
+    s.has("manage_subagents") ||
+    s.has("ask_question") ||
+    s.has("update_steps") ||
+    s.has("swarm") ||
+    s.has("post_message") ||
+    s.has("read_board") ||
+    s.has("swarm_wait") ||
+    s.has("run_workflow")
+  ) return "agy";
   if (s.has("subagent_type")) return "cursor";
   if (s.has("question") || s.has("task_subagent")) return "opencode";
   if (s.has("task_agent_batch") || s.has("ask") || s.has("hub")) return "omp";

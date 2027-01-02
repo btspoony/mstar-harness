@@ -95,6 +95,7 @@ function qoderCapabilityProtocolLines(nodeFloor: string): string[] {
     "3. **Plan & `/goal` Projections (No Host Todo Tools):** Do **not** invoke host Todo tools; track progress in Morning Star's own file-native run ledger `{RUNS_DIR}/<run-id>/ledger.json`, `{PLAN_DIR}`, and `{SDD_DIR}/progress.md`. Host session plans and `/goal` directives are UX projections only, so the run ledger and `{PLAN_DIR}` remain SSOT and host approval is not harness `Done`. Whenever `/goal` exists, bind its objective to the full lifecycle (`pm-iteration` entry lifecycle or full `per-plan → delivery`), never a sub-stage, and sync changes to the SSOT plan in the same round. When Plan mode is active, load `references/plan-mode-bridge.md`.",
     "4. **Host Hooks (Anchor Contract):** Shared lifecycle skills declare four frozen host-agnostic anchors (`direction-lock`, `phase-1-lock`, `phase-2-entry`, `rescheduling-trigger`) via `<!-- host-hook: <anchor> -->` markers inside `skills/mstar-iteration/`. Qoder declares no native host-hook tool, so treat each anchor as a no-op without inventing calls. **Shared-text boundary:** files outside `mstar-host` and canonical commands use capability wording rather than host names, tool names, field names, or extension filenames.",
     `5. **Skill Root, Runtime & Install:** Resolve skill assets by plugin-qualified skill name (\`morning-star-harness:<name>\` → \`./skills/<name>/references/...\`), or via \`mstar host skill-root --host qoder --skill <name>\` (\`resolveSkillRoot\`), rather than reading \`skills/<name>/...\` from a consumer app cwd. Store-backed Node entrypoints require Node \`${nodeFloor}\` with native \`node:sqlite\`; MCP launches via \`npx @mstar-harness/cli mcp\`; install, upgrade, and uninstall belong to Qoder's plugin manager (\`qoder plugins install <directory>\` / \`qoder plugins uninstall morning-star-harness\`, or **Extensions → Plugins** in Qoder Desktop), \`INSTALL.md\`, and package \`README.md\`; run \`mstar host detect --signals qoder\` to confirm host detection. Where no host-native coordinator gate exists, coordinated writes use the shared CLI or opt-in MCP (\`mstar run\`, \`mstar issue\`, \`mstar verify\`) under explicit run/actor/CAS preconditions (→ \`mstar-use-cli/references/plan-and-workflow.md\`).`,
+    "6. **Native Team / Swarm Coordination:** Qoder exposes no native team/swarm board; use `Agent` subagents (slot 1) or an external carrier, and never shim a board as a cross-session carrier. Host-managed linked worktrees are valid writable checkouts while the primary checkout remains the sole control-root SSOT; delete non-main worktrees only after landing.",
   ];
 }
 
@@ -105,8 +106,8 @@ function qoderCapabilityProtocolLines(nodeFloor: string): string[] {
 export function qoderCapabilityProtocol(source: string, nodeFloor: string = engineNodeFloor()): string {
   const header = "# Host Runtime Capability Protocol";
   const fallbackMatch = /## Command text fallback\n[\s\S]*?(?=## Detection order rationale)/.exec(source);
-  const hasFiveSlots = /## Five Runtime Capability Protocol slots\n/.test(source);
-  if (!source.startsWith(`${header}\n`) || !fallbackMatch || !hasFiveSlots) {
+  const hasSixSlots = /## Six Runtime Capability Protocol slots\n/.test(source);
+  if (!source.startsWith(`${header}\n`) || !fallbackMatch || !hasSixSlots) {
     throw new Error("The shared capability protocol no longer matches the Qoder package projection; update scripts/package-qoder-plugin.ts.");
   }
   return [
@@ -120,7 +121,7 @@ export function qoderCapabilityProtocol(source: string, nodeFloor: string = engi
     "",
     "This package targets Qoder; confirm the session identifies its host as Qoder, then read `references/hosts/qoder.md`.",
     "",
-    "## Five Runtime Capability Protocol slots",
+    "## Six Runtime Capability Protocol slots",
     "",
     ...qoderCapabilityProtocolLines(nodeFloor),
     "",

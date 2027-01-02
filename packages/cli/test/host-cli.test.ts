@@ -22,6 +22,9 @@ describe("mstar host detect — tool-shape host matrix", () => {
     { signals: "subagent,goal", host: "ambiguous" },
     { signals: "plan_slash,goal", host: "codex" },
     { signals: "invoke_subagent,ask_question,update_steps", host: "agy" },
+    { signals: "swarm", host: "agy" },
+    { signals: "post_message,read_board,swarm_wait", host: "agy" },
+    { signals: "run_workflow", host: "agy" },
   ];
   for (const { signals, host } of cases) {
     test(`${signals} → ${host}, exit 0`, () => {

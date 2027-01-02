@@ -10,12 +10,14 @@ import {
   assertControlVsFeaturePath,
   assertMainWorktreeResidency,
   hasHarnessRoot,
+  isDistinctCheckout,
   l1PreDispatchCheck,
   l2PreDispatchCheck,
   readMainWorktree,
   workflowEntryPreDispatchCheck,
   type MainWorktreeInfo,
 } from "../src/domains/run/worktree.js";
+import { resolveProcessHarnessDir } from "../src/kernel/path.js";
 
 function withRoot<T>(prefix: string, fn: (root: string) => T): T {
   const root = mkdtempSync(join(tmpdir(), prefix));
@@ -506,6 +508,39 @@ describe("assertBranchAlignment — git branch probe vs expected Working branch"
       mkdirSync(nonRepo);
       expect(codesOf(assertBranchAlignment(nonRepo, "feature/x"))).toContain("worktree.branch-probe-failed");
       expect(codesOf(assertBranchAlignment(detachedWorktree(join(root, "repo"), root), "feature/x"))).toContain("worktree.branch-mismatch");
+    });
+  });
+});
+
+describe("OD-003 — host-managed linked worktree outside sibling worktrees root", () => {
+  test("readMainWorktree, isDistinctCheckout, resolveProcessHarnessDir, assertControlClean, and l2PreDispatchCheck resolve control root back to main", () => {
+    withRoot("worktree-od003-main-", (mainRoot) => {
+      withRoot("worktree-od003-host-", (externalRoot) => {
+        const repo = gitRepo(mainRoot);
+        const mainHarness = join(repo, ".mstar");
+        mkdirSync(mainHarness, { recursive: true });
+        writeFileSync(join(repo, ".gitignore"), ".mstar/\n");
+        git(["add", ".gitignore"], repo);
+        git(["commit", "-q", "-m", "ignore harness root"], repo);
+
+        const hostWorktree = join(externalRoot, "host-managed-wt");
+        git(["worktree", "add", "-q", "-b", "feat/host-managed", hostWorktree], repo);
+
+        const mainFromMain = readMainWorktree(repo);
+        const mainFromHost = readMainWorktree(hostWorktree);
+        const expectedMain = { root: realpathSync(repo), branch: git(["branch", "--show-current"], repo) };
+        expect(mainFromMain).toEqual(expectedMain);
+        expect(mainFromHost).toEqual(expectedMain);
+
+        expect(isDistinctCheckout(repo, hostWorktree)).toBe(true);
+        expect(resolveProcessHarnessDir(hostWorktree)).toBe(realpathSync(mainHarness));
+        expect(hasHarnessRoot(repo)).toBe(true);
+        expect(hasHarnessRoot(hostWorktree)).toBe(false);
+        expect(assertControlClean({ controlRoot: mainFromHost })).toMatchObject({ ok: true, violations: [] });
+        expect(
+          l2PreDispatchCheck({ tracks: [{ worktreePath: hostWorktree, workingBranch: "feat/host-managed" }] }),
+        ).toMatchObject({ ok: true, violations: [] });
+      });
     });
   });
 });

@@ -26,6 +26,7 @@ mstar worktree verify --control-clean
 | Kind | Creator | Ownership record | Lifetime | Recovery / reclaim |
 |------|---------|------------------|----------|--------------------|
 | **source**（track feature worktree） | PM 在可写派发前 `git worktree add -b <branch> <path>`，随即 `mstar run track` | ledger `tracks[].worktree` + `tracks[].branch` + Assignment | 到该 track 经 `mstar run land` 证成 landed | 时序车道 1 同轮 dry-run → apply；未 landed / checked-out 他分支 / 无 merge 证据一律保留 |
+| **host-managed**（isolated linked worktree） | 宿主在自管目录创建（`../<repo>.worktrees/` is the recommended default for self-created worktrees） | 宿主会话归属；Assignment / ledger 如适用 | 到提交完成 merge/landing（the primary checkout `main` remains the sole control-root SSOT） | 仅在提交合并后清理（deleted only after landing）；永不触碰 `main`，未 landing 前禁止永久删除 |
 | **review / fix / propagation** | `mstar review prepare` 或 reviewer/fixer/pusher `git worktree add` | PM Task Board、Assignment 或 review report 路径记录 | 报告交付且所属 ref 已推送后 | 干净且未被引用时普通 `git worktree remove`；`mstar review prepare` 检出走 `mstar review cleanup` |
 | **final-tree** | `mstar worktree verify --delivery-check <json>`（临时 `mkdtemp` + detached checkout；payload `{repo, head, testCommand, timeoutMs?}`，与其他模式互斥） | **无 ledger 记录**——检查器自持临时 helper | 单次检查结束即由检查器移除 | 失败保留时按 violation 提示 inspect → 移除临时 checkout；不走本节 ownership 删除 |
 | **delivery** | Phase 2 入口 `git worktree add --detach <path> <delivery-line>` | run/plan 协调说明 + ledger `target` / `base` | 贯穿合并与收口，直到 run archive 且 merge 证成 | 时序车道 2（Run Close Out）回收；未终结 run 的 delivery checkout 跨所有 track 受保护 |

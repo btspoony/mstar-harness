@@ -57,6 +57,11 @@ describe("detectHost", () => {
       ["manage_subagents", "agy"],
       ["ask_question", "agy"],
       ["update_steps", "agy"],
+      ["swarm", "agy"],
+      ["post_message", "agy"],
+      ["read_board", "agy"],
+      ["swarm_wait", "agy"],
+      ["run_workflow", "agy"],
       ["subagent_type", "cursor"],
       ["question", "opencode"],
       ["task_subagent", "opencode"],
@@ -76,6 +81,25 @@ describe("detectHost", () => {
     ];
     for (const [signal, expected] of matrix) {
       expect(detectHost([signal]), signal).toBe(expected);
+    }
+  });
+
+  test("ordered evaluation: agy swarm and workflow signals follow earlier explicit rows and beat generic rows", () => {
+    const agySignals: ToolSignal[] = ["swarm", "post_message", "read_board", "swarm_wait", "run_workflow"];
+    const lowerSignals: ToolSignal[] = ["subagent_type", "question", "task_agent_batch", "subagent", "AgentSwarm", "plan_slash"];
+    const higherSignals: Array<[ToolSignal, DetectResult]> = [
+      ["stepcode", "stepcode"],
+      ["qoder", "qoder"],
+      ["claude", "claude"],
+      ["run_subagent", "devin"],
+    ];
+    for (const signal of agySignals) {
+      for (const lower of lowerSignals) {
+        expect(detectHost([signal, lower]), `${signal} beats ${lower}`).toBe("agy");
+      }
+      for (const [higher, expected] of higherSignals) {
+        expect(detectHost([signal, higher]), `${higher} beats ${signal}`).toBe(expected);
+      }
     }
   });
 
