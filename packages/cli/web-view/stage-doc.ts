@@ -153,3 +153,16 @@ export function renderMarkdownPane(params: {
   docToc.hidden = !hasToc;
   docToc.setAttribute("aria-label", dict.tocAria);
 }
+
+export function renderAdhocDocumentPane(params: {
+  doc: ViewRenderedDocument;
+  locale: Locale;
+}): void {
+  const dict = dictionaries[params.locale];
+  const docMain = $("doc-main");
+  const docToc = $("doc-toc");
+  const html = `<button type="button" class="btn btn-sm adhoc-back-btn" data-adhoc-back="1">${esc(dict.backToDoc)}</button>${renderDocumentCardHtml(params.doc, { locale: params.locale })}`;
+  setDocCacheIfChanged(docMain, `adhoc\0${params.locale}\0${html}`, html);
+  setDocCacheIfChanged(docToc, "", "");
+  docToc.hidden = true;
+}

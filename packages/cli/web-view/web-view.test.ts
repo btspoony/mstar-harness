@@ -148,7 +148,6 @@ function makeBaseAppState(overrides: Partial<AppState> = {}): AppState {
     lastSpotlightId: null,
     editing: new Set(),
     selectedOption: new Map(),
-    selectedIntent: new Map(),
     draftNote: new Map(),
     receipts: [],
     pins: [],

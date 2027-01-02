@@ -231,23 +231,11 @@ function renderDecisionCardHtml(
     d.kind === "lock" ? dict.lockNotePlaceholder : d.kind === "approval" ? dict.optionalNote : dict.optionalRationale,
   )}"${locked ? " disabled" : ""}>${esc(note)}</textarea>`;
 
-  const currentIntent = state.selectedIntent.get(d.id) ?? "";
   let controls = "";
 
   if (d.kind === "approval") {
     const labels = systemDecisionLabels(state.locale, "approval");
-    const intents: Array<{ id: string; label: string }> = [
-      { id: "approve", label: labels.primaryActionLabel },
-      { id: "request-changes", label: labels.secondaryActionLabel },
-    ];
-    controls = `<div class="intent-box intent-seg" role="radiogroup" aria-label="${esc(d.title)}">
-        ${intents
-          .map(
-            (item) => `<label><input type="radio" name="intent-${esc(d.id)}" data-d-intent="${esc(d.id)}|${item.id}"${currentIntent === item.id ? " checked" : ""}${locked ? " disabled" : ""} />${esc(item.label)}</label>`,
-          )
-          .join("")}
-      </div>
-      ${noteArea}
+    controls = `${noteArea}
       <div class="dcard-actions">
         <button type="button" class="btn btn-success" data-d-action="${esc(d.id)}|approve"${locked ? " disabled" : ""}>${esc(labels.primaryActionLabel)} ${esc(d.targetRevision)}</button>
         <button type="button" class="btn btn-warn-outline" data-d-action="${esc(d.id)}|request-changes"${locked ? " disabled" : ""}>${esc(labels.secondaryActionLabel)}</button>
@@ -255,18 +243,7 @@ function renderDecisionCardHtml(
       </div>`;
   } else if (d.kind === "lock") {
     const labels = systemDecisionLabels(state.locale, "lock");
-    const intents: Array<{ id: string; label: string }> = [
-      { id: "lock-direction", label: labels.primaryActionLabel },
-      { id: "request-revision", label: labels.secondaryActionLabel },
-    ];
-    controls = `<div class="intent-box intent-seg" role="radiogroup" aria-label="${esc(d.title)}">
-        ${intents
-          .map(
-            (item) => `<label><input type="radio" name="intent-${esc(d.id)}" data-d-intent="${esc(d.id)}|${item.id}"${currentIntent === item.id ? " checked" : ""}${locked ? " disabled" : ""} />${esc(item.label)}</label>`,
-          )
-          .join("")}
-      </div>
-      ${noteArea}
+    controls = `${noteArea}
       <div class="dcard-actions">
         <button type="button" class="btn btn-success" data-d-lock="${esc(d.id)}|lock-direction"${locked ? " disabled" : ""}>${esc(labels.primaryActionLabel)}</button>
         <button type="button" class="btn btn-warn-outline" data-d-lock="${esc(d.id)}|request-revision"${locked ? " disabled" : ""}>${esc(labels.secondaryActionLabel)}</button>
@@ -274,21 +251,14 @@ function renderDecisionCardHtml(
       </div>`;
   } else if (d.kind === "steering") {
     const labels = systemDecisionLabels(state.locale, "steering");
-    const intents: Array<{ id: string; label: string; cls: string }> = [
+    const actions: Array<{ id: string; label: string; cls: string }> = [
       { id: "fix-reverify", label: labels.primaryActionLabel, cls: "btn-warn-outline" },
       { id: "owner-waive", label: labels.secondaryActionLabel, cls: "btn" },
       { id: "reopen-plan", label: dict.reopenPlan, cls: "btn-warn-outline" },
     ];
-    controls = `<div class="intent-box intent-seg" role="radiogroup" aria-label="${esc(d.title)}">
-        ${intents
-          .map(
-            (item) => `<label><input type="radio" name="intent-${esc(d.id)}" data-d-intent="${esc(d.id)}|${item.id}"${currentIntent === item.id ? " checked" : ""}${locked ? " disabled" : ""} />${esc(item.label)}</label>`,
-          )
-          .join("")}
-      </div>
-      ${noteArea}
+    controls = `${noteArea}
       <div class="dcard-actions">
-        ${intents
+        ${actions
           .map(
             (item) => `<button type="button" class="btn ${item.cls}" data-d-steering="${esc(d.id)}|${item.id}"${locked ? " disabled" : ""}>${esc(item.label)}</button>`,
           )
@@ -297,21 +267,14 @@ function renderDecisionCardHtml(
       </div>`;
   } else if (d.kind === "skill-promotion") {
     const labels = systemDecisionLabels(state.locale, "skill-promotion");
-    const intents: Array<{ id: string; label: string; cls: string }> = [
+    const actions: Array<{ id: string; label: string; cls: string }> = [
       { id: "approve-promote", label: labels.primaryActionLabel, cls: "btn-success" },
       { id: "keep-as-knowledge", label: labels.secondaryActionLabel, cls: "btn-warn-outline" },
       { id: "dismiss", label: labels.tertiaryActionLabel ?? "Dismiss", cls: "btn" },
     ];
-    controls = `<div class="intent-box intent-seg" role="radiogroup" aria-label="${esc(d.title)}">
-        ${intents
-          .map(
-            (item) => `<label><input type="radio" name="intent-${esc(d.id)}" data-d-intent="${esc(d.id)}|${item.id}"${currentIntent === item.id ? " checked" : ""}${locked ? " disabled" : ""} />${esc(item.label)}</label>`,
-          )
-          .join("")}
-      </div>
-      ${noteArea}
+    controls = `${noteArea}
       <div class="dcard-actions">
-        ${intents
+        ${actions
           .map(
             (item) => `<button type="button" class="btn ${item.cls}" data-d-action="${esc(d.id)}|${item.id}"${locked ? " disabled" : ""}>${esc(item.label)}</button>`,
           )
@@ -336,11 +299,12 @@ function renderDecisionCardHtml(
       </div>`;
   }
 
+  const hintLine = d.kind === "choice" ? `<div class="dcard-foot dcard-hint">${esc(dict.submitShortcutHint)}</div>` : "";
   return {
     decided: meta.decided,
     html: `<article class="dcard${focused ? " is-focused" : ""}" id="dcard-${esc(d.id)}" data-state="${meta.cardState}">
     ${head}${staleHtml}${controls}
-    <div class="dcard-foot dcard-hint">${esc(dict.submitShortcutHint)}</div>
+    ${hintLine}
     ${historyLine}
   </article>`,
   };

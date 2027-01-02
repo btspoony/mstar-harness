@@ -252,20 +252,30 @@ function applySlotScales(state: AppState, targetSlots: readonly ProtoSlot[]): vo
   const visible = targetSlots.filter((slot) => isSlotVisible(slot.key, surface));
   if (visible.length === 0) return;
 
-  const padding = 16;
   const measurements = visible.map((slot) => {
     const vp = $(slot.vpId);
     const clip = $(slot.clipId);
     const box = $(slot.boxId);
     const scaleHud = $(slot.hudScaleId);
+    let padX = 32;
+    let padY = 40;
+    if (typeof getComputedStyle === "function") {
+      const style = getComputedStyle(vp);
+      const pl = Number.parseFloat(style.paddingLeft);
+      const pr = Number.parseFloat(style.paddingRight);
+      const pt = Number.parseFloat(style.paddingTop);
+      const pb = Number.parseFloat(style.paddingBottom);
+      if (Number.isFinite(pl) && Number.isFinite(pr)) padX = pl + pr;
+      if (Number.isFinite(pt) && Number.isFinite(pb)) padY = pt + pb;
+    }
     return {
       slot,
       vp,
       clip,
       box,
       scaleHud,
-      availableWidth: Math.max(0, (vp.clientWidth || 0) - padding),
-      availableHeight: Math.max(240, (vp.clientHeight || 0) - padding),
+      availableWidth: Math.max(0, (vp.clientWidth || 0) - padX),
+      availableHeight: Math.max(240, (vp.clientHeight || 0) - padY),
     };
   });
 

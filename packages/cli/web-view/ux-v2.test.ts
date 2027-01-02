@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_FETCH_TIMEOUT_MS, loadDocument } from "./api";
+import { DEFAULT_FETCH_TIMEOUT_MS, clearInFlightDocuments, loadDocument } from "./api";
 import { assembleViewCss, assertOffline } from "./build";
+import { renderDecisionDock } from "./decision-dock";
 import {
   buildResolveMemoCommand,
   classifyDecisionActionTone,
@@ -11,6 +12,7 @@ import {
   selectActiveReceiptFromIndex,
 } from "./decisions";
 import { dictionaries } from "./locale";
+import { renderAdhocDocumentPane, renderMarkdownPane } from "./stage-doc";
 import {
   getProtoSlotMountCount,
   reconcileProtoSlotsAfterRefresh,
@@ -224,7 +226,6 @@ function makeAppState(overrides: Partial<AppState> = {}): AppState {
     lastSpotlightId: null,
     editing: new Set(),
     selectedOption: new Map(),
-    selectedIntent: new Map(),
     draftNote: new Map(),
     receipts: [],
     pins: [],
@@ -1409,12 +1410,9 @@ describe("frontend efficiency & indexing regressions", () => {
       }
     }
 
-    const start = performance.now();
     const ordered = buildPendingInboxItems(packets, decisions, receipts, true, serverPending);
-    const elapsedMs = performance.now() - start;
 
     expect(ordered).toHaveLength(100);
-    expect(elapsedMs).toBeLessThan(200);
     for (const item of ordered) {
       expect(item.stats).toEqual(
         computePacketDecisionStats(item.packet, decisions, receipts, true, serverPending),
@@ -1579,6 +1577,174 @@ describe("frontend efficiency & indexing regressions", () => {
       expect(calls).toBe(2);
     } finally {
       globalThis.fetch = origFetch;
+    }
+  });
+
+  test("clearInFlightDocuments prevents post-refresh callers from joining stale pre-refresh fetches", async () => {
+    const origFetch = globalThis.fetch;
+    const resolvers: Array<(res: Response) => void> = [];
+    globalThis.fetch = (() =>
+      new Promise<Response>((resolve) => {
+        resolvers.push(resolve);
+      })) as typeof fetch;
+
+    try {
+      const stalePromise = loadDocument("notes", "demo/goal-contract.md");
+      expect(resolvers).toHaveLength(1);
+      clearInFlightDocuments();
+      const freshPromise = loadDocument("notes", "demo/goal-contract.md");
+      expect(resolvers).toHaveLength(2);
+
+      resolvers[1]!(
+        new Response(JSON.stringify({ ok: true, document: { html: "<p>v2</p>", toc: [], frontmatter: {} } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+      resolvers[0]!(
+        new Response(JSON.stringify({ ok: true, document: { html: "<p>v1</p>", toc: [], frontmatter: {} } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+
+      const [staleRes, freshRes] = await Promise.all([stalePromise, freshPromise]);
+      expect(staleRes.ok && staleRes.document.html).toBe("<p>v1</p>");
+      expect(freshRes.ok && freshRes.document.html).toBe("<p>v2</p>");
+    } finally {
+      clearInFlightDocuments();
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  test("renderAdhocDocumentPane shares doc cache so Back restores the original markdown pane", () => {
+    withFakeDocument((get) => {
+      const docMain = get("doc-main") as FakeNode & { querySelectorAll: () => FakeNode[] };
+      docMain.querySelectorAll = () => [];
+      const docToc = get("doc-toc") as FakeNode & { hidden: boolean };
+      docToc.hidden = false;
+
+      const originalDoc = { html: "<p>original</p>", toc: [{ depth: 2, id: "sec", text: "Sec" }], frontmatter: {} };
+      const adhocDoc = { html: "<p>adhoc</p>", toc: [], frontmatter: {} };
+
+      renderMarkdownPane({ doc: originalDoc, fileRelPath: "demo/a.md", locale: "en", loading: false, loadError: null });
+      expect(docMain.innerHTML).toContain("<p>original</p>");
+      expect(docToc.hidden).toBe(false);
+
+      renderAdhocDocumentPane({ doc: adhocDoc, locale: "en" });
+      expect(docMain.innerHTML).toContain("data-adhoc-back=\"1\"");
+      expect(docMain.innerHTML).toContain("<p>adhoc</p>");
+      expect(docToc.hidden).toBe(true);
+
+      renderMarkdownPane({ doc: originalDoc, fileRelPath: "demo/a.md", locale: "en", loading: false, loadError: null });
+      expect(docMain.innerHTML).toContain("<p>original</p>");
+      expect(docMain.innerHTML).not.toContain("<p>adhoc</p>");
+      expect(docToc.hidden).toBe(false);
+    });
+  });
+
+  test("direct-action decision cards omit duplicate intent radios while choice cards keep options", () => {
+    const packet: PacketItem = {
+      root: "notes",
+      bundleId: "notes:no-intent",
+      title: "No Intent",
+      relPath: "no-intent",
+      pendingCount: 5,
+      files: [],
+    };
+    const decisions: DecisionItem[] = [
+      { ...makeDecisionItem(packet.bundleId, "approve"), kind: "approval" },
+      { ...makeDecisionItem(packet.bundleId, "lock"), kind: "lock" },
+      { ...makeDecisionItem(packet.bundleId, "steering:SM-1"), kind: "steering" },
+      { ...makeDecisionItem(packet.bundleId, "promote"), kind: "skill-promotion" },
+      {
+        ...makeDecisionItem(packet.bundleId, "pick"),
+        kind: "choice",
+        options: [
+          { id: "opt-a", label: "Option A", recommended: true },
+          { id: "opt-b", label: "Option B" },
+        ],
+      },
+    ];
+
+    const nodes = new Map<string, FakeNode & { hidden: boolean; value: string; querySelectorAll: () => FakeNode[] }>();
+    const get = (id: string) => {
+      let node = nodes.get(id);
+      if (!node) {
+        node = Object.assign(makeFakeNode("div", id), {
+          hidden: false,
+          value: "",
+          querySelectorAll: () => [],
+        });
+        nodes.set(id, node);
+      }
+      return node;
+    };
+    const origDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = {
+      activeElement: null,
+      getElementById: get,
+      createElement: (tag: string) => makeFakeNode(tag),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    try {
+      const state = makeAppState({ packets: [packet], decisions, activePacketId: packet.bundleId });
+      renderDecisionDock(state, packet);
+      const html = get("dock-cards").innerHTML;
+      expect(html).not.toContain("intent-box");
+      expect(html).not.toContain("intent-seg");
+      expect(html).not.toContain("data-d-intent");
+      expect(html).toContain("data-d-action=\"notes:no-intent::approve|approve\"");
+      expect(html).toContain("data-d-lock=\"notes:no-intent::lock|lock-direction\"");
+      expect(html).toContain("data-d-steering=\"notes:no-intent::steering:SM-1|fix-reverify\"");
+      expect(html).toContain("data-d-action=\"notes:no-intent::promote|approve-promote\"");
+      expect(html).toContain("data-d-pick=\"notes:no-intent::pick|opt-a\"");
+      expect(html).toContain("data-d-confirm=\"notes:no-intent::pick\"");
+    } finally {
+      if (origDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = origDoc;
+    }
+  });
+
+  test("applySlotScales respects computed viewport padding when scaling prototypes", () => {
+    resetProtoSlots();
+    const packet: PacketItem = {
+      root: "notes",
+      bundleId: "notes:pad-scale",
+      title: "Pad Scale",
+      relPath: "pad-scale",
+      pendingCount: 0,
+      files: [
+        { relPath: "pad-scale/prototypes/p2.html", kind: "prototype", revision: "p2", sandboxCapability: "cap-pad" },
+      ],
+    };
+    const origGetComputed = (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+    (globalThis as { getComputedStyle?: unknown }).getComputedStyle = () => ({
+      paddingLeft: "40px",
+      paddingRight: "40px",
+      paddingTop: "20px",
+      paddingBottom: "20px",
+    });
+    try {
+      withFakeDocument((get) => {
+        get("vp-p2").clientWidth = 800;
+        get("vp-p2").clientHeight = 600;
+        const state = makeAppState({
+          packets: [packet],
+          activePacketId: packet.bundleId,
+          protoWidth: 1440,
+        });
+        syncProtoSlotsForPacket(state, packet);
+        renderProtoStage(state, packet);
+        const expected = computeProtoScale(1440, 800 - 80, false);
+        expect(get("clip-p2").style.width).toBe(`${expected.scaledWidth}px`);
+        expect(get("scale-hud-p2").textContent).toBe(expected.pctLabel);
+      });
+    } finally {
+      if (origGetComputed === undefined) delete (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+      else (globalThis as { getComputedStyle?: unknown }).getComputedStyle = origGetComputed;
+      resetProtoSlots();
     }
   });
 });

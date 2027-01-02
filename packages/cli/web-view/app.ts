@@ -6,6 +6,7 @@ import type {
 } from "../../engine/src/domains/view/types";
 import {
   bootPackets,
+  clearInFlightDocuments,
   connectEvents,
   loadDecisions,
   loadDocument,
@@ -45,7 +46,7 @@ import { renderMilestonesPanel } from "./milestones-panel";
 import { applyDecisionRefresh, parseViewLinkHref } from "./prototype";
 import { isCurrentRoundReceipt } from "./quick-notes";
 import { renderSidebar } from "./sidebar";
-import { renderDocumentCardHtml, renderMarkdownPane } from "./stage-doc";
+import { renderAdhocDocumentPane, renderMarkdownPane } from "./stage-doc";
 import {
   evidenceCompareTitle,
   hasPairedEvidence,
@@ -174,7 +175,6 @@ const state: WorkbenchAppState = {
   lastSpotlightId: null,
   editing: new Set(),
   selectedOption: new Map(),
-  selectedIntent: new Map(),
   draftNote: new Map(),
   receipts: [],
   pins: initialPins,
@@ -245,7 +245,7 @@ let curtainShellEl: HTMLElement | null = null;
 let curtainReadoutEl: HTMLElement | null = null;
 let curtainRect: DOMRect | null = null;
 let curtainRafId: number | null = null;
-let pendingCurtainX = 0;
+let pendingCurtainX: number | null = null;
 let resizeRafId: number | null = null;
 let pendingResizeWidth = 0;
 let searchRafId: number | null = null;
@@ -257,6 +257,7 @@ let lastFocusBeforeOverlay: HTMLElement | null = null;
 let navSegHtmlCache = "";
 let lastSyncedProtoKey: string | null = null;
 let lastPrefetchedDocKey: string | null = null;
+let docGeneration = 0;
 const embedChromeHtmlCache = new WeakMap<HTMLElement, string>();
 
 function setCachedInnerHtml(el: HTMLElement, cache: WeakMap<HTMLElement, string>, html: string): void {
@@ -271,6 +272,16 @@ function setButtonIcon(el: HTMLElement, name: Parameters<typeof iconSvg>[0]): vo
   el.dataset.iconName = name;
 }
 
+function indexHeadingsIn(container: HTMLElement): Map<string, HTMLElement> {
+  const map = new Map<string, HTMLElement>();
+  const nodes = container.querySelectorAll<HTMLElement>("[id]");
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i]!;
+    if (el.id) map.set(el.id, el);
+  }
+  return map;
+}
+
 function updateTocScrollspy(): void {
   const docToc = document.getElementById("doc-toc");
   const docMain = document.getElementById("doc-main");
@@ -278,13 +289,14 @@ function updateTocScrollspy(): void {
   const buttons = docToc.querySelectorAll<HTMLButtonElement>("button[data-scroll-id]");
   if (buttons.length === 0) return;
 
+  const headingById = indexHeadingsIn(docMain);
   const threshold = docMain.getBoundingClientRect().top + 48;
   let nextId: string | null = null;
   for (let i = 0; i < buttons.length; i++) {
     const id = buttons[i]!.dataset.scrollId;
     if (!id) continue;
     if (nextId === null) nextId = id;
-    const heading = document.getElementById(id);
+    const heading = headingById.get(id);
     if (!heading) continue;
     if (heading.getBoundingClientRect().top <= threshold) {
       nextId = id;
@@ -335,7 +347,9 @@ function schedulePrimaryContractPrefetch(packet: PacketItem | undefined): void {
 
   const run = () => {
     if (!state.apiMode || state.docs.has(key)) return;
+    const gen = docGeneration;
     void loadDocument(packet.root, primary.relPath).then((res) => {
+      if (gen !== docGeneration) return;
       if (res.ok) state.docs.set(key, res.document);
     });
   };
@@ -1014,12 +1028,7 @@ function renderStage(): void {
   if (state.adhocDoc) {
     mdPane.hidden = false;
     protoSurface.hidden = true;
-    const docMain = $("doc-main");
-    docMain.innerHTML = `<button type="button" class="btn btn-sm adhoc-back-btn" data-adhoc-back="1">${esc(dict.backToDoc)}</button>${renderDocumentCardHtml(
-      state.adhocDoc.doc,
-      { locale: state.locale },
-    )}`;
-    $("doc-toc").hidden = true;
+    renderAdhocDocumentPane({ doc: state.adhocDoc.doc, locale: state.locale });
     clearStageTools();
     return;
   }
@@ -1077,9 +1086,11 @@ async function ensureDocLoaded(packet: PacketItem, relPath: string): Promise<voi
   if (state.docs.has(key)) return;
   state.loadError = null;
   if (!state.apiMode) return;
+  const gen = docGeneration;
   state.loadingDoc = true;
   if (state.stageView === "markdown") renderStage();
   const res = await loadDocument(packet.root, relPath);
+  if (gen !== docGeneration) return;
   state.loadingDoc = false;
   if (!res.ok) {
     if (res.refusal) state.refusal = res.refusal;
@@ -1287,7 +1298,6 @@ async function performDecision(id: string, action: string, optionId?: string): P
   state.serverPending.delete(id);
   state.editing.delete(id);
   state.draftNote.set(id, "");
-  state.selectedIntent.delete(id);
   renderAll();
 }
 
@@ -1414,6 +1424,8 @@ async function refreshFromServer(): Promise<void> {
     if (!survivingPinIds.has(id)) state.pinAnchors.delete(id);
   }
   sessionStore.setItem(PINS_STORAGE_KEY, JSON.stringify(state.pins));
+  docGeneration += 1;
+  clearInFlightDocuments();
   state.docs.clear();
   lastPrefetchedDocKey = null;
   lastSyncedProtoKey = null;
@@ -1443,7 +1455,7 @@ async function openViewLink(rootRaw: string, rootRelPath: string, fragment: stri
       return;
     }
     await selectFile(current.bundleId, match.relPath);
-    if (fragment) document.getElementById(fragment)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+    if (fragment) indexHeadingsIn($("doc-main")).get(fragment)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
     return;
   }
   for (const pkt of state.packets) {
@@ -1451,11 +1463,13 @@ async function openViewLink(rootRaw: string, rootRelPath: string, fragment: stri
     const match = pkt.files.find((f) => f.relPath === rootRelPath);
     if (match) {
       await selectFile(pkt.bundleId, match.relPath);
-      if (fragment) document.getElementById(fragment)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+      if (fragment) indexHeadingsIn($("doc-main")).get(fragment)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
       return;
     }
   }
+  const gen = docGeneration;
   const res = await loadDocument(root, rootRelPath);
+  if (gen !== docGeneration) return;
   if (!res.ok) {
     if (res.refusal) state.refusal = res.refusal;
     else showToast(t().documentUnavailable);
@@ -1464,7 +1478,7 @@ async function openViewLink(rootRaw: string, rootRelPath: string, fragment: stri
   }
   state.adhocDoc = { root, relPath: rootRelPath, doc: res.document as ViewRenderedDocument };
   renderAll();
-  if (fragment) document.getElementById(fragment)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+  if (fragment) indexHeadingsIn($("doc-main")).get(fragment)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
 }
 
 function openPinDraft(target: string, coords?: { xPct: number; yPct: number; slot: "p1" | "p2" }): void {
@@ -1931,7 +1945,8 @@ function bindEvents(): void {
 
     const scrollBtn = closest("[data-scroll-id]");
     if (scrollBtn) {
-      document.getElementById(scrollBtn.dataset.scrollId!)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
+      const id = scrollBtn.dataset.scrollId;
+      if (id) indexHeadingsIn($("doc-main")).get(id)?.scrollIntoView({ behavior: scrollBehavior(), block: "start" });
       return;
     }
     const viewLink = closest('.doc-body a[href^="/view/"]') as HTMLAnchorElement | null;
@@ -2141,11 +2156,6 @@ function bindEvents(): void {
       state.selectedOption.set(id, optId);
       return;
     }
-    if (el.dataset.dIntent) {
-      const [id, intent] = splitPair(el.dataset.dIntent);
-      state.selectedIntent.set(id, intent);
-      return;
-    }
     if (el.dataset.evidAttempt !== undefined) {
       state.evidAttempts.set(el.dataset.evidAttempt, el.value);
       renderStage();
@@ -2181,6 +2191,7 @@ function bindEvents(): void {
   document.addEventListener("pointerdown", (event) => {
     if (!(event.target as HTMLElement).closest("[data-curtain-handle]")) return;
     curtainDragging = true;
+    pendingCurtainX = event.clientX;
     curtainShellEl = document.querySelector<HTMLElement>("[data-curtain-shell]");
     curtainReadoutEl = document.querySelector<HTMLElement>("[data-curtain-readout]");
     curtainRect = curtainShellEl?.getBoundingClientRect() ?? null;
@@ -2193,21 +2204,33 @@ function bindEvents(): void {
     if (curtainRafId !== null) return;
     curtainRafId = requestAnimationFrame(() => {
       curtainRafId = null;
-      if (curtainDragging) applyCurtainFromCachedRect(pendingCurtainX);
+      if (curtainDragging && pendingCurtainX !== null) applyCurtainFromCachedRect(pendingCurtainX);
     });
   });
-  const stopDrag = () => {
+  const resetCurtainDrag = () => {
     curtainDragging = false;
+    pendingCurtainX = null;
     curtainShellEl = null;
     curtainReadoutEl = null;
     curtainRect = null;
+  };
+  window.addEventListener("pointerup", (event) => {
     if (curtainRafId !== null) {
       cancelAnimationFrame(curtainRafId);
       curtainRafId = null;
     }
-  };
-  window.addEventListener("pointerup", stopDrag);
-  window.addEventListener("pointercancel", stopDrag);
+    if (curtainDragging) {
+      applyCurtainFromCachedRect(pendingCurtainX ?? event.clientX);
+    }
+    resetCurtainDrag();
+  });
+  window.addEventListener("pointercancel", () => {
+    if (curtainRafId !== null) {
+      cancelAnimationFrame(curtainRafId);
+      curtainRafId = null;
+    }
+    resetCurtainDrag();
+  });
 
   document.addEventListener("keydown", (event) => {
     if (!$("modal-layer").hidden) {
@@ -2234,12 +2257,11 @@ function bindEvents(): void {
           void performDecision(decisionId, "select");
           return;
         }
-        const intent = state.selectedIntent.get(decisionId);
-        if (!intent) {
-          showToast(t().submitShortcutHint);
-          return;
-        }
-        void performDecision(decisionId, intent, decision.kind === "steering" ? intent : undefined);
+        const firstAction = document
+          .getElementById(`dcard-${decisionId}`)
+          ?.querySelector<HTMLButtonElement>(".dcard-actions button:not([disabled])");
+        firstAction?.focus();
+        showToast(t().actionSubmitHint);
         return;
       }
     }

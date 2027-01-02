@@ -222,6 +222,11 @@ type LoadDocumentOutcome =
 
 const inFlightDocuments = new Map<string, Promise<LoadDocumentOutcome>>();
 
+/** Drop all tracked in-flight document requests so post-refresh callers never join pre-refresh fetches. */
+export function clearInFlightDocuments(): void {
+  inFlightDocuments.clear();
+}
+
 export async function loadDocument(root: ViewRoot, relPath: string): Promise<LoadDocumentOutcome> {
   const key = `${root}:${relPath}`;
   const existing = inFlightDocuments.get(key);

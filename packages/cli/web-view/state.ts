@@ -324,7 +324,6 @@ export function pruneStaleDecisionDrafts(
     editing: Set<string>;
     draftNote: Map<string, string>;
     selectedOption: Map<string, string>;
-    selectedIntent: Map<string, string>;
   },
   prevDecisions: readonly { id: string; bundleId: string; decisionKey: string; targetRevision: string }[],
   nextDecisions: readonly { id: string; bundleId: string; decisionKey: string; targetRevision: string }[],
@@ -338,7 +337,6 @@ export function pruneStaleDecisionDrafts(
     drafts.editing.delete(prev.id);
     drafts.draftNote.delete(prev.id);
     drafts.selectedOption.delete(prev.id);
-    drafts.selectedIntent.delete(prev.id);
   }
 }
 
